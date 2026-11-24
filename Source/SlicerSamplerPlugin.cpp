@@ -1,0 +1,242 @@
+#include "SlicerSamplerPlugin.h"
+
+namespace lt
+{
+
+const char* SlicerSamplerPlugin::xmlTypeName = "londonTrackerSlicer";
+
+SlicerSamplerPlugin::SlicerSamplerPlugin (te::PluginCreationInfo info)
+    : te::Plugin (info)
+{
+    slices.reserve (maxSlices);
+    slices.push_back (0);
+}
+
+SlicerSamplerPlugin::~SlicerSamplerPlugin()
+{
+    notifyListenersOfDeletion();
+}
+
+void SlicerSamplerPlugin::initialise (const te::PluginInitialisationInfo& info)
+{
+    const juce::ScopedLock sl (lock);
+    outputRate = info.sampleRate;
+    fadeSamples = juce::jmax (8, juce::roundToInt (outputRate * 0.002));   // 2 ms anti-click fades
+    killAllVoices();
+}
+
+//==============================================================================
+void SlicerSamplerPlugin::setSample (SampleBuffer newSample, double rate)
+{
+    SampleBuffer old;
+
+    {
+        const juce::ScopedLock sl (lock);
+        old = std::move (sample);
+        sample = std::move (newSample);
+        sampleFileRate = rate > 0 ? rate : 44100.0;
+        slices.assign (1, 0);
+        currentSlice = 0;
+        killAllVoices();
+    }
+
+    // `old` is released here, on the message thread, never on the audio thread
+}
+
+void SlicerSamplerPlugin::setSlices (const std::vector<int>& starts)
+{
+    const juce::ScopedLock sl (lock);
+    slices.clear();
+    slices.push_back (0);
+
+    for (auto s : starts)
+        if (s > slices.back() && (int) slices.size() < maxSlices)
+            slices.push_back (s);
+}
+
+//==============================================================================
+void SlicerSamplerPlugin::applyToBuffer (const te::PluginRenderContext& fc)
+{
+    if (fc.destBuffer == nullptr)
+        return;
+
+    auto& dest = *fc.destBuffer;
+    const int start = fc.bufferStartSample;
+    const int num = fc.bufferNumSamples;
+
+    for (int ch = 0; ch < dest.getNumChannels(); ++ch)
+        dest.clear (ch, start, num);
+
+    const juce::ScopedTryLock sl (lock);
+
+    if (! sl.isLocked())
+        return;   // the sample is being swapped right now: one silent block
+
+    int done = 0;
+
+    if (auto* midi = fc.bufferForMidiMessages)
+    {
+        if (midi->isAllNotesOff)
+            killAllVoices();
+
+        // Render up to each event, then apply it: sample-accurate
+        for (auto& m : *midi)
+        {
+            const int pos = juce::jlimit (0, num, juce::roundToInt ((m.getTimeStamp() - fc.midiBufferOffset) * outputRate));
+
+            if (pos > done)
+            {
+                render (dest, start + done, pos - done);
+                done = pos;
+            }
+
+            handleMidi (m);
+        }
+    }
+
+    if (done < num)
+        render (dest, start + done, num - done);
+}
+
+void SlicerSamplerPlugin::handleMidi (const juce::MidiMessage& m)
+{
+    if (m.isNoteOn())
+    {
+        startNote (m.getNoteNumber(), m.getFloatVelocity());
+    }
+    else if (m.isNoteOff())
+    {
+        stopNote (m.getNoteNumber());
+    }
+    else if (m.isController())
+    {
+        if (m.getControllerNumber() == sliceSelectCC)
+            currentSlice = m.getControllerValue();
+        else if (m.getControllerNumber() == 123)
+            for (auto& v : voices)
+                if (v.active && v.releaseLeft < 0)
+                    v.releaseLeft = fadeSamples;
+    }
+    else if (m.isPitchWheel())
+    {
+        const double semis = (m.getPitchWheelValue() - 8192) / 8192.0 * 2.0;
+        bendFactor = std::pow (2.0, semis / 12.0);
+    }
+    else if (m.isAllNotesOff() || m.isAllSoundOff())
+    {
+        killAllVoices();
+    }
+}
+
+void SlicerSamplerPlugin::startNote (int note, float velocity)
+{
+    if (sample == nullptr || sample->getNumSamples() == 0)
+        return;
+
+    const int length = sample->getNumSamples();
+    const int slice = juce::jlimit (0, (int) slices.size() - 1, currentSlice);
+    const int sliceStart = juce::jmin (slices[(size_t) slice], length - 1);
+    const int sliceEnd = slice + 1 < (int) slices.size() ? juce::jmin (slices[(size_t) slice + 1], length) : length;
+
+    // Free voice, else steal the oldest
+    Voice* voice = nullptr;
+
+    for (auto& v : voices)
+        if (! v.active) { voice = &v; break; }
+
+    if (voice == nullptr)
+    {
+        voice = &voices[0];
+
+        for (auto& v : voices)
+            if (v.age < voice->age)
+                voice = &v;
+    }
+
+    voice->active = true;
+    voice->note = note;
+    voice->pos = sliceStart;
+    voice->end = sliceEnd;
+    voice->pitchRatio = std::pow (2.0, (note - rootNote) / 12.0) * sampleFileRate / outputRate;
+    voice->gain = velocity * velocity;
+    voice->fadeInPos = 0;
+    voice->releaseLeft = -1;
+    voice->age = ++noteCounter;
+}
+
+void SlicerSamplerPlugin::stopNote (int note)
+{
+    for (auto& v : voices)
+        if (v.active && v.note == note && v.releaseLeft < 0)
+            v.releaseLeft = fadeSamples;
+}
+
+void SlicerSamplerPlugin::killAllVoices()
+{
+    for (auto& v : voices)
+        v.active = false;
+}
+
+void SlicerSamplerPlugin::render (juce::AudioBuffer<float>& dest, int startSample, int numSamples)
+{
+    if (sample == nullptr || numSamples <= 0)
+        return;
+
+    const int srcChans = sample->getNumChannels();
+    const int destChans = juce::jmin (2, dest.getNumChannels());
+
+    if (srcChans == 0 || destChans == 0)
+        return;
+
+    const float* srcL = sample->getReadPointer (0);
+    const float* srcR = sample->getReadPointer (juce::jmin (1, srcChans - 1));
+    float* outL = dest.getWritePointer (0, startSample);
+    float* outR = dest.getWritePointer (destChans - 1, startSample);
+    const float fadeLen = (float) fadeSamples;
+
+    for (auto& v : voices)
+    {
+        if (! v.active)
+            continue;
+
+        const double inc = v.pitchRatio * bendFactor;
+        const int lastIndex = (int) v.end - 1;
+
+        for (int i = 0; i < numSamples; ++i)
+        {
+            if (v.pos >= v.end || v.releaseLeft == 0)
+            {
+                v.active = false;
+                break;
+            }
+
+            const int i0 = (int) v.pos;
+            const float frac = (float) (v.pos - i0);
+            const int i1 = juce::jmin (i0 + 1, lastIndex);
+
+            float env = 1.0f;
+
+            if (v.fadeInPos < fadeSamples)
+                env *= (float) v.fadeInPos++ / fadeLen;
+
+            if (v.releaseLeft > 0)
+                env *= (float) v.releaseLeft-- / fadeLen;
+
+            // Fade out just before the slice end so slices never click
+            const float samplesToEnd = (float) ((v.end - v.pos) / inc);
+
+            if (samplesToEnd < fadeLen)
+                env *= samplesToEnd / fadeLen;
+
+            const float g = v.gain * env;
+            outL[i] += g * (srcL[i0] + frac * (srcL[i1] - srcL[i0]));
+
+            if (destChans > 1)
+                outR[i] += g * (srcR[i0] + frac * (srcR[i1] - srcR[i0]));
+
+            v.pos += inc;
+        }
+    }
+}
+
+} // namespace lt

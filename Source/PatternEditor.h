@@ -9,9 +9,14 @@ namespace lt
 //==============================================================================
 /**
     The pattern view. ProTracker-style: the active row is locked to the vertical
-    centre of the view and the pattern scrolls underneath it.
+    centre of the view and the pattern scrolls underneath it. Tracks scroll sideways
+    to keep the cursor's track in view.
 
-    Columns per track:  NOTE (C-4) | VELOCITY (4 hex digits = MIDI 2.0 16-bit)
+    A track cell reads   C-4 7F C4A 7F D-- 03
+                         |   |  |      `- FX2: command, index, value
+                         |   |  `- FX1: command, index, value
+                         |   `- velocity (00-7F)
+                         `- note
 */
 class PatternEditor  : public juce::Component,
                        private juce::Timer,
@@ -28,18 +33,23 @@ public:
     int getEditStep() const noexcept                { return editStep; }
     void setEditStep (int s)                        { editStep = juce::jlimit (0, 16, s); }
 
-    uint16_t getDefaultVelocity() const noexcept    { return defaultVelocity; }
-    void setDefaultVelocity (uint16_t v)            { defaultVelocity = v; }
+    uint8_t getDefaultVelocity() const noexcept     { return defaultVelocity; }
+    void setDefaultVelocity (int v)                 { defaultVelocity = (uint8_t) juce::jlimit (0, 127, v); }
 
     bool isEditMode() const noexcept                { return editMode; }
     void setEditMode (bool);
 
     int getCursorRow() const noexcept               { return cursorRow; }
+    int getCursorTrack() const noexcept             { return cursorTrack; }
+    void setCursorTrack (int track);
 
     void togglePlay (bool fromCursor);
 
-    /** Called when octave / edit mode / play state change from the keyboard. */
+    /** Called when octave / edit mode / play state / current track change. */
     std::function<void()> onStateChange;
+
+    /** Called when a track header is clicked (the track becomes current first). */
+    std::function<void (int track)> onTrackHeaderClicked;
 
     //==============================================================================
     void paint (juce::Graphics&) override;
@@ -47,47 +57,95 @@ public:
     bool keyPressed (const juce::KeyPress&) override;
     bool keyStateChanged (bool isKeyDown) override;
     void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
     void focusLost (FocusChangeType) override;
 
-    // Column indices within a track
-    enum Column { noteColumn = 0, vel1, vel2, vel3, vel4, numColumns };
-
 private:
+    //==============================================================================
+    /** What a cursor position edits within a track. */
+    struct Column
+    {
+        enum Kind { note, velocity, fxCommand, fxIndex, fxValue };
+
+        Kind kind;
+        int charPos;      // position within the cell text
+        int width;        // characters highlighted by the cursor
+        int fx = -1;      // FX slot for fx columns
+        int nibble = 0;   // 1 = high hex digit, 0 = low
+    };
+
+    static const std::vector<Column>& getColumns();
+    static constexpr int cellTextChars = 20;   // "C-4 7F C4A 7F D-- 03"
+    static constexpr int numTracks = Pattern::numTracks;
+
     TrackerEngine& engine;
     Pattern& pattern;
 
-    int cursorRow = 0, cursorColumn = noteColumn;
+    int cursorRow = 0, cursorColumn = 0, cursorTrack = 0;
+    int firstVisibleTrack = 0;
     int octave = 4, editStep = 1;
-    uint16_t defaultVelocity = 0xffff;
+    uint8_t defaultVelocity = 0x7f;
     bool editMode = true;
     int lastPlayingRow = -1;
 
-    int auditionNote = -1, auditionKeyCode = 0;
+    int auditionNote = -1, auditionKeyCode = 0, auditionTrack = 0;
 
-    // Layout (in characters / pixels)
-    float charWidth = 10.0f;
-    int rowHeight = 18;
-    juce::Rectangle<int> tableArea;
-    int rowNumberChars = 3;
+    // Selection: a block of whole steps (rows x tracks), inclusive. anchorRow < 0 = none.
+    int anchorRow = -1, anchorTrack = 0, endRow = -1, endTrack = 0;
+    int dragCentreRow = 0, dragStartRow = -1, dragStartTrack = 0;
+
+    // Layout
+    float fontHeight = 15.0f;     // chosen in resized() so all tracks fit if possible
+    float charWidth = 9.0f;
+    int rowHeight = 17;
+    int headerHeight = 42;
+    int rowNumberWidth = 40;
+    int trackWidth = 200;
+    int tableX = 0;
+    float horizontalWheel = 0.0f;
 
     void timerCallback() override;
     void changeListenerCallback (juce::ChangeBroadcaster*) override  { repaint(); }
 
+    // Layout helpers
+    int getNumVisibleTracks() const;
+    int trackX (int track) const;                   // left edge of a track column
+    int charX (int track, float charPos) const;     // x of a character in a track cell
+    int trackAtX (int x) const;                     // -1 if outside the tracks
+    int rowAtY (int y, int centreRow) const;
+    void ensureCursorTrackVisible();
+    void drawCell (juce::Graphics&, const Step&, int track, int y, bool dim) const;
+
+    // Selection & clipboard
+    bool hasSelection() const noexcept              { return anchorRow >= 0; }
+    juce::Range<int> getSelectedRows() const;       // [start, end) - cursor row if nothing selected
+    juce::Range<int> getSelectedTracks() const;     // [start, end) - cursor track if nothing selected
+    void clearSelection();
+    void extendSelection (int deltaRows, int deltaTracks);
+    void selectAll();
+    void copySelection();
+    void cutSelection();
+    void paste();
+    void clearSelectionContents();
+    void showContextMenu();
+
+    // Editing
     int getCentreRow() const;
     void moveCursor (int deltaRows);
+    void moveColumn (int delta);
     void advance();
+    Step getCursorStep() const                      { return pattern.getStep (cursorTrack, cursorRow); }
+    void setCursorStep (const Step& s)              { pattern.setStep (cursorTrack, cursorRow, s); }
     void enterNote (int note, int keyCode);
     void enterNoteOff();
-    void enterVelocityDigit (int digit);
-    void clearStep();
+    void enterHexDigit (const Column&, int digit);
+    void enterFxCommand (const Column&, uint8_t command);
+    void clearAtCursor();
     void insertRow();
     void deleteRow();
     void transpose (int semitones);
     void stopAudition();
-
-    int columnX (int column) const;     // x of a column's first character, relative to the track cell
-    juce::Rectangle<int> getTrackCellArea() const;
 
     static int pianoKeyToSemitone (juce::juce_wchar);
     static int hexDigit (juce::juce_wchar);

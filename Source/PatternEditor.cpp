@@ -5,10 +5,39 @@ namespace lt
 
 namespace
 {
-    constexpr float fontHeight = 17.0f;
-    constexpr float cellPadChars = 1.5f;
-    constexpr float noteToVelGapChars = 1.5f;
-    constexpr float cellChars = cellPadChars + 3.0f + noteToVelGapChars + 4.0f + cellPadChars;
+    constexpr float maxFontHeight = 17.0f, minFontHeight = 12.0f;
+    constexpr float cellPadChars = 0.75f;
+
+    // Clipboard: a header line, then one line per row with one packed step (16 hex digits)
+    // per track, separated by spaces. Version 1 (single column) pastes fine too.
+    const juce::String clipboardHeaderPrefix = "LONDONTRACKER-STEPS";
+}
+
+//==============================================================================
+const std::vector<PatternEditor::Column>& PatternEditor::getColumns()
+{
+    // Cell text:  C-4 7F C4A 7F D-- 03
+    //             0   4  7      14
+    static const std::vector<Column> columns
+    {
+        { Column::note,      0, 3 },
+        { Column::velocity,  4, 1, -1, 1 },
+        { Column::velocity,  5, 1, -1, 0 },
+
+        { Column::fxCommand, 7, 1, 0 },
+        { Column::fxIndex,   8, 1, 0, 1 },
+        { Column::fxIndex,   9, 1, 0, 0 },
+        { Column::fxValue,  11, 1, 0, 1 },
+        { Column::fxValue,  12, 1, 0, 0 },
+
+        { Column::fxCommand, 14, 1, 1 },
+        { Column::fxIndex,   15, 1, 1, 1 },
+        { Column::fxIndex,   16, 1, 1, 0 },
+        { Column::fxValue,   18, 1, 1, 1 },
+        { Column::fxValue,   19, 1, 1, 0 },
+    };
+
+    return columns;
 }
 
 PatternEditor::PatternEditor (TrackerEngine& e)
@@ -17,12 +46,14 @@ PatternEditor::PatternEditor (TrackerEngine& e)
     setWantsKeyboardFocus (true);
     setOpaque (true);
     pattern.addChangeListener (this);
+    engine.addChangeListener (this);
     startTimerHz (60);
 }
 
 PatternEditor::~PatternEditor()
 {
     stopAudition();
+    engine.removeChangeListener (this);
     pattern.removeChangeListener (this);
 }
 
@@ -36,6 +67,22 @@ void PatternEditor::setEditMode (bool shouldEdit)
 {
     editMode = shouldEdit;
     repaint();
+}
+
+void PatternEditor::setCursorTrack (int track)
+{
+    track = juce::jlimit (0, numTracks - 1, track);
+
+    if (track != cursorTrack)
+    {
+        stopAudition();
+        cursorTrack = track;
+        ensureCursorTrackVisible();
+        repaint();
+
+        if (onStateChange)
+            onStateChange();
+    }
 }
 
 void PatternEditor::togglePlay (bool fromCursor)
@@ -84,26 +131,104 @@ void PatternEditor::timerCallback()
 //==============================================================================
 void PatternEditor::resized()
 {
-    auto font = trackerFont (fontHeight);
-    charWidth = juce::GlyphArrangement::getStringWidth (font, "0");
-    rowHeight = juce::roundToInt (fontHeight * 1.15f);
+    // Pick the largest font that fits all tracks; below the minimum, scroll sideways instead
+    for (fontHeight = maxFontHeight; ; fontHeight -= 0.5f)
+    {
+        charWidth = juce::GlyphArrangement::getStringWidth (trackerFont (fontHeight), "0");
+        rowNumberWidth = juce::roundToInt (charWidth * 5.0f);
+        trackWidth = juce::roundToInt (charWidth * ((float) cellTextChars + 2.0f * cellPadChars));
 
-    const int tableWidth = juce::roundToInt (charWidth * ((float) rowNumberChars + 2.0f + cellChars)) + 8;
-    tableArea = getLocalBounds().withSizeKeepingCentre (juce::jmin (getWidth(), tableWidth), getHeight());
+        if (fontHeight <= minFontHeight || rowNumberWidth + trackWidth * numTracks <= getWidth())
+            break;
+    }
+
+    rowHeight = juce::roundToInt (fontHeight * 1.2f);
+    headerHeight = juce::roundToInt (fontHeight * 1.15f) * 2 + 8;
+
+    // Centre the table when every track fits, otherwise start at the left
+    const int fullWidth = rowNumberWidth + trackWidth * numTracks;
+    tableX = fullWidth <= getWidth() ? (getWidth() - fullWidth) / 2 : 0;
+
+    ensureCursorTrackVisible();
 }
 
-juce::Rectangle<int> PatternEditor::getTrackCellArea() const
+int PatternEditor::getNumVisibleTracks() const
 {
-    const int rowNumWidth = juce::roundToInt (charWidth * ((float) rowNumberChars + 2.0f));
-    return tableArea.withTrimmedLeft (rowNumWidth);
+    return juce::jlimit (1, numTracks, (getWidth() - tableX - rowNumberWidth) / juce::jmax (1, trackWidth));
 }
 
-int PatternEditor::columnX (int column) const
+int PatternEditor::trackX (int track) const
 {
-    if (column == noteColumn)
-        return juce::roundToInt (charWidth * cellPadChars);
+    return tableX + rowNumberWidth + (track - firstVisibleTrack) * trackWidth;
+}
 
-    return juce::roundToInt (charWidth * (cellPadChars + 3.0f + noteToVelGapChars + (float) (column - vel1)));
+int PatternEditor::charX (int track, float charPos) const
+{
+    return trackX (track) + juce::roundToInt (charWidth * (cellPadChars + charPos));
+}
+
+int PatternEditor::trackAtX (int x) const
+{
+    if (x < tableX + rowNumberWidth)
+        return -1;
+
+    const int t = firstVisibleTrack + (x - tableX - rowNumberWidth) / juce::jmax (1, trackWidth);
+    return t < juce::jmin (numTracks, firstVisibleTrack + getNumVisibleTracks()) ? t : -1;
+}
+
+int PatternEditor::rowAtY (int y, int centreRow) const
+{
+    const int bodyHeight = getHeight() - headerHeight;
+    const int centreIndex = (bodyHeight / rowHeight) / 2;
+    const int offset = (int) std::floor ((y - headerHeight) / (double) rowHeight);
+    return centreRow + offset - centreIndex;
+}
+
+void PatternEditor::ensureCursorTrackVisible()
+{
+    const int visible = getNumVisibleTracks();
+
+    if (cursorTrack < firstVisibleTrack)
+        firstVisibleTrack = cursorTrack;
+    else if (cursorTrack >= firstVisibleTrack + visible)
+        firstVisibleTrack = cursorTrack - visible + 1;
+
+    firstVisibleTrack = juce::jlimit (0, juce::jmax (0, numTracks - visible), firstVisibleTrack);
+}
+
+//==============================================================================
+void PatternEditor::drawCell (juce::Graphics& g, const Step& step, int track, int y, bool dim) const
+{
+    auto text = [&] (const juce::String& s, float pos, juce::Colour c)
+    {
+        g.setColour (dim ? c.withMultipliedAlpha (0.35f) : c);
+        g.drawText (s, charX (track, pos), y, juce::roundToInt (charWidth * ((float) s.length() + 0.5f)), rowHeight,
+                    juce::Justification::centredLeft, false);
+    };
+
+    text (NoteNames::toString (step),
+          0, step.isNote() ? Palette::noteText : (step.isNoteOff() ? Palette::noteOffText : Palette::emptyText));
+
+    if (step.isNote())  text (hex2 (step.velocity), 4, Palette::velocityText);
+    else                text ("..", 4, Palette::emptyText);
+
+    for (int i = 0; i < Step::numFx; ++i)
+    {
+        const auto& f = step.fx[(size_t) i];
+        const float base = 7.0f + 7.0f * (float) i;
+
+        if (f.isEmpty())
+        {
+            text ("...", base, Palette::emptyText);
+            text ("..", base + 4.0f, Palette::emptyText);
+            continue;
+        }
+
+        text (juce::String::charToString ((juce::juce_wchar) f.command), base, Palette::fxCommand);
+        text (Fx::usesIndex (f.command) ? hex2 (f.index) : juce::String ("--"), base + 1.0f,
+              Fx::usesIndex (f.command) ? Palette::fxIndex : Palette::emptyText);
+        text (hex2 (f.value), base + 4.0f, Palette::fxValue);
+    }
 }
 
 void PatternEditor::paint (juce::Graphics& g)
@@ -111,23 +236,67 @@ void PatternEditor::paint (juce::Graphics& g)
     g.fillAll (Palette::patternBg);
 
     const auto font = trackerFont (fontHeight);
-    g.setFont (font);
+    const float smallFont = juce::jmax (10.0f, fontHeight - 3.0f);
+    const int headerLine = (headerHeight - 8) / 2;
+    const int visibleTracks = getNumVisibleTracks();
+    const int lastTrack = juce::jmin (numTracks, firstVisibleTrack + visibleTracks);
+    const int tableRight = trackX (lastTrack);
 
-    const int headerHeight = rowHeight + 8;
-    const auto cell = getTrackCellArea();
-
-    // --- header
+    // --- header: per-track name/mode + column labels
     {
         auto header = getLocalBounds().removeFromTop (headerHeight);
         drawPanel (g, header);
 
+        const int line1Y = header.getY() + 4, line2Y = line1Y + headerLine;
+
         g.setColour (Palette::panelText);
-        g.setFont (trackerFont (14.0f));
-        g.drawText ("ROW", tableArea.withY (header.getY()).withHeight (header.getHeight()).withWidth (cell.getX() - tableArea.getX()),
-                    juce::Justification::centred);
-        g.drawText ("TRACK 01", cell.withY (header.getY()).withHeight (header.getHeight()), juce::Justification::centred);
-        g.setFont (font);
+        g.setFont (trackerFont (smallFont));
+        g.drawText ("ROW", tableX, line2Y, rowNumberWidth, headerLine, juce::Justification::centred);
+
+        // Scroll hints when tracks are hidden
+        if (firstVisibleTrack > 0)
+            g.drawText ("<", 2, line1Y, 12, headerLine, juce::Justification::centred);
+
+        if (lastTrack < numTracks)
+            g.drawText (">", getWidth() - 14, line1Y, 12, headerLine, juce::Justification::centred);
+
+        for (int t = firstVisibleTrack; t < lastTrack; ++t)
+        {
+            auto box = juce::Rectangle<int> (trackX (t) + 1, header.getY() + 2, trackWidth - 2, header.getHeight() - 4);
+            const bool current = t == cursorTrack;
+            const bool muted = engine.isMuted (t);
+
+            if (current)
+            {
+                g.setColour (Palette::bevelDark);
+                g.fillRect (box);
+            }
+
+            drawAmigaBevel (g, box, current, 1);
+
+            const auto textColour = current ? Palette::panelTextHi : Palette::panelText;
+            g.setColour (muted ? textColour.withMultipliedAlpha (0.4f) : textColour);
+            g.setFont (trackerFont (smallFont + 0.5f));
+
+            const auto title = juce::String (t + 1).paddedLeft ('0', 2) + (muted ? "  MUTED  " : "  ")
+                                 + engine.describeChannel (t).toUpperCase();
+            g.drawText (title, box.getX() + 5, line1Y, box.getWidth() - 8, headerLine, juce::Justification::centredLeft, true);
+
+            g.setFont (trackerFont (smallFont - 1.0f));
+            auto label = [&] (const char* s, float pos)
+            {
+                g.drawText (s, charX (t, pos), line2Y, juce::roundToInt (charWidth * 6), headerLine,
+                            juce::Justification::centredLeft, false);
+            };
+
+            label ("NOTE", 0);
+            label ("VL", 4);
+            label ("FX1", 7);
+            label ("FX2", 14);
+        }
     }
+
+    g.setFont (font);
 
     auto body = getLocalBounds().withTrimmedTop (headerHeight);
     const int visibleRows = body.getHeight() / rowHeight + 1;
@@ -136,7 +305,16 @@ void PatternEditor::paint (juce::Graphics& g)
     const int length = pattern.getLength();
     const int playRow = engine.getPlayingRow();
     const int rowsPerBeat = 4;
+    const auto& columns = getColumns();
+    const auto selRows = getSelectedRows();
+    const auto selTracks = getSelectedTracks();
 
+    std::array<bool, numTracks> muted {};
+
+    for (int t = 0; t < numTracks; ++t)
+        muted[(size_t) t] = engine.isMuted (t);
+
+    g.saveState();
     g.reduceClipRegion (body);
 
     for (int i = 0; i < visibleRows; ++i)
@@ -147,7 +325,7 @@ void PatternEditor::paint (juce::Graphics& g)
         if (row < 0 || row >= length)
             continue;
 
-        auto rowArea = juce::Rectangle<int> (tableArea.getX(), y, tableArea.getWidth(), rowHeight);
+        auto rowArea = juce::Rectangle<int> (tableX, y, tableRight - tableX, rowHeight);
 
         // Backgrounds: bars & beats, then the centre "edit line"
         if (row == centreRow)
@@ -166,47 +344,52 @@ void PatternEditor::paint (juce::Graphics& g)
             g.fillRect (rowArea);
         }
 
-        // Row number
-        auto numArea = rowArea.withRight (cell.getX()).withTrimmedLeft (juce::roundToInt (charWidth * 0.5f));
+        // Selected block
+        if (hasSelection() && selRows.contains (row))
+        {
+            const int t0 = juce::jmax (selTracks.getStart(), firstVisibleTrack);
+            const int t1 = juce::jmin (selTracks.getEnd(), lastTrack);
 
+            if (t1 > t0)
+            {
+                g.setColour (Palette::selection);
+                g.fillRect (trackX (t0), y, trackX (t1) - trackX (t0), rowHeight);
+            }
+        }
+
+        // Row number
         if (row == playRow)
         {
             g.setColour (Palette::playRow.brighter (0.4f));
-            g.fillRect (numArea.removeFromLeft (3).reduced (0, 2));
+            g.fillRect (tableX + 3, y + 2, 3, rowHeight - 4);
         }
 
         g.setColour (row % rowsPerBeat == 0 ? Palette::rowNumberBar : Palette::rowNumber);
-        g.drawText (juce::String (row).paddedLeft ('0', rowNumberChars),
-                    rowArea.withRight (cell.getX()).withTrimmedLeft (juce::roundToInt (charWidth)), juce::Justification::centredLeft, false);
+        g.drawText (juce::String (row).paddedLeft ('0', 3),
+                    tableX + juce::roundToInt (charWidth), y, rowNumberWidth, rowHeight, juce::Justification::centredLeft, false);
 
         // Cursor
-        if (row == cursorRow && hasKeyboardFocus (true))
+        if (row == cursorRow && hasKeyboardFocus (true) && cursorTrack >= firstVisibleTrack && cursorTrack < lastTrack)
         {
-            const int cx = cell.getX() + columnX (cursorColumn);
-            const int cw = juce::roundToInt (charWidth * (cursorColumn == noteColumn ? 3.0f : 1.0f));
+            const auto& c = columns[(size_t) cursorColumn];
+            const int cx = charX (cursorTrack, (float) c.charPos);
+            const int cw = juce::roundToInt (charWidth * (float) c.width);
             g.setColour (Palette::cursor.withAlpha (0.55f));
             g.fillRect (cx - 1, y + 1, cw + 2, rowHeight - 2);
         }
 
-        // Cell contents
-        const auto step = pattern.getStep (row);
-        const auto noteText = NoteNames::toString (step);
-
-        g.setColour (step.isNote() ? Palette::noteText : (step.isNoteOff() ? Palette::noteOffText : Palette::emptyText));
-        g.drawText (noteText, cell.getX() + columnX (noteColumn), y, juce::roundToInt (charWidth * 3.5f), rowHeight,
-                    juce::Justification::centredLeft, false);
-
-        g.setColour (step.isNote() ? Palette::velocityText : Palette::emptyText);
-        g.drawText (step.isNote() ? juce::String::toHexString ((int) step.velocity).toUpperCase().paddedLeft ('0', 4) : juce::String ("...."),
-                    cell.getX() + columnX (vel1), y, juce::roundToInt (charWidth * 4.5f), rowHeight,
-                    juce::Justification::centredLeft, false);
+        for (int t = firstVisibleTrack; t < lastTrack; ++t)
+            drawCell (g, pattern.getStep (t, row), t, y, muted[(size_t) t]);
     }
 
     // Column separators
     g.setColour (Palette::separator);
-    g.fillRect (cell.getX(), body.getY(), 1, body.getHeight());
-    g.fillRect (cell.getRight() - 1, body.getY(), 1, body.getHeight());
-    g.fillRect (tableArea.getX(), body.getY(), 1, body.getHeight());
+    g.fillRect (tableX, body.getY(), 1, body.getHeight());
+
+    for (int t = firstVisibleTrack; t <= lastTrack; ++t)
+        g.fillRect (trackX (t), body.getY(), 1, body.getHeight());
+
+    g.restoreState();
 }
 
 //==============================================================================
@@ -214,6 +397,18 @@ void PatternEditor::moveCursor (int delta)
 {
     const int length = pattern.getLength();
     cursorRow = ((cursorRow + delta) % length + length) % length;
+    repaint();
+}
+
+void PatternEditor::moveColumn (int delta)
+{
+    // Left/right walk through every column of every track
+    const int numColumns = (int) getColumns().size();
+    const int total = numColumns * numTracks;
+    const int pos = ((cursorTrack * numColumns + cursorColumn + delta) % total + total) % total;
+
+    cursorColumn = pos % numColumns;
+    setCursorTrack (pos / numColumns);
     repaint();
 }
 
@@ -228,22 +423,23 @@ void PatternEditor::enterNote (int note, int keyCode)
 {
     note = juce::jlimit (0, 127, note);
 
-    // Audition through the MIDI 2.0 path (skip auto-repeats of a held key)
-    if (! (auditionNote == note && auditionKeyCode == keyCode))
+    // Audition through the track's MIDI 2.0 path (skip auto-repeats of a held key)
+    if (! (auditionNote == note && auditionKeyCode == keyCode && auditionTrack == cursorTrack))
     {
         stopAudition();
-        engine.auditionNoteOn (note, defaultVelocity);
+        engine.auditionNoteOn (cursorTrack, note, defaultVelocity);
         auditionNote = note;
         auditionKeyCode = keyCode;
+        auditionTrack = cursorTrack;
     }
 
     if (! editMode)
         return;
 
-    Step s;
+    auto s = getCursorStep();   // keep the row's FX
     s.note = note;
     s.velocity = defaultVelocity;
-    pattern.setStep (cursorRow, s);
+    setCursorStep (s);
     advance();
 }
 
@@ -252,46 +448,94 @@ void PatternEditor::enterNoteOff()
     if (! editMode)
         return;
 
-    Step s;
+    auto s = getCursorStep();
     s.note = Step::noteOff;
-    pattern.setStep (cursorRow, s);
+    s.velocity = 0;
+    setCursorStep (s);
     advance();
 }
 
-void PatternEditor::enterVelocityDigit (int digit)
+void PatternEditor::enterHexDigit (const Column& c, int digit)
 {
     if (! editMode)
         return;
 
-    auto s = pattern.getStep (cursorRow);
+    auto s = getCursorStep();
 
-    if (! s.isNote())
-        return;
-
-    const int shift = (3 - (cursorColumn - vel1)) * 4;
-    s.velocity = (uint16_t) ((s.velocity & ~(0xf << shift)) | (digit << shift));
-    pattern.setStep (cursorRow, s);
-
-    // Type the 4 hex digits left to right, then drop down a row
-    if (cursorColumn < vel4)
+    auto setNibble = [&] (uint8_t& target)
     {
-        ++cursorColumn;
+        const int shift = c.nibble * 4;
+        const int v = (target & ~(0xf << shift)) | (digit << shift);
+        target = (uint8_t) juce::jmin (0x7f, v);   // MIDI 1.0 range
+    };
+
+    if (c.kind == Column::velocity)
+    {
+        if (! s.isNote())
+            return;
+
+        setNibble (s.velocity);
     }
     else
     {
-        cursorColumn = vel1;
-        advance();
+        auto& f = s.fx[(size_t) c.fx];
+
+        if (f.isEmpty() || (c.kind == Column::fxIndex && ! Fx::usesIndex (f.command)))
+            return;
+
+        setNibble (c.kind == Column::fxIndex ? f.index : f.value);
     }
 
+    setCursorStep (s);
+
+    // Values are typed horizontally: each digit moves to the next place on the same row.
+    // Only notes move the cursor down.
+    cursorColumn = juce::jmin (cursorColumn + 1, (int) getColumns().size() - 1);
     repaint();
 }
 
-void PatternEditor::clearStep()
+void PatternEditor::enterFxCommand (const Column& c, uint8_t command)
 {
     if (! editMode)
         return;
 
-    pattern.setStep (cursorRow, {});
+    auto s = getCursorStep();
+    auto& f = s.fx[(size_t) c.fx];
+
+    if (f.isEmpty())
+        f = {};
+
+    f.command = command;
+
+    if (! Fx::usesIndex (command))
+        f.index = 0;
+
+    setCursorStep (s);
+
+    // A command alone does nothing: hop straight to its first parameter digit
+    cursorColumn += Fx::usesIndex (command) ? 1 : 3;
+    repaint();
+}
+
+void PatternEditor::clearAtCursor()
+{
+    if (! editMode)
+        return;
+
+    const auto& c = getColumns()[(size_t) cursorColumn];
+    auto s = getCursorStep();
+
+    if (c.fx >= 0)
+    {
+        s.fx[(size_t) c.fx] = {};
+    }
+    else
+    {
+        s.note = Step::empty;
+        s.velocity = 0;
+    }
+
+    setCursorStep (s);
     advance();
 }
 
@@ -301,9 +545,9 @@ void PatternEditor::insertRow()
         return;
 
     for (int r = pattern.getLength() - 1; r > cursorRow; --r)
-        pattern.setStep (r, pattern.getStep (r - 1));
+        pattern.setStep (cursorTrack, r, pattern.getStep (cursorTrack, r - 1));
 
-    pattern.setStep (cursorRow, {});
+    setCursorStep ({});
 }
 
 void PatternEditor::deleteRow()
@@ -314,9 +558,9 @@ void PatternEditor::deleteRow()
     const int length = pattern.getLength();
 
     for (int r = cursorRow; r < length - 1; ++r)
-        pattern.setStep (r, pattern.getStep (r + 1));
+        pattern.setStep (cursorTrack, r, pattern.getStep (cursorTrack, r + 1));
 
-    pattern.setStep (length - 1, {});
+    pattern.setStep (cursorTrack, length - 1, {});
 }
 
 void PatternEditor::transpose (int semitones)
@@ -324,15 +568,15 @@ void PatternEditor::transpose (int semitones)
     if (! editMode)
         return;
 
-    auto s = pattern.getStep (cursorRow);
+    auto s = getCursorStep();
 
     if (s.isNote())
     {
         s.note = juce::jlimit (0, 127, s.note + semitones);
-        pattern.setStep (cursorRow, s);
+        setCursorStep (s);
         stopAudition();
-        engine.auditionNoteOn (s.note, s.velocity);
-        engine.auditionNoteOff (s.note);
+        engine.auditionNoteOn (cursorTrack, s.note, s.velocity);
+        engine.auditionNoteOff (cursorTrack, s.note);
     }
 }
 
@@ -340,10 +584,163 @@ void PatternEditor::stopAudition()
 {
     if (auditionNote >= 0)
     {
-        engine.auditionNoteOff (auditionNote);
+        engine.auditionNoteOff (auditionTrack, auditionNote);
         auditionNote = -1;
         auditionKeyCode = 0;
     }
+}
+
+//==============================================================================
+juce::Range<int> PatternEditor::getSelectedRows() const
+{
+    if (! hasSelection())
+        return { cursorRow, cursorRow + 1 };
+
+    return { juce::jmin (anchorRow, endRow), juce::jmax (anchorRow, endRow) + 1 };
+}
+
+juce::Range<int> PatternEditor::getSelectedTracks() const
+{
+    if (! hasSelection())
+        return { cursorTrack, cursorTrack + 1 };
+
+    return { juce::jmin (anchorTrack, endTrack), juce::jmax (anchorTrack, endTrack) + 1 };
+}
+
+void PatternEditor::clearSelection()
+{
+    if (hasSelection())
+    {
+        anchorRow = endRow = -1;
+        repaint();
+    }
+}
+
+void PatternEditor::extendSelection (int deltaRows, int deltaTracks)
+{
+    if (! hasSelection())
+    {
+        anchorRow = endRow = cursorRow;
+        anchorTrack = endTrack = cursorTrack;
+    }
+
+    endRow = juce::jlimit (0, pattern.getLength() - 1, endRow + deltaRows);
+    endTrack = juce::jlimit (0, numTracks - 1, endTrack + deltaTracks);
+    cursorRow = endRow;
+
+    if (deltaTracks != 0)
+    {
+        cursorTrack = endTrack;
+        ensureCursorTrackVisible();
+    }
+
+    repaint();
+}
+
+void PatternEditor::selectAll()
+{
+    anchorRow = 0;
+    endRow = pattern.getLength() - 1;
+    anchorTrack = 0;
+    endTrack = numTracks - 1;
+    repaint();
+}
+
+void PatternEditor::copySelection()
+{
+    const auto rows = getSelectedRows();
+    const auto tracks = getSelectedTracks();
+    juce::String text = clipboardHeaderPrefix + " 2\n";
+
+    for (int r = rows.getStart(); r < rows.getEnd(); ++r)
+    {
+        juce::StringArray cells;
+
+        for (int t = tracks.getStart(); t < tracks.getEnd(); ++t)
+            cells.add (juce::String::toHexString ((juce::int64) pattern.getStep (t, r).pack()).paddedLeft ('0', 16));
+
+        text << cells.joinIntoString (" ") << "\n";
+    }
+
+    juce::SystemClipboard::copyTextToClipboard (text);
+}
+
+void PatternEditor::cutSelection()
+{
+    copySelection();
+    clearSelectionContents();
+}
+
+void PatternEditor::clearSelectionContents()
+{
+    const auto rows = getSelectedRows();
+    const auto tracks = getSelectedTracks();
+
+    for (int t = tracks.getStart(); t < tracks.getEnd(); ++t)
+        for (int r = rows.getStart(); r < rows.getEnd(); ++r)
+            pattern.setStep (t, r, {});
+}
+
+void PatternEditor::paste()
+{
+    auto lines = juce::StringArray::fromLines (juce::SystemClipboard::getTextFromClipboard().trim());
+
+    if (lines.size() < 2 || ! lines[0].trim().startsWith (clipboardHeaderPrefix))
+        return;
+
+    // Paste at the top-left of the selection (or the cursor), overwriting
+    const int startRow = hasSelection() ? getSelectedRows().getStart() : cursorRow;
+    const int startTrack = hasSelection() ? getSelectedTracks().getStart() : cursorTrack;
+    const int length = pattern.getLength();
+    int rowsPasted = 0, widest = 0;
+
+    for (int i = 1; i < lines.size() && startRow + rowsPasted < length; ++i)
+    {
+        auto cells = juce::StringArray::fromTokens (lines[i].trim(), " ", {});
+        cells.removeEmptyStrings();
+
+        if (cells.isEmpty())
+            continue;
+
+        for (int c = 0; c < cells.size() && startTrack + c < numTracks; ++c)
+            if (cells[c].containsOnly ("0123456789abcdefABCDEF"))
+                pattern.setStep (startTrack + c, startRow + rowsPasted, Step::unpack ((uint64_t) cells[c].getHexValue64()));
+
+        widest = juce::jmax (widest, juce::jmin (cells.size(), numTracks - startTrack));
+        ++rowsPasted;
+    }
+
+    // Select what was pasted
+    if (rowsPasted > 0 && widest > 0)
+    {
+        anchorRow = startRow;
+        endRow = startRow + rowsPasted - 1;
+        anchorTrack = startTrack;
+        endTrack = startTrack + widest - 1;
+        repaint();
+    }
+}
+
+void PatternEditor::showContextMenu()
+{
+    const auto rows = getSelectedRows();
+    const auto tracks = getSelectedTracks();
+    const int count = rows.getLength() * tracks.getLength();
+    const auto what = count == 1 ? "Step " + juce::String (rows.getStart()).paddedLeft ('0', 3)
+                                       + "  track " + juce::String (tracks.getStart() + 1)
+                                 : juce::String (rows.getLength()) + " rows x " + juce::String (tracks.getLength()) + " tracks";
+    const bool canPaste = juce::SystemClipboard::getTextFromClipboard().startsWith (clipboardHeaderPrefix);
+
+    juce::PopupMenu m;
+    m.addSectionHeader (what);
+    m.addItem ("Copy          Cmd+C", [this] { copySelection(); });
+    m.addItem ("Cut           Cmd+X", [this] { cutSelection(); });
+    m.addItem ("Paste         Cmd+V", canPaste, false, [this] { paste(); });
+    m.addSeparator();
+    m.addItem ("Clear           DEL", [this] { clearSelectionContents(); });
+    m.addItem ("Select all    Cmd+A", [this] { selectAll(); });
+
+    m.showMenuAsync (juce::PopupMenu::Options().withMousePosition());
 }
 
 //==============================================================================
@@ -380,21 +777,60 @@ bool PatternEditor::keyPressed (const juce::KeyPress& key)
     const auto code = key.getKeyCode();
     const auto ch = juce::CharacterFunctions::toLowerCase (key.getTextCharacter());
     const bool cmd = mods.isCommandDown();
+    const bool shift = mods.isShiftDown();
+    const bool playing = engine.isPlaying();
 
     auto notify = [this] { if (onStateChange) onStateChange(); };
 
+    // --- clipboard & selection
+    if (cmd && code == 'C')    { copySelection(); return true; }
+    if (cmd && code == 'X')    { cutSelection();  return true; }
+    if (cmd && code == 'V')    { paste();         return true; }
+    if (cmd && code == 'A')    { selectAll();     return true; }
+
+    if (shift && ! cmd && ! playing)
+    {
+        if (code == juce::KeyPress::upKey)        { extendSelection (-1, 0);  return true; }
+        if (code == juce::KeyPress::downKey)      { extendSelection (1, 0);   return true; }
+        if (code == juce::KeyPress::pageUpKey)    { extendSelection (-16, 0); return true; }
+        if (code == juce::KeyPress::pageDownKey)  { extendSelection (16, 0);  return true; }
+        if (code == juce::KeyPress::leftKey)      { extendSelection (0, -1);  return true; }
+        if (code == juce::KeyPress::rightKey)     { extendSelection (0, 1);   return true; }
+    }
+
+    if (hasSelection() && (code == juce::KeyPress::deleteKey || (code == juce::KeyPress::backspaceKey && ! shift)))
+    {
+        clearSelectionContents();
+        return true;
+    }
+
+    // Plain navigation drops the selection
+    if (! cmd && (code == juce::KeyPress::upKey || code == juce::KeyPress::downKey
+                   || code == juce::KeyPress::pageUpKey || code == juce::KeyPress::pageDownKey
+                   || code == juce::KeyPress::leftKey || code == juce::KeyPress::rightKey
+                   || code == juce::KeyPress::tabKey))
+        clearSelection();
+
     // --- navigation
-    if (cmd && code == juce::KeyPress::upKey)        { transpose (mods.isShiftDown() ? 12 : 1);   return true; }
-    if (cmd && code == juce::KeyPress::downKey)      { transpose (mods.isShiftDown() ? -12 : -1); return true; }
-    if (code == juce::KeyPress::upKey)               { if (! engine.isPlaying()) moveCursor (-1); return true; }
-    if (code == juce::KeyPress::downKey)             { if (! engine.isPlaying()) moveCursor (1);  return true; }
-    if (code == juce::KeyPress::pageUpKey)           { if (! engine.isPlaying()) moveCursor (-16); return true; }
-    if (code == juce::KeyPress::pageDownKey)         { if (! engine.isPlaying()) moveCursor (16);  return true; }
+    if (cmd && code == juce::KeyPress::upKey)        { transpose (shift ? 12 : 1);   return true; }
+    if (cmd && code == juce::KeyPress::downKey)      { transpose (shift ? -12 : -1); return true; }
+    if (code == juce::KeyPress::upKey)               { if (! playing) moveCursor (-1);  return true; }
+    if (code == juce::KeyPress::downKey)             { if (! playing) moveCursor (1);   return true; }
+    if (code == juce::KeyPress::pageUpKey)           { if (! playing) moveCursor (-16); return true; }
+    if (code == juce::KeyPress::pageDownKey)         { if (! playing) moveCursor (16);  return true; }
     if (code == juce::KeyPress::homeKey)             { cursorRow = 0; repaint(); return true; }
     if (code == juce::KeyPress::endKey)              { cursorRow = pattern.getLength() - 1; repaint(); return true; }
-    if (code == juce::KeyPress::leftKey)             { cursorColumn = (cursorColumn + numColumns - 1) % numColumns; repaint(); return true; }
-    if (code == juce::KeyPress::rightKey)            { cursorColumn = (cursorColumn + 1) % numColumns; repaint(); return true; }
-    if (code == juce::KeyPress::tabKey)              { cursorColumn = mods.isShiftDown() ? vel1 : noteColumn; repaint(); return true; }
+    if (code == juce::KeyPress::leftKey)             { moveColumn (-1); return true; }
+    if (code == juce::KeyPress::rightKey)            { moveColumn (1);  return true; }
+
+    // Tab / Shift+Tab: next / previous track (cursor to its note column)
+    if (code == juce::KeyPress::tabKey)
+    {
+        cursorColumn = 0;
+        setCursorTrack ((cursorTrack + (shift ? numTracks - 1 : 1)) % numTracks);
+        repaint();
+        return true;
+    }
 
     // --- transport / modes
     if (code == juce::KeyPress::spaceKey)            { togglePlay (false); return true; }
@@ -405,32 +841,53 @@ bool PatternEditor::keyPressed (const juce::KeyPress& key)
 
     // --- editing
     if (code == juce::KeyPress::insertKey || (cmd && ch == 'i'))                     { insertRow(); return true; }
-    if (code == juce::KeyPress::backspaceKey && mods.isShiftDown())                  { deleteRow(); return true; }
-    if (code == juce::KeyPress::deleteKey || code == juce::KeyPress::backspaceKey)   { clearStep(); return true; }
+    if (code == juce::KeyPress::backspaceKey && shift)                               { deleteRow(); return true; }
+    if (code == juce::KeyPress::deleteKey || code == juce::KeyPress::backspaceKey)   { clearAtCursor(); return true; }
 
     if (cmd || mods.isCtrlDown() || mods.isAltDown())
         return false;
 
-    if (cursorColumn == noteColumn)
+    const auto& column = getColumns()[(size_t) cursorColumn];
+
+    switch (column.kind)
     {
-        if (ch == '1' || ch == '`' || ch == '\\')    { enterNoteOff(); return true; }
-
-        const int semitone = pianoKeyToSemitone (ch);
-
-        if (semitone >= 0)
+        case Column::note:
         {
-            enterNote ((octave + 1) * 12 + semitone, code);
-            return true;
+            if (ch == '1' || ch == '`' || ch == '\\')    { enterNoteOff(); return true; }
+
+            const int semitone = pianoKeyToSemitone (ch);
+
+            if (semitone >= 0)
+            {
+                enterNote ((octave + 1) * 12 + semitone, code);
+                return true;
+            }
+
+            break;
         }
-    }
-    else
-    {
-        const int digit = hexDigit (ch);
 
-        if (digit >= 0)
+        case Column::fxCommand:
         {
-            enterVelocityDigit (digit);
-            return true;
+            const auto upper = (int) juce::CharacterFunctions::toUpperCase (ch);
+
+            if (Fx::isValid (upper))   { enterFxCommand (column, (uint8_t) upper); return true; }
+            if (ch == '.')             { clearAtCursor(); return true; }
+            break;
+        }
+
+        case Column::velocity:
+        case Column::fxIndex:
+        case Column::fxValue:
+        {
+            const int digit = hexDigit (ch);
+
+            if (digit >= 0)
+            {
+                enterHexDigit (column, digit);
+                return true;
+            }
+
+            break;
         }
     }
 
@@ -455,35 +912,128 @@ void PatternEditor::focusLost (FocusChangeType)
 void PatternEditor::mouseDown (const juce::MouseEvent& e)
 {
     grabKeyboardFocus();
+    dragStartRow = -1;
 
-    const int headerHeight = rowHeight + 8;
-    const int bodyHeight = getHeight() - headerHeight;
-    const int centreIndex = (bodyHeight / rowHeight) / 2;
+    const int track = trackAtX (e.x);
 
-    if (e.y < headerHeight || engine.isPlaying())
-        return;
-
-    const int row = getCentreRow() + (e.y - headerHeight) / rowHeight - centreIndex;
-
-    if (juce::isPositiveAndBelow (row, pattern.getLength()))
-        cursorRow = row;
-
-    const int relX = e.x - getTrackCellArea().getX();
-
-    if (relX >= 0)
+    // Header: select the track and open its menu
+    if (e.y < headerHeight)
     {
-        cursorColumn = noteColumn;
+        if (track >= 0)
+        {
+            setCursorTrack (track);
+            cursorColumn = 0;
+            repaint();
 
-        for (int c = vel1; c <= vel4; ++c)
-            if (relX >= columnX (c))
-                cursorColumn = c;
+            if (onTrackHeaderClicked)
+                onTrackHeaderClicked (track);
+        }
+
+        return;
     }
 
+    const int row = rowAtY (e.y, getCentreRow());
+    const bool rowValid = juce::isPositiveAndBelow (row, pattern.getLength());
+
+    if (e.mods.isPopupMenu())
+    {
+        // Right-click outside the selection: act on the clicked step
+        if (! engine.isPlaying() && rowValid && track >= 0
+             && ! (hasSelection() && getSelectedRows().contains (row) && getSelectedTracks().contains (track)))
+        {
+            clearSelection();
+            cursorRow = row;
+            setCursorTrack (track);
+            repaint();
+        }
+
+        showContextMenu();
+        return;
+    }
+
+    if (engine.isPlaying() || ! rowValid || track < 0)
+        return;
+
+    if (e.mods.isShiftDown())
+    {
+        // Shift-click: select from the cursor to here
+        anchorRow = cursorRow;
+        anchorTrack = cursorTrack;
+        endRow = row;
+        endTrack = track;
+        repaint();
+        return;
+    }
+
+    clearSelection();
+    cursorRow = row;
+    setCursorTrack (track);
+
+    // Pick the column whose characters are nearest the click
+    const auto& cols = getColumns();
+    int best = 0, bestDist = std::numeric_limits<int>::max();
+
+    for (int i = 0; i < (int) cols.size(); ++i)
+    {
+        const int cx = charX (track, (float) cols[(size_t) i].charPos + (float) cols[(size_t) i].width * 0.5f);
+        const int d = std::abs (e.x - cx);
+
+        if (d < bestDist)  { bestDist = d; best = i; }
+    }
+
+    cursorColumn = best;
+
+    // A drag from here selects a block (the view centres on the new cursor row and stays put)
+    dragCentreRow = row;
+    dragStartRow = row;
+    dragStartTrack = track;
     repaint();
 }
 
-void PatternEditor::mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& w)
+void PatternEditor::mouseDrag (const juce::MouseEvent& e)
 {
+    if (! e.mods.isLeftButtonDown() || engine.isPlaying() || dragStartRow < 0)
+        return;
+
+    const int row = juce::jlimit (0, pattern.getLength() - 1, rowAtY (e.y, dragCentreRow));
+    int track = trackAtX (e.x);
+
+    if (track < 0)
+        track = e.x < tableX + rowNumberWidth ? firstVisibleTrack
+                                              : juce::jmin (numTracks, firstVisibleTrack + getNumVisibleTracks()) - 1;
+
+    if (row != dragStartRow || track != dragStartTrack || hasSelection())
+    {
+        anchorRow = dragStartRow;
+        anchorTrack = dragStartTrack;
+        endRow = row;
+        endTrack = track;
+        repaint();
+    }
+}
+
+void PatternEditor::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
+{
+    // Sideways (or shift+wheel): scroll tracks.  Up/down: move the cursor row.
+    const float dx = e.mods.isShiftDown() ? w.deltaY : w.deltaX;
+
+    if (std::abs (dx) > std::abs (e.mods.isShiftDown() ? 0.0f : w.deltaY))
+    {
+        // Trackpads send many small deltas: accumulate to whole tracks
+        horizontalWheel += dx;
+
+        if (std::abs (horizontalWheel) >= 0.15f)
+        {
+            const int visible = getNumVisibleTracks();
+            firstVisibleTrack = juce::jlimit (0, juce::jmax (0, numTracks - visible),
+                                              firstVisibleTrack + (horizontalWheel < 0 ? 1 : -1));
+            horizontalWheel = 0.0f;
+            repaint();
+        }
+
+        return;
+    }
+
     if (! engine.isPlaying() && w.deltaY != 0.0f)
         moveCursor (w.deltaY > 0 ? -1 : 1);
 }

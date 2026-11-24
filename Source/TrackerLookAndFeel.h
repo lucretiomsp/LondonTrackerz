@@ -24,11 +24,15 @@ namespace Palette
     const juce::Colour velocityText { 0xff88ccff };
     const juce::Colour emptyText    { 0xff4a4a4a };
     const juce::Colour noteOffText  { 0xffbbbbbb };
+    const juce::Colour fxCommand    { 0xffffcc55 };
+    const juce::Colour fxIndex      { 0xffcc99ff };
+    const juce::Colour fxValue      { 0xff99ee99 };
 
     const juce::Colour centreBar    { 0xff3a3a5a };   // the PT centre "edit line"
     const juce::Colour centreBarRec { 0xff6a2a2a };   // red tint when EDIT (record) mode is on
     const juce::Colour playRow      { 0xff2c5a2c };
     const juce::Colour cursor       { 0xffaaaaff };
+    const juce::Colour selection    { 0x553366ff };
     const juce::Colour separator    { 0xff555555 };
 
     const juce::Colour valueBg      { 0xff000000 };
@@ -123,6 +127,25 @@ public:
     }
 
     void drawTextEditorOutline (juce::Graphics&, int, int, juce::TextEditor&) override {}
+
+    void drawScrollbar (juce::Graphics& g, juce::ScrollBar&, int x, int y, int width, int height,
+                        bool isVertical, int thumbStart, int thumbSize, bool isMouseOver, bool isMouseDown) override
+    {
+        const juce::Rectangle<int> track (x, y, width, height);
+        g.setColour (Palette::patternBg);
+        g.fillRect (track);
+        drawAmigaBevel (g, track, true, 1);
+
+        auto thumb = isVertical ? juce::Rectangle<int> (x, thumbStart, width, thumbSize)
+                                : juce::Rectangle<int> (thumbStart, y, thumbSize, height);
+        thumb = thumb.reduced (1);
+
+        g.setColour (isMouseOver || isMouseDown ? Palette::panel.brighter (0.1f) : Palette::panel);
+        g.fillRect (thumb);
+        drawAmigaBevel (g, thumb, isMouseDown, 2);
+    }
+
+    int getMinimumScrollbarThumbSize (juce::ScrollBar&) override    { return 24; }
 };
 
 } // namespace lt

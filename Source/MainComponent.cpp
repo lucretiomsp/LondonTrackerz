@@ -4,11 +4,12 @@ namespace lt
 {
 
 MainComponent::MainComponent (TrackerEngine& e)
-    : engine (e), patternEditor (e)
+    : engine (e), patternEditor (e), sliceEditor (e)
 {
     setLookAndFeel (&lookAndFeel);
 
-    for (auto* b : { &playButton, &playRowButton, &stopButton, &editButton, &clearButton, &loadButton, &audioButton })
+    for (auto* b : { &playButton, &playRowButton, &stopButton, &editButton, &clearButton, &loadButton,
+                     &sliceButton, &audioButton, &trackButton, &midiOutButton })
     {
         b->setWantsKeyboardFocus (false);
         b->setMouseClickGrabsKeyboardFocus (false);
@@ -18,10 +19,14 @@ MainComponent::MainComponent (TrackerEngine& e)
     for (auto* v : { &bpmBox, &lengthBox, &octaveBox, &stepBox, &velocityBox })
         addAndMakeVisible (v);
 
-    for (auto* i : { &sampleBox, &statusBox, &midiBox })
+    for (auto* i : { &trackBox, &statusBox })
+    {
+        i->setLabelWidth (72);
         addAndMakeVisible (i);
+    }
 
     addAndMakeVisible (patternEditor);
+    addChildComponent (sliceEditor);
 
     // --- transport
     playButton.onClick    = [this] { engine.play (0); syncFromEditor(); };
@@ -29,8 +34,12 @@ MainComponent::MainComponent (TrackerEngine& e)
     stopButton.onClick    = [this] { engine.stop(); syncFromEditor(); };
     editButton.onClick    = [this] { patternEditor.setEditMode (! patternEditor.isEditMode()); syncFromEditor(); };
     clearButton.onClick   = [this] { engine.getPattern().clear(); };
-    loadButton.onClick    = [this] { browseForSample(); };
+    loadButton.onClick    = [this] { browseForSample (currentTrack()); };
     audioButton.onClick   = [this] { engine.showAudioSettings(); };
+    sliceButton.onClick   = [this] { showSliceScreen (! sliceEditor.isVisible()); };
+    sliceEditor.onClose   = [this] { showSliceScreen (false); };
+    trackButton.onClick   = [this] { showTrackMenu (currentTrack()); };
+    midiOutButton.onClick = [this] { showMidiOutMenu(); };
 
     // --- values
     bpmBox.setValue ((int) engine.getBpm(), juce::dontSendNotification);
@@ -42,21 +51,17 @@ MainComponent::MainComponent (TrackerEngine& e)
     octaveBox.onValueChange = [this] (int v) { patternEditor.setOctave (v); };
     stepBox.onValueChange   = [this] (int v) { patternEditor.setEditStep (v); };
 
-    // MIDI 2.0 velocity: 16-bit, shown as 4 hex digits like in the pattern
-    velocityBox.formatter = [] (int v) { return juce::String::toHexString (v).toUpperCase().paddedLeft ('0', 4); };
+    // Velocity 00-7F, hex like in the pattern (upscaled to 16-bit on the MIDI 2.0 wire)
+    velocityBox.formatter = [] (int v) { return hex2 (v); };
     velocityBox.parser    = [] (const juce::String& s) { return s.trim().getHexValue32(); };
-    velocityBox.onValueChange = [this] (int v) { patternEditor.setDefaultVelocity ((uint16_t) v); };
+    velocityBox.onValueChange = [this] (int v) { patternEditor.setDefaultVelocity (v); };
 
     patternEditor.onStateChange = [this] { syncFromEditor(); };
+    patternEditor.onTrackHeaderClicked = [this] (int track) { showTrackMenu (track); };
 
-    midiBox.setText ("2.0 UMP  GRP 1  CH 1  16-BIT VEL");
-    midiBox.setTextColour (Palette::accent);
-    sampleBox.setText (engine.getSampleName());
+    engine.addChangeListener (this);
 
-    for (auto* i : { &sampleBox, &statusBox, &midiBox })
-        i->setLabelWidth (72);
-
-    setSize (1060, 720);
+    setSize (1400, 760);
     syncFromEditor();
     startTimerHz (15);
 
@@ -69,6 +74,7 @@ MainComponent::MainComponent (TrackerEngine& e)
 
 MainComponent::~MainComponent()
 {
+    engine.removeChangeListener (this);
     setLookAndFeel (nullptr);
 }
 
@@ -83,39 +89,39 @@ void MainComponent::paint (juce::Graphics& g)
     g.setColour (Palette::panelText);
     g.drawText ("LONDONTRACKER", titleArea.reduced (10, 0), juce::Justification::centredLeft);
     g.setFont (trackerFont (13.0f));
-    g.drawText ("v0.1  -  TRACKTION ENGINE  -  MIDI 2.0", titleArea.reduced (10, 0), juce::Justification::centredRight);
+    g.drawText ("v0.2  -  8 CHANNELS  -  TRACKTION ENGINE  -  MIDI 2.0", titleArea.reduced (10, 0), juce::Justification::centredRight);
 
     // Footer: key help
     drawPanel (g, footerArea);
     g.setFont (trackerFont (12.0f, false));
     g.setColour (Palette::panelText);
-    g.drawFittedText ("SPACE play/stop   RET play from row   ESC edit on/off   F1/F2 octave   Z..M / Q..P notes   1 note-off   "
-                      "0-F velocity   DEL clear   INS/Cmd+I insert   Shift+BKSP delete row   Cmd+Up/Dn transpose",
-                      footerArea.reduced (8, 2), juce::Justification::centred, 2);
+    g.drawFittedText ("SPACE play  RET from row  ESC edit  F1/F2 oct  TAB track  1 off  0-F hex  DEL clear  Cmd+I ins  "
+                      "Shift+BKSP del row  Shift+arrows select  Cmd+C/X/V  Cmd+Up/Dn transpose  header click: track menu\n"
+                      "FX:  Cxx vv CC   C14 vv slice   Nxx vv per-note CC   P pn-bend   B bend   A poly-pressure   G program   "
+                      "D delay   X cut   R retrig   (ticks: 6 per row, 40 = bend centre)",
+                      footerArea.reduced (8, 2), juce::Justification::centred, 3);
 }
 
 void MainComponent::resized()
 {
     auto r = getLocalBounds();
     titleArea = r.removeFromTop (30);
-    footerArea = r.removeFromBottom (36);
+    footerArea = r.removeFromBottom (44);
 
     auto controls = r.removeFromTop (3 * 30 + 8).reduced (4);
     const int rowH = 30;
 
+    auto split = [] (juce::Rectangle<int> row, juce::Component& a, juce::Component& b, int numerator = 1, int denominator = 2)
+    {
+        a.setBounds (row.removeFromLeft (row.getWidth() * numerator / denominator).reduced (1));
+        b.setBounds (row.reduced (1));
+    };
+
     // Column 1: transport buttons (ProTracker keeps them stacked on the left)
     auto col1 = controls.removeFromLeft (220);
-    {
-        auto row = col1.removeFromTop (rowH);
-        playButton.setBounds (row.removeFromLeft (row.getWidth() / 2).reduced (1));
-        playRowButton.setBounds (row.reduced (1));
-        row = col1.removeFromTop (rowH);
-        stopButton.setBounds (row.removeFromLeft (row.getWidth() / 2).reduced (1));
-        editButton.setBounds (row.reduced (1));
-        row = col1.removeFromTop (rowH);
-        clearButton.setBounds (row.removeFromLeft (row.getWidth() / 2).reduced (1));
-        audioButton.setBounds (row.reduced (1));
-    }
+    split (col1.removeFromTop (rowH), playButton, playRowButton);
+    split (col1.removeFromTop (rowH), stopButton, editButton);
+    split (col1.removeFromTop (rowH), clearButton, audioButton);
 
     controls.removeFromLeft (4);
 
@@ -130,24 +136,38 @@ void MainComponent::resized()
     auto col3 = controls.removeFromLeft (230);
     stepBox.setBounds (col3.removeFromTop (rowH).reduced (1));
     velocityBox.setBounds (col3.removeFromTop (rowH).reduced (1));
-    loadButton.setBounds (col3.removeFromTop (rowH).reduced (1));
+    split (col3.removeFromTop (rowH), loadButton, sliceButton, 3, 5);
 
     controls.removeFromLeft (4);
 
-    // Column 4: info
-    sampleBox.setBounds (controls.removeFromTop (rowH).reduced (1));
+    // Column 4: current track, status, track menu + MIDI port
+    trackBox.setBounds (controls.removeFromTop (rowH).reduced (1));
     statusBox.setBounds (controls.removeFromTop (rowH).reduced (1));
-    midiBox.setBounds (controls.removeFromTop (rowH).reduced (1));
+    split (controls.removeFromTop (rowH), trackButton, midiOutButton, 1, 3);
 
     patternEditor.setBounds (r.reduced (4, 2));
+    sliceEditor.setBounds (r.reduced (4, 2));
 }
 
 //==============================================================================
 void MainComponent::syncFromEditor()
 {
+    const int t = currentTrack();
+
     octaveBox.setValue (patternEditor.getOctave(), juce::dontSendNotification);
     editButton.setToggleState (patternEditor.isEditMode(), juce::dontSendNotification);
     playButton.setToggleState (engine.isPlaying(), juce::dontSendNotification);
+    sliceEditor.setChannel (t);
+
+    trackBox.setText (juce::String (t + 1).paddedLeft ('0', 2) + "  " + engine.describeChannel (t).toUpperCase()
+                      + (engine.isMuted (t) ? "  (MUTED)" : ""));
+    trackBox.setTextColour (engine.getMode (t) == TrackerEngine::Mode::midiOut ? Palette::accent : Palette::valueText);
+    trackButton.setButtonText ("TRACK " + juce::String (t + 1).paddedLeft ('0', 2));
+
+    const auto port = engine.getMidiOutputPortName();
+    midiOutButton.setButtonText ("MIDI OUT: " + (port.isEmpty() ? juce::String ("NONE") : port.toUpperCase()));
+
+    loadButton.setEnabled (engine.getMode (t) == TrackerEngine::Mode::sampler);
     timerCallback();
 }
 
@@ -171,35 +191,99 @@ void MainComponent::timerCallback()
 }
 
 //==============================================================================
-void MainComponent::browseForSample()
+void MainComponent::showSliceScreen (bool shouldShow)
 {
-    chooser = std::make_shared<juce::FileChooser> ("Load a sample...",
+    sliceEditor.setChannel (currentTrack());
+    sliceEditor.setVisible (shouldShow);
+    patternEditor.setVisible (! shouldShow);
+    sliceButton.setToggleState (shouldShow, juce::dontSendNotification);
+
+    if (shouldShow)  sliceEditor.grabKeyboardFocus();
+    else             patternEditor.grabKeyboardFocus();
+}
+
+void MainComponent::showTrackMenu (int track)
+{
+    using Mode = TrackerEngine::Mode;
+    const auto mode = engine.getMode (track);
+    const bool isSampler = mode == Mode::sampler;
+
+    juce::PopupMenu channelMenu;
+
+    for (int c = 1; c <= 16; ++c)
+        channelMenu.addItem ("Channel " + juce::String (c), true, engine.getMidiChannel (track) == c,
+                             [this, track, c] { engine.setMidiChannel (track, c); });
+
+    juce::PopupMenu m;
+    m.addSectionHeader ("TRACK " + juce::String (track + 1).paddedLeft ('0', 2));
+    m.addItem ("Sampler", true, isSampler, [this, track] { engine.setMode (track, Mode::sampler); });
+    m.addItem ("MIDI out", true, ! isSampler, [this, track]
+    {
+        engine.setMode (track, Mode::midiOut);
+
+        if (engine.getMidiOutputPortName().isEmpty())
+            showMidiOutMenu();   // no port yet: ask for one
+    });
+    m.addSubMenu ("MIDI channel: " + juce::String (engine.getMidiChannel (track)), channelMenu);
+    m.addSeparator();
+    m.addItem ("Load sample...", isSampler, false, [this, track] { browseForSample (track); });
+    m.addItem ("Slice editor", isSampler, false, [this] { showSliceScreen (true); });
+    m.addSeparator();
+    m.addItem ("Mute", true, engine.isMuted (track), [this, track] { engine.setMuted (track, ! engine.isMuted (track)); });
+    m.addItem ("MIDI output port...", [this] { showMidiOutMenu(); });
+
+    m.showMenuAsync (juce::PopupMenu::Options().withMousePosition(),
+                     [sp = juce::Component::SafePointer<PatternEditor> (&patternEditor)] (int)
+                     {
+                         if (sp != nullptr && sp->isVisible())
+                             sp->grabKeyboardFocus();
+                     });
+}
+
+void MainComponent::showMidiOutMenu()
+{
+    const auto ports = engine.getMidiOutputPorts();
+    const auto current = engine.getMidiOutputPortName();
+
+    juce::PopupMenu m;
+    m.addSectionHeader ("MIDI OUTPUT PORT  (tracks in MIDI out mode)");
+    m.addItem ("None", true, current.isEmpty(), [this] { engine.setMidiOutputPort ({}); });
+
+    if (ports.isEmpty())
+        m.addItem ("(no MIDI outputs found)", false, false, nullptr);
+
+    for (const auto& p : ports)
+        m.addItem (p.name, true, p.name == current, [this, id = p.id] { engine.setMidiOutputPort (id); });
+
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&midiOutButton));
+}
+
+//==============================================================================
+void MainComponent::browseForSample (int track)
+{
+    chooser = std::make_shared<juce::FileChooser> ("Load a sample into track " + juce::String (track + 1) + "...",
                                                    juce::File::getSpecialLocation (juce::File::userMusicDirectory),
                                                    engine.getEngine().getAudioFileFormatManager().readFormatManager.getWildcardForAllFormats());
 
     chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
-                          [this] (const juce::FileChooser& fc)
+                          [this, track] (const juce::FileChooser& fc)
                           {
                               if (fc.getResult().existsAsFile())
-                                  loadSampleFile (fc.getResult());
+                                  loadSampleFile (track, fc.getResult());
 
                               patternEditor.grabKeyboardFocus();
                           });
 }
 
-void MainComponent::loadSampleFile (const juce::File& f)
+void MainComponent::loadSampleFile (int track, const juce::File& f)
 {
-    const auto error = engine.loadSample (f);
+    const auto error = engine.loadSample (track, f);
 
     if (error.isNotEmpty())
     {
-        sampleBox.setText ("ERROR: " + error);
-        sampleBox.setTextColour (juce::Colour (0xffff6666));
-        return;
+        trackBox.setText ("ERROR: " + error);
+        trackBox.setTextColour (juce::Colour (0xffff6666));
     }
-
-    sampleBox.setText (engine.getSampleName());
-    sampleBox.setTextColour (Palette::valueText);
 }
 
 bool MainComponent::isInterestedInFileDrag (const juce::StringArray& files)
@@ -215,8 +299,9 @@ bool MainComponent::isInterestedInFileDrag (const juce::StringArray& files)
 
 void MainComponent::filesDropped (const juce::StringArray& files, int, int)
 {
+    // Dropped files go into the current track
     if (! files.isEmpty())
-        loadSampleFile (juce::File (files[0]));
+        loadSampleFile (currentTrack(), juce::File (files[0]));
 }
 
 } // namespace lt

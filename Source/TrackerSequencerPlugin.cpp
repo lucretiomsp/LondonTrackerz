@@ -56,6 +56,8 @@ void TrackerSequencerPlugin::applyToBuffer (const te::PluginRenderContext& fc)
 
         if (! continuous)
         {
+            numEvents = 0;
+
             if (wasPlaying)
                 releaseActiveNote (offset);
 
@@ -69,6 +71,7 @@ void TrackerSequencerPlugin::applyToBuffer (const te::PluginRenderContext& fc)
     }
     else if (wasPlaying)
     {
+        numEvents = 0;
         releaseActiveNote (offset);
         currentRow = -1;
     }
@@ -85,12 +88,14 @@ void TrackerSequencerPlugin::applyToBuffer (const te::PluginRenderContext& fc)
             const int length = pat->getLength();
             currentRow = (currentRow + 1 >= length || currentRow < -1) ? 0 : currentRow + 1;
 
-            triggerRow (*pat, currentRow, offset + samplesUntilNextRow / currentSampleRate);
+            scheduleRow (*pat, currentRow, samplesUntilNextRow, samplesPerRow);
             samplesUntilNextRow += samplesPerRow;
         }
 
         samplesUntilNextRow -= numSamples;
     }
+
+    dispatchEvents (fc.bufferNumSamples, offset, midi->isAllNotesOff && deferOnAllNotesOff.load());
 
     playingRow.store (playing ? currentRow : -1, std::memory_order_release);
 
@@ -99,20 +104,157 @@ void TrackerSequencerPlugin::applyToBuffer (const te::PluginRenderContext& fc)
 }
 
 //==============================================================================
-void TrackerSequencerPlugin::triggerRow (const Pattern& pat, int row, double time)
+void TrackerSequencerPlugin::scheduleRow (const Pattern& pat, int row, double pos, double samplesPerRow)
 {
-    const auto step = pat.getStep (row);
+    const auto step = pat.getStep (trackIndex.load(), row);
+    const auto tick = samplesPerRow / Fx::ticksPerRow;
 
-    if (step.isEmpty())
-        return;
+    // Dxx delays the whole row (note and its effects) by xx ticks
+    if (auto d = step.findFx (Fx::noteDelay))
+        pos += std::min<int> (d->value, Fx::ticksPerRow - 1) * tick;
+
+    const int8_t rowNote = step.isNote() ? (int8_t) step.note : (int8_t) -1;
+
+    // Channel-wide messages go *before* the row's note, so e.g. a slice select (CC20),
+    // program change or bend on the same row already applies to that note
+    for (auto& f : step.fx)
+    {
+        switch (f.command)
+        {
+            case Fx::controlChange:  schedule ({ pos, Event::cc,            -1, f.index, f.value }); break;
+            case Fx::pitchBend:      schedule ({ pos, Event::pitchBend,     -1, 0,       f.value }); break;
+            case Fx::programChange:  schedule ({ pos, Event::programChange, -1, 0,       f.value }); break;
+            default: break;
+        }
+    }
 
     // Tracker semantics: a new note (or an explicit note-off) ends the previous one
-    releaseActiveNote (time);
-
     if (step.isNote())
+        schedule ({ pos, Event::noteOn, rowNote, step.velocity, 0 });
+    else if (step.isNoteOff())
+        schedule ({ pos, Event::releaseActive, -1, 0, 0 });
+
+    // Per-note messages and timing effects come after the note they act on
+    for (auto& f : step.fx)
     {
-        emit (midi2::noteOn (umpGroup.load(), umpChannel.load(), (uint8_t) step.note, step.velocity), time);
-        activeNote = step.note;
+        switch (f.command)
+        {
+            case Fx::perNoteCC:      schedule ({ pos, Event::perNoteCC,     rowNote, f.index, f.value }); break;
+            case Fx::perNotePitch:   schedule ({ pos, Event::perNotePitch,  rowNote, 0,       f.value }); break;
+            case Fx::polyPressure:   schedule ({ pos, Event::polyPressure,  rowNote, 0,       f.value }); break;
+
+            case Fx::noteCut:
+                schedule ({ pos + f.value * tick, Event::noteOff, rowNote, 0, 0 });
+                break;
+
+            case Fx::retrigger:
+                if (f.value > 0)
+                    for (int t = f.value; t < Fx::ticksPerRow; t += f.value)
+                        schedule ({ pos + t * tick, Event::noteOn, rowNote, step.isNote() ? step.velocity : (uint8_t) 0xff, 0 });
+                break;
+
+            default:
+                break;
+        }
+    }
+}
+
+void TrackerSequencerPlugin::schedule (Event e) noexcept
+{
+    if (numEvents >= maxEvents)
+        return;
+
+    // Keep the list sorted by time; equal times keep insertion order
+    int i = numEvents;
+
+    while (i > 0 && events[(size_t) (i - 1)].samplePos > e.samplePos)
+    {
+        events[(size_t) i] = events[(size_t) (i - 1)];
+        --i;
+    }
+
+    events[(size_t) i] = e;
+    ++numEvents;
+}
+
+void TrackerSequencerPlugin::dispatchEvents (int numSamples, double timeOffset, bool holdBack)
+{
+    int done = 0;
+
+    // When holding back, nothing is performed now: everything shifts into the next block
+    // (events that end up with negative positions are performed at its very start)
+    while (! holdBack && done < numEvents && events[(size_t) done].samplePos < numSamples)
+    {
+        const auto& e = events[(size_t) done];
+        perform (e, timeOffset + std::max (0.0, e.samplePos) / currentSampleRate);
+        ++done;
+    }
+
+    for (int i = done; i < numEvents; ++i)
+    {
+        events[(size_t) (i - done)] = events[(size_t) i];
+        events[(size_t) (i - done)].samplePos -= numSamples;
+    }
+
+    numEvents -= done;
+}
+
+void TrackerSequencerPlugin::perform (const Event& e, double time)
+{
+    const auto group = umpGroup.load();
+    const auto channel = umpChannel.load();
+    const int note = e.note >= 0 ? e.note : activeNote;   // -1 = "the sounding note"
+
+    switch (e.type)
+    {
+        case Event::noteOn:
+        {
+            if (note < 0)
+                return;
+
+            const auto vel = e.a <= 0x7f ? e.a : activeVelocity;   // 0xff = reuse (retrigger)
+            releaseActiveNote (time);
+            emit (midi2::noteOn (group, channel, (uint8_t) note, midi2::velocity7To16 (vel)), time);
+            activeNote = note;
+            activeVelocity = vel;
+            break;
+        }
+
+        case Event::noteOff:
+            if (note >= 0 && note == activeNote)
+                releaseActiveNote (time);
+            break;
+
+        case Event::releaseActive:
+            releaseActiveNote (time);
+            break;
+
+        case Event::cc:
+            emit (midi2::controlChange (group, channel, e.a, midi2::value7To32 (e.b)), time);
+            break;
+
+        case Event::perNoteCC:
+            if (note >= 0)
+                emit (midi2::perNoteController (group, channel, (uint8_t) note, e.a, midi2::value7To32 (e.b)), time);
+            break;
+
+        case Event::perNotePitch:
+            if (note >= 0)
+                emit (midi2::perNotePitchBend (group, channel, (uint8_t) note, midi2::value7To32 (e.b)), time);
+            break;
+
+        case Event::polyPressure:
+            if (note >= 0)
+                emit (midi2::polyPressure (group, channel, (uint8_t) note, midi2::value7To32 (e.b)), time);
+            break;
+
+        case Event::pitchBend:
+            emit (midi2::pitchBend (group, channel, midi2::value7To32 (e.b)), time);
+            break;
+
+        case Event::programChange:
+            emit (midi2::programChange (group, channel, e.b), time);
+            break;
     }
 }
 

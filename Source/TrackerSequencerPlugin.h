@@ -16,6 +16,9 @@ namespace te = tracktion::engine;
     sample-accurately from its own row clock (so BPM changes apply on the next row,
     like a hardware tracker). The packets go through a midi2::Midi1Bridge into the
     track's MIDI stream, which feeds the SamplerPlugin below it.
+
+    Pattern data uses MIDI 1.0 ranges (0..127); values are upscaled to MIDI 2.0
+    resolution with the spec's min-centre-max rule when packets are built.
 */
 class TrackerSequencerPlugin  : public te::Plugin
 {
@@ -28,6 +31,10 @@ public:
 
     //==============================================================================
     void setPattern (Pattern* p) noexcept           { pattern.store (p, std::memory_order_release); }
+
+    /** Which pattern column (track) this sequencer plays. */
+    void setTrackIndex (int t) noexcept             { trackIndex.store (juce::jlimit (0, Pattern::numTracks - 1, t)); }
+    int getTrackIndex() const noexcept              { return trackIndex.load(); }
 
     void setBpm (double newBpm) noexcept            { bpm.store (juce::jlimit (20.0, 999.0, newBpm)); }
     double getBpm() const noexcept                  { return bpm.load(); }
@@ -54,6 +61,13 @@ public:
     uint8_t getGroup() const noexcept               { return umpGroup.load(); }
     uint8_t getChannel() const noexcept             { return umpChannel.load(); }
 
+    /** For tracks routed to a MIDI output device. Tracktion's MIDI dispatcher keeps re-sending
+        note-offs while a block flagged "all notes off" (e.g. the first block after Play) is still
+        queued, which would kill notes from that same block. With this on, events of such a block
+        are held back and played at the start of the next one.
+    */
+    void setDeferOnAllNotesOff (bool shouldDefer) noexcept      { deferOnAllNotesOff.store (shouldDefer); }
+
     //==============================================================================
     juce::String getName() const override                    { return getPluginName(); }
     juce::String getPluginType() override                    { return xmlTypeName; }
@@ -73,7 +87,25 @@ public:
 
 private:
     //==============================================================================
+    /** A musical event scheduled at a sample position relative to the current block.
+        Note-relative events use note = -1 to mean "whatever note is sounding then".
+    */
+    struct Event
+    {
+        enum Type : uint8_t { noteOn, noteOff, releaseActive, cc, perNoteCC, perNotePitch,
+                              polyPressure, pitchBend, programChange };
+
+        double samplePos = 0;
+        Type type = noteOn;
+        int8_t note = -1;
+        uint8_t a = 0, b = 0;
+    };
+
+    static constexpr int maxEvents = 128;
+
     std::atomic<Pattern*> pattern { nullptr };
+    std::atomic<int> trackIndex { 0 };
+    std::atomic<bool> deferOnAllNotesOff { false };
     std::atomic<double> bpm { 125.0 };
     std::atomic<int> rowsPerBeat { 4 };
     std::atomic<int> startRow { 0 };
@@ -90,11 +122,18 @@ private:
     double expectedBlockStart = 0.0;
     int currentRow = -1;
     int activeNote = -1;
+    uint8_t activeVelocity = 0;
     bool wasPlaying = false;
 
-    void emit (const midi2::ump::PacketX2&, double timeInBlock);
-    void triggerRow (const Pattern&, int row, double timeInBlock);
+    std::array<Event, maxEvents> events;
+    int numEvents = 0;
+
+    void scheduleRow (const Pattern&, int row, double samplePos, double samplesPerRow);
+    void schedule (Event) noexcept;
+    void dispatchEvents (int numSamples, double timeOffset, bool holdBack);
+    void perform (const Event&, double timeInBlock);
     void releaseActiveNote (double timeInBlock);
+    void emit (const midi2::ump::PacketX2&, double timeInBlock);
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (TrackerSequencerPlugin)
 };

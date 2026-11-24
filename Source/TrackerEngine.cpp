@@ -1,4 +1,5 @@
 #include "TrackerEngine.h"
+#include "TransientSlicer.h"
 
 namespace lt
 {
@@ -6,34 +7,47 @@ namespace lt
 TrackerEngine::TrackerEngine()
 {
     engine.getPluginManager().createBuiltInType<TrackerSequencerPlugin>();
+    engine.getPluginManager().createBuiltInType<SlicerSamplerPlugin>();
 
     edit = te::Edit::createSingleTrackEdit (engine);
     edit->playInStopEnabled = true;   // keep the graph running while stopped, for note audition
+    edit->ensureNumberOfAudioTracks (numChannels);
 
-    track = te::getAudioTracks (*edit).getFirst();
-    jassert (track != nullptr);
-    track->setName ("Track 1");
+    const auto tracks = te::getAudioTracks (*edit);
+    jassert (tracks.size() >= numChannels);
+    const auto defaultSample = createDefaultSample();
 
-    // Sampler first, then the sequencer in front of it: [Sequencer] -> [Sampler] -> volume/meter
-    if (auto p = edit->getPluginCache().createNewPlugin (te::SamplerPlugin::xmlTypeName, {}))
+    for (int i = 0; i < numChannels; ++i)
     {
-        track->pluginList.insertPlugin (p, 0, nullptr);
-        sampler = dynamic_cast<te::SamplerPlugin*> (p.get());
+        auto& c = channels[(size_t) i];
+        c.track = tracks[i];
+        c.track->setName ("Track " + juce::String (i + 1));
+        c.midiChannel = i + 1;   // channel n -> MIDI channel n
+
+        // [Sequencer] -> [Slicer] -> volume/meter
+        if (auto p = edit->getPluginCache().createNewPlugin (SlicerSamplerPlugin::xmlTypeName, {}))
+        {
+            c.track->pluginList.insertPlugin (p, 0, nullptr);
+            c.slicer = dynamic_cast<SlicerSamplerPlugin*> (p.get());
+        }
+
+        if (auto p = edit->getPluginCache().createNewPlugin (TrackerSequencerPlugin::xmlTypeName, {}))
+        {
+            c.track->pluginList.insertPlugin (p, 0, nullptr);
+            c.sequencer = dynamic_cast<TrackerSequencerPlugin*> (p.get());
+        }
+
+        jassert (c.slicer != nullptr && c.sequencer != nullptr);
+
+        c.sequencer->setPattern (&pattern);
+        c.sequencer->setTrackIndex (i);
+        c.sequencer->setDestination (0, (uint8_t) (c.midiChannel - 1));
+
+        loadSample (i, defaultSample);
     }
 
-    if (auto p = edit->getPluginCache().createNewPlugin (TrackerSequencerPlugin::xmlTypeName, {}))
-    {
-        track->pluginList.insertPlugin (p, 0, nullptr);
-        sequencer = dynamic_cast<TrackerSequencerPlugin*> (p.get());
-    }
-
-    jassert (sampler != nullptr && sequencer != nullptr);
-
-    sequencer->setPattern (&pattern);
     setBpm (125.0);   // the ProTracker default
-
-    loadSample (createDefaultSample());
-
+    updateOutputRouting();
     edit->getTransport().ensureContextAllocated();
 }
 
@@ -41,11 +55,15 @@ TrackerEngine::~TrackerEngine()
 {
     edit->getTransport().stop (false, true);
 
-    if (sequencer != nullptr)
-        sequencer->setPattern (nullptr);
+    for (auto& c : channels)
+    {
+        if (c.sequencer != nullptr)
+            c.sequencer->setPattern (nullptr);
 
-    sampler = nullptr;
-    sequencer = nullptr;
+        c.slicer = nullptr;
+        c.sequencer = nullptr;
+    }
+
     edit = nullptr;
 }
 
@@ -57,7 +75,9 @@ void TrackerEngine::play (int fromRow)
     if (transport.isPlaying())
         transport.stop (false, false);
 
-    sequencer->setStartRow (juce::jlimit (0, pattern.getLength() - 1, fromRow));
+    for (auto& c : channels)
+        c.sequencer->setStartRow (juce::jlimit (0, pattern.getLength() - 1, fromRow));
+
     transport.setPosition (tracktion::TimePosition());
     transport.play (false);
 }
@@ -75,7 +95,9 @@ bool TrackerEngine::isPlaying() const
 void TrackerEngine::setBpm (double bpm)
 {
     bpm = juce::jlimit (20.0, 999.0, bpm);
-    sequencer->setBpm (bpm);
+
+    for (auto& c : channels)
+        c.sequencer->setBpm (bpm);
 
     // Keep the Edit's tempo in sync so tempo-aware plugins/effects follow along
     if (auto tempo = edit->tempoSequence.getTempo (0))
@@ -84,59 +106,227 @@ void TrackerEngine::setBpm (double bpm)
 
 double TrackerEngine::getBpm() const
 {
-    return sequencer->getBpm();
+    return channels[0].sequencer->getBpm();
 }
 
 int TrackerEngine::getPlayingRow() const
 {
-    return sequencer->getPlayingRow();
+    return channels[0].sequencer->getPlayingRow();
 }
 
 //==============================================================================
-juce::String TrackerEngine::loadSample (const juce::File& file)
+void TrackerEngine::setMode (int channel, Mode m)
+{
+    ch (channel).mode = m;
+    ch (channel).sequencer->setDeferOnAllNotesOff (m == Mode::midiOut);
+
+    // MIDI out: the internal sampler is switched off (a disabled plugin passes MIDI straight through)
+    ch (channel).slicer->setEnabled (m == Mode::sampler);
+    updateOutputRouting();
+    sendChangeMessage();
+}
+
+void TrackerEngine::setMidiChannel (int channel, int midiChannel)
+{
+    auto& c = ch (channel);
+    c.midiChannel = juce::jlimit (1, 16, midiChannel);
+    c.sequencer->setDestination (0, (uint8_t) (c.midiChannel - 1));
+    sendChangeMessage();
+}
+
+bool TrackerEngine::isMuted (int channel) const
+{
+    return channels[(size_t) channel].track->isMuted (false);
+}
+
+void TrackerEngine::setMuted (int channel, bool shouldMute)
+{
+    ch (channel).track->setMute (shouldMute);
+    sendChangeMessage();
+}
+
+juce::String TrackerEngine::describeChannel (int channel) const
+{
+    const auto& c = channels[(size_t) channel];
+
+    if (c.mode == Mode::midiOut)
+        return "MIDI CH " + juce::String (c.midiChannel);
+
+    return "SMP " + c.sampleName;
+}
+
+//==============================================================================
+juce::String TrackerEngine::loadSample (int channel, const juce::File& file)
 {
     if (! file.existsAsFile())
         return "File not found";
 
-    if (! te::AudioFile (engine, file).isValid())
+    std::unique_ptr<juce::AudioFormatReader> reader (engine.getAudioFileFormatManager()
+                                                           .readFormatManager.createReaderFor (file));
+
+    if (reader == nullptr)
         return "Unsupported audio file";
 
-    while (sampler->getNumSounds() > 0)
-        sampler->removeSound (0);
+    constexpr double maxSeconds = 600.0;
+    const auto numSamples = (int) std::min<juce::int64> (reader->lengthInSamples,
+                                                         (juce::int64) (maxSeconds * reader->sampleRate));
+    const int numChannelsInFile = (int) juce::jlimit (1u, 2u, reader->numChannels);
 
-    auto error = sampler->addSound (file.getFullPathName(), file.getFileNameWithoutExtension(), 0.0, 0.0, 0.0f);
+    if (numSamples <= 0)
+        return "Empty audio file";
 
-    if (error.isNotEmpty())
-        return error;
+    auto buffer = std::make_shared<juce::AudioBuffer<float>> (numChannelsInFile, numSamples);
+    reader->read (buffer.get(), 0, numSamples, 0, true, numChannelsInFile > 1);
 
-    // One sample across the whole keyboard, C-4 plays it at its original pitch
-    sampler->setSoundParams (0, rootNote, 0, 127);
-    sampler->flushPendingUpdates();
+    auto& c = ch (channel);
+    c.sample = buffer;
+    c.sampleRate = reader->sampleRate;
+    c.sampleName = file.getFileNameWithoutExtension();
+    c.slices = { 0 };
 
-    sampleName = file.getFileNameWithoutExtension();
+    c.slicer->setSample (c.sample, c.sampleRate);
+    sendChangeMessage();
     return {};
 }
 
-void TrackerEngine::auditionNoteOn (int note, uint16_t velocity)
+void TrackerEngine::setSlices (int channel, std::vector<int> newSlices)
 {
-    sequencer->sendLivePacket (midi2::noteOn (sequencer->getGroup(), sequencer->getChannel(),
-                                              (uint8_t) juce::jlimit (0, 127, note), velocity));
+    auto& c = ch (channel);
+    const int length = c.sample != nullptr ? c.sample->getNumSamples() : 0;
+
+    newSlices.push_back (0);
+    std::sort (newSlices.begin(), newSlices.end());
+    newSlices.erase (std::unique (newSlices.begin(), newSlices.end()), newSlices.end());
+    newSlices.erase (std::remove_if (newSlices.begin(), newSlices.end(),
+                                     [length] (int s) { return s < 0 || (s > 0 && s >= length); }),
+                     newSlices.end());
+
+    if ((int) newSlices.size() > SlicerSamplerPlugin::maxSlices)
+        newSlices.resize ((size_t) SlicerSamplerPlugin::maxSlices);
+
+    c.slices = std::move (newSlices);
+    c.slicer->setSlices (c.slices);
+    sendChangeMessage();
 }
 
-void TrackerEngine::auditionNoteOff (int note)
+void TrackerEngine::autoSlice (int channel, int numSlices)
 {
-    sequencer->sendLivePacket (midi2::noteOff (sequencer->getGroup(), sequencer->getChannel(),
-                                               (uint8_t) juce::jlimit (0, 127, note)));
+    auto& c = ch (channel);
+
+    if (c.sample != nullptr)
+        setSlices (channel, findTransientSlices (*c.sample, c.sampleRate,
+                                                 juce::jlimit (2, SlicerSamplerPlugin::maxSlices, numSlices)));
+}
+
+void TrackerEngine::auditionSlice (int channel, int index, bool start)
+{
+    auto& seq = *ch (channel).sequencer;
+
+    if (start)
+    {
+        seq.sendLivePacket (midi2::controlChange (seq.getGroup(), seq.getChannel(), SlicerSamplerPlugin::sliceSelectCC,
+                                                  midi2::value7To32 ((uint8_t) juce::jlimit (0, 127, index))));
+        seq.sendLivePacket (midi2::noteOn (seq.getGroup(), seq.getChannel(), (uint8_t) rootNote, midi2::velocity7To16 (0x7f)));
+    }
+    else
+    {
+        seq.sendLivePacket (midi2::noteOff (seq.getGroup(), seq.getChannel(), (uint8_t) rootNote));
+    }
+}
+
+void TrackerEngine::auditionNoteOn (int channel, int note, uint8_t velocity)
+{
+    auto& seq = *ch (channel).sequencer;
+    seq.sendLivePacket (midi2::noteOn (seq.getGroup(), seq.getChannel(),
+                                       (uint8_t) juce::jlimit (0, 127, note), midi2::velocity7To16 (velocity)));
+}
+
+void TrackerEngine::auditionNoteOff (int channel, int note)
+{
+    auto& seq = *ch (channel).sequencer;
+    seq.sendLivePacket (midi2::noteOff (seq.getGroup(), seq.getChannel(), (uint8_t) juce::jlimit (0, 127, note)));
+}
+
+//==============================================================================
+juce::Array<TrackerEngine::MidiPort> TrackerEngine::getMidiOutputPorts() const
+{
+    juce::Array<MidiPort> ports;
+    auto& dm = engine.getDeviceManager();
+
+    for (int i = 0; i < dm.getNumMidiOutDevices(); ++i)
+        if (auto d = dm.getMidiOutDevice (i))
+            ports.add ({ d->getDeviceID(), d->getName() });
+
+    return ports;
+}
+
+void TrackerEngine::setMidiOutputPort (const juce::String& deviceId)
+{
+    midiOutputId = deviceId;
+
+    if (deviceId.isNotEmpty())
+        if (auto d = engine.getDeviceManager().findOutputDeviceForID (deviceId))
+            if (! d->isEnabled())
+                d->setEnabled (true);   // the device list is rebuilt asynchronously...
+
+    updateOutputRouting();
+
+    // ...so route again once the enabled device exists in the playback context
+    juce::Timer::callAfterDelay (400, [this] { updateOutputRouting(); edit->restartPlayback(); });
+    sendChangeMessage();
+}
+
+juce::String TrackerEngine::getMidiOutputPortName() const
+{
+    if (midiOutputId.isEmpty())
+        return {};
+
+    if (auto d = engine.getDeviceManager().findOutputDeviceForID (midiOutputId))
+        return d->getName();
+
+    return {};
+}
+
+void TrackerEngine::updateOutputRouting()
+{
+    for (auto& c : channels)
+    {
+        auto& out = c.track->getOutput();
+
+        if (c.mode == Mode::midiOut)
+        {
+            if (midiOutputId.isEmpty())
+            {
+                if (! out.outputsToNone())
+                    out.setOutputToNone();   // MIDI mode without a port: silent
+            }
+            else if (out.getOutputDeviceID() != midiOutputId)
+            {
+                out.setOutputToDeviceID (midiOutputId);
+            }
+        }
+        else if (! out.usesDefaultAudioOut())
+        {
+            out.setOutputToDefaultDevice (false);
+        }
+    }
 }
 
 //==============================================================================
 bool TrackerEngine::renderToFile (const juce::File& file, double seconds)
 {
     stop();
-    sequencer->setStartRow (0);
 
     juce::BigInteger tracksToDo;
-    tracksToDo.setBit (te::getAllTracks (*edit).indexOf (track));
+    const auto allTracks = te::getAllTracks (*edit);
+
+    for (auto& c : channels)
+    {
+        c.sequencer->setStartRow (0);
+
+        if (c.mode == Mode::sampler)
+            tracksToDo.setBit (allTracks.indexOf (c.track));
+    }
 
     return te::Renderer::renderToFile ("Render", file, *edit,
                                        { tracktion::TimePosition(), tracktion::TimeDuration::fromSeconds (seconds) },

@@ -1,0 +1,98 @@
+#pragma once
+
+#include <JuceHeader.h>
+
+namespace lt
+{
+
+namespace te = tracktion::engine;
+
+//==============================================================================
+/**
+    A slicing sampler (Tracktion plugin).
+
+    - The sample is cut into up to 128 slices (slice 0 always starts at the sample start,
+      each slice ends where the next begins).
+    - CC 20 selects the slice that following notes play (value = slice index, clamped).
+    - The note sets the pitch: rootNote (C-4) plays the slice at its original pitch.
+    - Channel pitch bend: +/- 2 semitones.  CC 123: all notes off.
+*/
+class SlicerSamplerPlugin  : public te::Plugin
+{
+public:
+    static constexpr int maxSlices = 128;
+    static constexpr int sliceSelectCC = 20;
+    static constexpr int rootNote = 60;
+
+    using SampleBuffer = std::shared_ptr<const juce::AudioBuffer<float>>;
+
+    SlicerSamplerPlugin (te::PluginCreationInfo);
+    ~SlicerSamplerPlugin() override;
+
+    static const char* getPluginName()      { return "LondonTracker Slicer"; }
+    static const char* xmlTypeName;
+
+    //==============================================================================
+    /** Message thread. Replaces the sample (stops all voices). */
+    void setSample (SampleBuffer, double sampleRate);
+
+    /** Message thread. Slice start positions in samples; sorted, first must be 0. */
+    void setSlices (const std::vector<int>& sliceStarts);
+
+    //==============================================================================
+    juce::String getName() const override                    { return getPluginName(); }
+    juce::String getPluginType() override                    { return xmlTypeName; }
+    juce::String getShortName (int) override                 { return "Slicer"; }
+    juce::String getSelectableDescription() override         { return getName(); }
+
+    BusLayout getBusses() const override                     { return BusLayout::singleStereoInOut(); }
+    int getNumOutputChannelsGivenInputs (int) override       { return 2; }
+    bool isSynth() override                                  { return true; }
+    bool takesMidiInput() override                           { return true; }
+    bool takesAudioInput() override                          { return true; }
+    bool producesAudioWhenNoAudioInput() override            { return true; }
+    bool canBeAddedToClip() override                         { return false; }
+
+    void initialise (const te::PluginInitialisationInfo&) override;
+    void deinitialise() override                             {}
+    void applyToBuffer (const te::PluginRenderContext&) override;
+    void restorePluginStateFromValueTree (const juce::ValueTree&) override {}
+
+private:
+    //==============================================================================
+    struct Voice
+    {
+        bool active = false;
+        int note = -1;
+        double pos = 0, end = 0;
+        double pitchRatio = 1.0;      // note pitch * file/output rate, without bend
+        float gain = 1.0f;
+        int fadeInPos = 0;
+        int releaseLeft = -1;         // -1 = not releasing
+        uint64_t age = 0;
+    };
+
+    static constexpr int numVoices = 16;
+
+    juce::CriticalSection lock;
+    SampleBuffer sample;
+    double sampleFileRate = 44100.0;
+    std::vector<int> slices;
+
+    std::array<Voice, numVoices> voices;
+    double outputRate = 44100.0;
+    int fadeSamples = 64;
+    int currentSlice = 0;
+    double bendFactor = 1.0;
+    uint64_t noteCounter = 0;
+
+    void handleMidi (const juce::MidiMessage&);
+    void startNote (int note, float velocity);
+    void stopNote (int note);
+    void killAllVoices();
+    void render (juce::AudioBuffer<float>&, int startSample, int numSamples);
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SlicerSamplerPlugin)
+};
+
+} // namespace lt

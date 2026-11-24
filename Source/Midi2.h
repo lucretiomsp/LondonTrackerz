@@ -21,6 +21,41 @@ namespace lt::midi2
 namespace ump = juce::universal_midi_packets;
 
 //==============================================================================
+/** MIDI 2.0 spec "Min-Center-Max" upscaling (M2-104-UM, 3.3.3): 0 -> 0, centre -> centre, max -> max,
+    so a 7-bit value round-trips exactly through the MIDI 1.0 down-conversion.
+*/
+constexpr uint32_t scaleUp (uint32_t srcVal, uint8_t srcBits, uint8_t dstBits) noexcept
+{
+    const uint8_t scaleBits = (uint8_t) (dstBits - srcBits);
+    uint32_t bitShiftedValue = srcVal << scaleBits;
+    const uint32_t srcCenter = 1u << (srcBits - 1);
+
+    if (srcVal <= srcCenter)
+        return bitShiftedValue;
+
+    const uint8_t repeatBits = (uint8_t) (srcBits - 1);
+    const uint32_t repeatMask = (1u << repeatBits) - 1;
+    uint32_t repeatValue = srcVal & repeatMask;
+
+    if (scaleBits > repeatBits)  repeatValue <<= scaleBits - repeatBits;
+    else                         repeatValue >>= repeatBits - scaleBits;
+
+    while (repeatValue != 0)
+    {
+        bitShiftedValue |= repeatValue;
+        repeatValue >>= repeatBits;
+    }
+
+    return bitShiftedValue;
+}
+
+constexpr uint16_t velocity7To16 (uint8_t v) noexcept   { return (uint16_t) scaleUp (v & 0x7fu, 7, 16); }
+constexpr uint32_t value7To32 (uint8_t v) noexcept      { return scaleUp (v & 0x7fu, 7, 32); }
+
+static_assert (value7To32 (0x7f) == 0xffffffffu && value7To32 (0x40) == 0x80000000u && value7To32 (0) == 0);
+static_assert (velocity7To16 (0x7f) == 0xffff && (velocity7To16 (0x64) >> 9) == 0x64);
+
+//==============================================================================
 inline ump::PacketX2 noteOn (uint8_t group, uint8_t channel, uint8_t note, uint16_t velocity) noexcept
 {
     return ump::Factory::makeNoteOnV2 (group, channel, note, ump::Factory::NoteAttributeKind::none, velocity, 0);
@@ -34,6 +69,31 @@ inline ump::PacketX2 noteOff (uint8_t group, uint8_t channel, uint8_t note, uint
 inline ump::PacketX2 controlChange (uint8_t group, uint8_t channel, uint8_t controller, uint32_t value) noexcept
 {
     return ump::Factory::makeControlChangeV2 (group, channel, controller, value);
+}
+
+inline ump::PacketX2 perNoteController (uint8_t group, uint8_t channel, uint8_t note, uint8_t controller, uint32_t value) noexcept
+{
+    return ump::Factory::makeAssignablePerNoteControllerV2 (group, channel, note, controller, value);
+}
+
+inline ump::PacketX2 perNotePitchBend (uint8_t group, uint8_t channel, uint8_t note, uint32_t value) noexcept
+{
+    return ump::Factory::makePerNotePitchBendV2 (group, channel, note, value);
+}
+
+inline ump::PacketX2 polyPressure (uint8_t group, uint8_t channel, uint8_t note, uint32_t value) noexcept
+{
+    return ump::Factory::makePolyPressureV2 (group, channel, note, value);
+}
+
+inline ump::PacketX2 pitchBend (uint8_t group, uint8_t channel, uint32_t value) noexcept
+{
+    return ump::Factory::makePitchBendV2 (group, channel, value);
+}
+
+inline ump::PacketX2 programChange (uint8_t group, uint8_t channel, uint8_t program) noexcept
+{
+    return ump::Factory::makeProgramChangeV2 (group, channel, 0, program, 0, 0);
 }
 
 //==============================================================================
