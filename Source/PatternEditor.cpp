@@ -16,7 +16,7 @@ namespace
 //==============================================================================
 const std::vector<PatternEditor::Column>& PatternEditor::getColumns()
 {
-    // Cell text:  C-4 7F C4A 7F D-- 03
+    // Cell text:  C-3 7F C4A 7F D-- 03
     //             0   4  7      14
     static const std::vector<Column> columns
     {
@@ -176,6 +176,15 @@ int PatternEditor::trackAtX (int x) const
     return t < juce::jmin (numTracks, firstVisibleTrack + getNumVisibleTracks()) ? t : -1;
 }
 
+juce::Rectangle<int> PatternEditor::getSliceKeysButton (int track) const
+{
+    // Right end of the column-label line, after "FX2"
+    const int headerLine = (headerHeight - 8) / 2;
+    const int x = charX (track, 17.5f);
+    const int right = trackX (track) + trackWidth - 4;
+    return { x, 4 + headerLine + 1, juce::jmax (12, right - x), juce::jmax (8, headerLine - 2) };
+}
+
 int PatternEditor::rowAtY (int y, int centreRow) const
 {
     const int bodyHeight = getHeight() - headerHeight;
@@ -293,6 +302,15 @@ void PatternEditor::paint (juce::Graphics& g)
             label ("VL", 4);
             label ("FX1", 7);
             label ("FX2", 14);
+
+            // Slice keys toggle: lit when on
+            const auto sk = getSliceKeysButton (t);
+            const bool on = engine.isSliceKeys (t);
+            g.setColour (on ? Palette::accent : Palette::bevelDark.withAlpha (0.35f));
+            g.fillRect (sk);
+            drawAmigaBevel (g, sk, on, 1);
+            g.setColour (on ? juce::Colours::black : textColour);
+            g.drawText ("SK", sk, juce::Justification::centred, false);
         }
     }
 
@@ -421,7 +439,14 @@ void PatternEditor::advance()
 
 void PatternEditor::enterNote (int note, int keyCode)
 {
+    if (engine.isSliceKeys (cursorTrack))
+    {
+        enterSliceKey (note, keyCode);
+        return;
+    }
+
     note = juce::jlimit (0, 127, note);
+    auditionSlice = -1;
 
     // Audition through the track's MIDI 2.0 path (skip auto-repeats of a held key)
     if (! (auditionNote == note && auditionKeyCode == keyCode && auditionTrack == cursorTrack))
@@ -439,6 +464,52 @@ void PatternEditor::enterNote (int note, int keyCode)
     auto s = getCursorStep();   // keep the row's FX
     s.note = note;
     s.velocity = defaultVelocity;
+    setCursorStep (s);
+    advance();
+}
+
+void PatternEditor::enterSliceKey (int note, int keyCode)
+{
+    // Slice keys mode: C-3 = slice 00, C#3 = 01, D-3 = 02 ... The row always gets the root
+    // note (original pitch) and a "C14 xx" slice select. Keys below C-3 do nothing.
+    const int slice = note - TrackerEngine::rootNote;
+
+    if (slice < 0 || slice > 0x7f)
+        return;
+
+    if (! (auditionSlice == slice && auditionKeyCode == keyCode && auditionTrack == cursorTrack))
+    {
+        stopAudition();
+        engine.auditionSlice (cursorTrack, slice, true);   // CC20 + root note
+        auditionNote = TrackerEngine::rootNote;
+        auditionSlice = slice;
+        auditionKeyCode = keyCode;
+        auditionTrack = cursorTrack;
+    }
+
+    if (! editMode)
+        return;
+
+    auto s = getCursorStep();
+    s.note = TrackerEngine::rootNote;
+    s.velocity = defaultVelocity;
+
+    // Reuse an existing slice-select slot, else the first free one, else FX1
+    const auto cc = (uint8_t) SlicerSamplerPlugin::sliceSelectCC;
+    FxSlot* target = nullptr;
+
+    for (auto& f : s.fx)
+        if (target == nullptr && f.command == Fx::controlChange && f.index == cc)
+            target = &f;
+
+    for (auto& f : s.fx)
+        if (target == nullptr && f.isEmpty())
+            target = &f;
+
+    if (target == nullptr)
+        target = &s.fx[0];
+
+    *target = { Fx::controlChange, cc, (uint8_t) slice };
     setCursorStep (s);
     advance();
 }
@@ -586,6 +657,7 @@ void PatternEditor::stopAudition()
     {
         engine.auditionNoteOff (auditionTrack, auditionNote);
         auditionNote = -1;
+        auditionSlice = -1;
         auditionKeyCode = 0;
     }
 }
@@ -859,7 +931,7 @@ bool PatternEditor::keyPressed (const juce::KeyPress& key)
 
             if (semitone >= 0)
             {
-                enterNote ((octave + 1) * 12 + semitone, code);
+                enterNote ((octave + 2) * 12 + semitone, code);   // octave 3: Z = C-3 = MIDI 60
                 return true;
             }
 
@@ -924,6 +996,12 @@ void PatternEditor::mouseDown (const juce::MouseEvent& e)
             setCursorTrack (track);
             cursorColumn = 0;
             repaint();
+
+            if (getSliceKeysButton (track).contains (e.getPosition()))
+            {
+                engine.setSliceKeys (track, ! engine.isSliceKeys (track));
+                return;
+            }
 
             if (onTrackHeaderClicked)
                 onTrackHeaderClicked (track);

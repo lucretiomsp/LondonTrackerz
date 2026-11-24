@@ -14,7 +14,7 @@ namespace te = tracktion::engine;
     - The sample is cut into up to 128 slices (slice 0 always starts at the sample start,
       each slice ends where the next begins).
     - CC 20 selects the slice that following notes play (value = slice index, clamped).
-    - The note sets the pitch: rootNote (C-4) plays the slice at its original pitch.
+    - The note sets the pitch: rootNote (C-3 = MIDI 60) plays the slice at its original pitch.
     - Channel pitch bend: +/- 2 semitones.  CC 123: all notes off.
 */
 class SlicerSamplerPlugin  : public te::Plugin

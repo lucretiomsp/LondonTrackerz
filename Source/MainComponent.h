@@ -38,7 +38,7 @@ private:
 
     ValueBox bpmBox      { "BPM",      20, 999, 125, 1, 10 };
     ValueBox lengthBox   { "LENGTH",    1, Pattern::maxLength, Pattern::defaultLength, 1, 16 };
-    ValueBox octaveBox   { "OCTAVE",    0, 8, 4, 1, 1 };
+    ValueBox octaveBox   { "OCTAVE",    0, 8, 3, 1, 1 };
     ValueBox stepBox     { "EDITSTEP",  0, 16, 1, 1, 4 };
     ValueBox velocityBox { "VELOCITY",  0, 0x7f, 0x7f, 1, 0x10 };
 

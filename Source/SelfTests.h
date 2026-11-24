@@ -8,6 +8,7 @@
       LondonTracker --snapshot <out.png>    UI image with the demo pattern
       LondonTracker --slicetest <dir>       auto-slice accuracy + CC20 slice playback + slice screen PNG
       LondonTracker --miditest <out.txt>    MIDI OUT end to end through a virtual CoreMIDI port (live playback)
+      LondonTracker --slicekeystest <out.png>  slice keys mode: typed keys -> C-3 + C14 xx
       LondonTracker --plugintest <plugin.vst3> <out.wav>
                                             VST3/AU instrument on tracks 1-3, offline render, checks it isn't silent
 */
@@ -27,7 +28,7 @@ inline Step makeStep (int note, int vel, FxSlot fx0 = {}, FxSlot fx1 = {})
 /** Track 1: FX showcase. Track 2: a bass line an octave down. Track 3: off-beat hats (high notes). */
 inline void fillDemoPattern (Pattern& p)
 {
-    p.setStep (0, 0,  makeStep (60, 0x7f, { Fx::controlChange, 0x4a, 0x40 }));    // C-4, CC74 = 40
+    p.setStep (0, 0,  makeStep (60, 0x7f, { Fx::controlChange, 0x4a, 0x40 }));    // C-3, CC74 = 40
     p.setStep (0, 4,  makeStep (63, 0x64, { Fx::noteDelay, 0, 3 }));              // D#4 delayed 3 ticks
     p.setStep (0, 8,  makeStep (67, 0x50, { Fx::noteCut, 0, 2 }));                // G-4 cut after 2 ticks
     p.setStep (0, 12, makeStep (72, 0x40, { Fx::retrigger, 0, 2 }));              // C-5 retrig every 2 ticks
@@ -119,6 +120,53 @@ inline void runSliceTest (TrackerEngine& engine, const juce::File& dir)
     writePng (mc, dir.getChildFile ("slicetest_zoom.png"));
     wave.zoom (1.0 / 512.0, juce::roundToInt (wave.getWidth() * 0.553));
     writePng (mc, dir.getChildFile ("slicetest_zoom_max.png"));
+}
+
+//==============================================================================
+/** Slice keys mode on track 1: types Z S X Q (C-3 C#3 D-3 C-4) and checks each row became
+    C-3 with "C14 00/01/02/0C". Also writes a UI snapshot with the SK button lit. */
+inline bool runSliceKeysTest (TrackerEngine& engine, const juce::File& png)
+{
+    engine.getPattern().clear();
+    engine.setSliceKeys (0, true);
+
+    MainComponent mc (engine);
+    PatternEditor pe (engine);
+    pe.setSize (1200, 600);
+    pe.setEditMode (true);
+
+    const char keys[] = { 'z', 's', 'x', 'q' };
+    const int expected[] = { 0x00, 0x01, 0x02, 0x0c };
+    bool ok = true;
+
+    for (int i = 0; i < 4; ++i)
+    {
+        pe.keyPressed (juce::KeyPress (keys[i], 0, keys[i]));
+        pe.keyStateChanged (false);
+    }
+
+    for (int i = 0; i < 4; ++i)
+    {
+        const auto s = engine.getPattern().getStep (0, i);
+        const auto* f = s.findFx (Fx::controlChange);
+        const bool rowOk = s.note == TrackerEngine::rootNote && f != nullptr
+                            && f->index == SlicerSamplerPlugin::sliceSelectCC && f->value == expected[i];
+        std::cout << "row " << i << ": " << NoteNames::toString (s) << "  "
+                  << (f != nullptr ? "C" + hex2 (f->index) + " " + hex2 (f->value) : juce::String ("(no fx)"))
+                  << (rowOk ? "  ok" : "  FAILED") << std::endl;
+        ok = ok && rowOk;
+    }
+
+    engine.setSliceKeys (0, false);
+    pe.keyPressed (juce::KeyPress ('z', 0, 'z'));   // normal mode again: plain C-3, no FX added
+    const auto normal = engine.getPattern().getStep (0, 4);
+    const bool normalOk = normal.note == 60 && normal.findFx (Fx::controlChange) == nullptr;
+    std::cout << "row 4 (SK off): " << NoteNames::toString (normal) << (normalOk ? "  ok" : "  FAILED") << std::endl;
+
+    engine.setSliceKeys (0, true);
+    writePng (mc, png);
+    std::cout << "slicekeys " << (ok && normalOk ? "PASSED" : "FAILED") << std::endl;
+    return ok && normalOk;
 }
 
 //==============================================================================

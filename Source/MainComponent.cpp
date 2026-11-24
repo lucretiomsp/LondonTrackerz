@@ -97,7 +97,7 @@ void MainComponent::paint (juce::Graphics& g)
     g.setFont (trackerFont (12.0f, false));
     g.setColour (Palette::panelText);
     g.drawFittedText ("SPACE play  RET from row  ESC edit  F1/F2 oct  TAB track  1 off  0-F hex  DEL clear  Cmd+I ins  "
-                      "Shift+BKSP del row  Shift+arrows select  Cmd+C/X/V  Cmd+Up/Dn transpose  header click: track menu\n"
+                      "Shift+BKSP del row  Shift+arrows select  Cmd+C/X/V  Cmd+Up/Dn transpose  header click: track menu  SK: slice keys\n"
                       "FX:  Cxx vv CC   C14 vv slice   Nxx vv per-note CC   P pn-bend   B bend   A poly-pressure   G program   "
                       "D delay   X cut   R retrig   (ticks: 6 per row, 40 = bend centre)",
                       footerArea.reduced (8, 2), juce::Justification::centred, 3);
@@ -235,6 +235,8 @@ void MainComponent::showTrackMenu (int track)
     m.addSeparator();
     m.addItem ("Load sample...", isSampler, false, [this, track] { browseForSample (track); });
     m.addItem ("Slice editor", isSampler, false, [this] { showSliceScreen (true); });
+    m.addItem ("Slice keys mode (C-3 = slice 00, C#3 = 01...)", true, engine.isSliceKeys (track),
+               [this, track] { engine.setSliceKeys (track, ! engine.isSliceKeys (track)); });
     m.addSeparator();
     addInstrumentItems (m, track);
     m.addSeparator();

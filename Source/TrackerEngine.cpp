@@ -158,6 +158,12 @@ void TrackerEngine::setMuted (int channel, bool shouldMute)
     sendChangeMessage();
 }
 
+void TrackerEngine::setSliceKeys (int channel, bool shouldBeOn)
+{
+    ch (channel).sliceKeys = shouldBeOn;
+    sendChangeMessage();
+}
+
 juce::String TrackerEngine::describeChannel (int channel) const
 {
     const auto& c = channels[(size_t) channel];
@@ -484,14 +490,14 @@ void TrackerEngine::showAudioSettings()
 }
 
 //==============================================================================
-/** Synthesises a small chip-style pluck tuned to C-4 so there's something to play right away. */
+/** Synthesises a small chip-style pluck tuned to C-3 (MIDI 60) so there's something to play right away. */
 juce::File TrackerEngine::createDefaultSample()
 {
     auto dir = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
                    .getChildFile ("LondonTracker");
     dir.createDirectory();
 
-    auto file = dir.getChildFile ("default_pluck_C4.wav");
+    auto file = dir.getChildFile ("default_pluck_C3.wav");
 
     if (file.existsAsFile())
         return file;

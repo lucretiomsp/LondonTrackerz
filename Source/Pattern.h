@@ -188,14 +188,14 @@ private:
 //==============================================================================
 namespace NoteNames
 {
-    /** "C-4", "C#4" ... tracker style, MIDI note 60 = C-4 */
+    /** "C-3", "C#3" ... tracker style, MIDI note 60 = C-3 (Ableton / Yamaha convention) */
     inline juce::String toString (const Step& s)
     {
         if (s.isNoteOff())  return "===";
         if (! s.isNote())   return "---";
 
         static const char* names[] = { "C-", "C#", "D-", "D#", "E-", "F-", "F#", "G-", "G#", "A-", "A#", "B-" };
-        const int octave = s.note / 12 - 1;
+        const int octave = s.note / 12 - 2;
         return juce::String (names[s.note % 12]) + (octave < 0 ? juce::String ("-") : juce::String (octave));
     }
 }

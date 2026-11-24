@@ -12,7 +12,7 @@ namespace lt
     centre of the view and the pattern scrolls underneath it. Tracks scroll sideways
     to keep the cursor's track in view.
 
-    A track cell reads   C-4 7F C4A 7F D-- 03
+    A track cell reads   C-3 7F C4A 7F D-- 03
                          |   |  |      `- FX2: command, index, value
                          |   |  `- FX1: command, index, value
                          |   `- velocity (00-7F)
@@ -76,7 +76,7 @@ private:
     };
 
     static const std::vector<Column>& getColumns();
-    static constexpr int cellTextChars = 20;   // "C-4 7F C4A 7F D-- 03"
+    static constexpr int cellTextChars = 20;   // "C-3 7F C4A 7F D-- 03"
     static constexpr int numTracks = Pattern::numTracks;
 
     TrackerEngine& engine;
@@ -84,12 +84,13 @@ private:
 
     int cursorRow = 0, cursorColumn = 0, cursorTrack = 0;
     int firstVisibleTrack = 0;
-    int octave = 4, editStep = 1;
+    int octave = 3, editStep = 1;   // octave 3: Z = C-3 = MIDI 60
     uint8_t defaultVelocity = 0x7f;
     bool editMode = true;
     int lastPlayingRow = -1;
 
     int auditionNote = -1, auditionKeyCode = 0, auditionTrack = 0;
+    int auditionSlice = -1;   // slice keys mode: slice being auditioned (auditionNote is then the root note)
 
     // Selection: a block of whole steps (rows x tracks), inclusive. anchorRow < 0 = none.
     int anchorRow = -1, anchorTrack = 0, endRow = -1, endTrack = 0;
@@ -114,6 +115,7 @@ private:
     int charX (int track, float charPos) const;     // x of a character in a track cell
     int trackAtX (int x) const;                     // -1 if outside the tracks
     int rowAtY (int y, int centreRow) const;
+    juce::Rectangle<int> getSliceKeysButton (int track) const;   // "SK" toggle in the track header
     void ensureCursorTrackVisible();
     void drawCell (juce::Graphics&, const Step&, int track, int y, bool dim) const;
 
@@ -138,6 +140,7 @@ private:
     Step getCursorStep() const                      { return pattern.getStep (cursorTrack, cursorRow); }
     void setCursorStep (const Step& s)              { pattern.setStep (cursorTrack, cursorRow, s); }
     void enterNote (int note, int keyCode);
+    void enterSliceKey (int note, int keyCode);
     void enterNoteOff();
     void enterHexDigit (const Column&, int digit);
     void enterFxCommand (const Column&, uint8_t command);

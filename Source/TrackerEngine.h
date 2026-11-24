@@ -28,7 +28,7 @@ class TrackerEngine  : public juce::ChangeBroadcaster
 {
 public:
     static constexpr int numChannels = Pattern::numTracks;
-    static constexpr int rootNote = SlicerSamplerPlugin::rootNote;   // C-4
+    static constexpr int rootNote = SlicerSamplerPlugin::rootNote;   // C-3 (MIDI 60)
 
     enum class Mode { sampler, midiOut, plugin };
 
@@ -59,6 +59,10 @@ public:
 
     bool isMuted (int channel) const;
     void setMuted (int channel, bool);
+
+    /** Slice keys mode: typed notes become C-3 + "C14 xx" (slice xx = semitones above C-3). */
+    bool isSliceKeys (int channel) const            { return channels[(size_t) channel].sliceKeys; }
+    void setSliceKeys (int channel, bool);
 
     /** Loads an audio file into a channel's slicer (one slice = whole sample). Returns an error or {}. */
     juce::String loadSample (int channel, const juce::File&);
@@ -125,6 +129,7 @@ private:
 
         Mode mode = Mode::sampler;
         int midiChannel = 1;
+        bool sliceKeys = false;
 
         SlicerSamplerPlugin::SampleBuffer sample;
         double sampleRate = 44100.0;

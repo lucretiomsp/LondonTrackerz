@@ -101,6 +101,13 @@ private:
             return true;
         }
 
+        if (auto i = args.indexOf ("--slicekeystest"); i >= 0)
+        {
+            setApplicationReturnValue (lt::selftest::runSliceKeysTest (*trackerEngine, argFile (i)) ? 0 : 1);
+            quit();
+            return true;
+        }
+
         if (auto i = args.indexOf ("--plugintest"); i >= 0)
         {
             const bool ok = lt::selftest::runPluginTest (*trackerEngine, argFile (i), argFile (i + 1));
