@@ -1,0 +1,80 @@
+{
+  "version": 5,
+  "conversationOrder": [
+    "conv_lrz833muo"
+  ],
+  "activeConversationId": "conv_lrz833muo",
+  "messageHistory": [
+    {
+      "content": "I want to buil a tracker similar to protracker in color styles but mdern in functionalities - we use tracktion engine from here: /Users/domenicocipriani/MyStuff/coding/tracktion_engine - we start with one track notes and velocity and we use their sampler. control for bpm and for pattern lenght . default length 32 steps. we use midi 2.0 because later I would like to control synths and sampler with midi 2 - lets go",
+      "attachments": []
+    }
+  ],
+  "metadata": {
+    "hasScannedAIFiles": true
+  },
+  "windowStates": {
+    "main": {
+      "x": 107,
+      "y": 0,
+      "width": 1439,
+      "height": 899,
+      "hasPos": true,
+      "maximised": false,
+      "fullscreen": false,
+      "ui": {
+        "juggler-column-width": [
+          89.02777777777777
+        ],
+        "juggler-properties-panel-width": 56.25
+      }
+    }
+  },
+  "ui": {
+    "juggler-guidance": {
+      "dismissed": {},
+      "started": {
+        "slash-commands": 1794823763955
+      },
+      "teachDismissals": 0
+    }
+  },
+  "boards": {
+    "main": {
+      "id": "main",
+      "seeded": true,
+      "pins": [
+        {
+          "id": "pin_mwudbg5t_6qkrfasy",
+          "type": "plan",
+          "config": {},
+          "addedAt": "2026-11-24T07:23:19Z"
+        },
+        {
+          "id": "pin_mwudbg5t_nc5anatj",
+          "type": "todo",
+          "config": {},
+          "addedAt": "2026-11-24T07:23:19Z"
+        },
+        {
+          "id": "pin_mwudbg5t_em3qsquj",
+          "type": "git",
+          "config": {},
+          "addedAt": "2026-11-24T07:23:19Z"
+        },
+        {
+          "id": "pin_mwudbg5t_oc2130ua",
+          "type": "tasks",
+          "config": {},
+          "addedAt": "2026-11-24T07:23:19Z"
+        },
+        {
+          "id": "pin_mwudbg5t_5wpov17t",
+          "type": "memory",
+          "config": {},
+          "addedAt": "2026-11-24T07:23:19Z"
+        }
+      ]
+    }
+  }
+}
