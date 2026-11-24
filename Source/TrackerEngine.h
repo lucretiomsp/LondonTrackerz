@@ -70,6 +70,11 @@ public:
     /** Plays slice `index` of a channel at original pitch (CC20 + note). */
     void auditionSlice (int channel, int index, bool start);
 
+    /** Slice-editor click: plays the sample from `startSample` (to the end) while held.
+        In MIDI OUT mode it falls back to auditionSlice() of the slice containing startSample. */
+    void auditionFrom (int channel, int startSample);
+    void stopAuditionFrom (int channel);
+
     /** Plays a note immediately through the channel's MIDI 2.0 path (velocity 0..127). */
     void auditionNoteOn (int channel, int note, uint8_t velocity);
     void auditionNoteOff (int channel, int note);
@@ -104,6 +109,7 @@ private:
         double sampleRate = 44100.0;
         juce::String sampleName;
         std::vector<int> slices { 0 };
+        int previewSlice = -1;      // slice held by auditionFrom() in MIDI OUT mode
     };
 
     te::Engine engine { ProjectInfo::projectName };

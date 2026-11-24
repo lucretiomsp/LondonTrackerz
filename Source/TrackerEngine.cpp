@@ -234,6 +234,39 @@ void TrackerEngine::auditionSlice (int channel, int index, bool start)
     }
 }
 
+void TrackerEngine::auditionFrom (int channel, int startSample)
+{
+    auto& c = ch (channel);
+
+    if (c.mode == Mode::sampler)
+    {
+        c.slicer->startPreview (startSample);
+        return;
+    }
+
+    int index = 0;
+
+    for (int i = 0; i < (int) c.slices.size(); ++i)
+        if (c.slices[(size_t) i] <= startSample)
+            index = i;
+
+    c.previewSlice = index;
+    auditionSlice (channel, index, true);
+}
+
+void TrackerEngine::stopAuditionFrom (int channel)
+{
+    auto& c = ch (channel);
+
+    c.slicer->stopPreview();
+
+    if (c.previewSlice >= 0)
+    {
+        auditionSlice (channel, c.previewSlice, false);
+        c.previewSlice = -1;
+    }
+}
+
 void TrackerEngine::auditionNoteOn (int channel, int note, uint8_t velocity)
 {
     auto& seq = *ch (channel).sequencer;

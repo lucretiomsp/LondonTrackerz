@@ -72,6 +72,8 @@ void SlicerSamplerPlugin::applyToBuffer (const te::PluginRenderContext& fc)
     if (! sl.isLocked())
         return;   // the sample is being swapped right now: one silent block
 
+    handlePendingPreview();
+
     int done = 0;
 
     if (auto* midi = fc.bufferForMidiMessages)
@@ -138,21 +140,7 @@ void SlicerSamplerPlugin::startNote (int note, float velocity)
     const int sliceStart = juce::jmin (slices[(size_t) slice], length - 1);
     const int sliceEnd = slice + 1 < (int) slices.size() ? juce::jmin (slices[(size_t) slice + 1], length) : length;
 
-    // Free voice, else steal the oldest
-    Voice* voice = nullptr;
-
-    for (auto& v : voices)
-        if (! v.active) { voice = &v; break; }
-
-    if (voice == nullptr)
-    {
-        voice = &voices[0];
-
-        for (auto& v : voices)
-            if (v.age < voice->age)
-                voice = &v;
-    }
-
+    Voice* voice = &allocateVoice();
     voice->active = true;
     voice->note = note;
     voice->pos = sliceStart;
@@ -162,6 +150,46 @@ void SlicerSamplerPlugin::startNote (int note, float velocity)
     voice->fadeInPos = 0;
     voice->releaseLeft = -1;
     voice->age = ++noteCounter;
+}
+
+SlicerSamplerPlugin::Voice& SlicerSamplerPlugin::allocateVoice()
+{
+    // Free voice, else steal the oldest
+    for (auto& v : voices)
+        if (! v.active)
+            return v;
+
+    Voice* voice = &voices[0];
+
+    for (auto& v : voices)
+        if (v.age < voice->age)
+            voice = &v;
+
+    return *voice;
+}
+
+void SlicerSamplerPlugin::handlePendingPreview()
+{
+    const bool stop = pendingPreviewStop.exchange (false);
+    const int start = pendingPreviewStart.exchange (-1);
+
+    // Any new start or stop ends the current preview
+    if (stop || start >= 0)
+        stopNote (previewNote);
+
+    if (start < 0 || sample == nullptr || sample->getNumSamples() == 0)
+        return;
+
+    auto& voice = allocateVoice();
+    voice.active = true;
+    voice.note = previewNote;
+    voice.pos = juce::jmin (start, sample->getNumSamples() - 1);
+    voice.end = sample->getNumSamples();
+    voice.pitchRatio = sampleFileRate / outputRate;
+    voice.gain = 1.0f;
+    voice.fadeInPos = 0;
+    voice.releaseLeft = -1;
+    voice.age = ++noteCounter;
 }
 
 void SlicerSamplerPlugin::stopNote (int note)

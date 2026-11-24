@@ -26,6 +26,9 @@ void SliceWaveform::setChannel (int newChannel)
     if (newChannel == channel)
         return;
 
+    if (auditioningSlice >= 0)
+        engine.stopAuditionFrom (channel);
+
     channel = newChannel;
     hoverSlice = draggingSlice = auditioningSlice = -1;
     lastBuffer = engine.getSampleBuffer (channel).get();
@@ -302,7 +305,7 @@ void SliceWaveform::mouseDown (const juce::MouseEvent& e)
     if (draggingSlice < 0 && e.getNumberOfClicks() == 1)
     {
         auditioningSlice = findSliceAt (e.x);
-        engine.auditionSlice (channel, auditioningSlice, true);
+        engine.auditionFrom (channel, juce::jlimit (0, getLength() - 1, xToSample (e.x)));   // play from the click
         repaint();
     }
 }
@@ -328,7 +331,7 @@ void SliceWaveform::mouseUp (const juce::MouseEvent&)
 {
     if (auditioningSlice >= 0)
     {
-        engine.auditionSlice (channel, auditioningSlice, false);
+        engine.stopAuditionFrom (channel);
         auditioningSlice = -1;
         repaint();
     }

@@ -39,6 +39,11 @@ public:
     /** Message thread. Slice start positions in samples; sorted, first must be 0. */
     void setSlices (const std::vector<int>& sliceStarts);
 
+    /** Message thread. Preview: plays the sample at original pitch from `startSample` to the end
+        (slice editor click); stopPreview() fades it out. Independent of MIDI and slices. */
+    void startPreview (int startSample)                      { pendingPreviewStart.store (juce::jmax (0, startSample)); }
+    void stopPreview()                                       { pendingPreviewStop.store (true); }
+
     //==============================================================================
     juce::String getName() const override                    { return getPluginName(); }
     juce::String getPluginType() override                    { return xmlTypeName; }
@@ -85,6 +90,13 @@ private:
     int currentSlice = 0;
     double bendFactor = 1.0;
     uint64_t noteCounter = 0;
+
+    static constexpr int previewNote = -2;    // marks the preview voice (never a MIDI note)
+    std::atomic<int> pendingPreviewStart { -1 };
+    std::atomic<bool> pendingPreviewStop { false };
+
+    void handlePendingPreview();
+    Voice& allocateVoice();
 
     void handleMidi (const juce::MidiMessage&);
     void startNote (int note, float velocity);

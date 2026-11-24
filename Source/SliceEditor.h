@@ -9,7 +9,7 @@ namespace lt
 //==============================================================================
 /** The waveform with its slice lines.
     Double-click: add a slice (or delete the line under the mouse).
-    Drag a line: move it.  Click inside a slice: play it.
+    Drag a line: move it.  Click anywhere: play from that point while the button is held.
     Mouse wheel: zoom around the pointer.  Horizontal wheel / trackpad: scroll.
 */
 class SliceWaveform  : public juce::Component,
