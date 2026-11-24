@@ -10,6 +10,8 @@ namespace
     const juce::Colour sliceLine    { 0xffffdd55 };
     const juce::Colour sliceHover   { 0xffffffff };
     const juce::Colour sliceShade   { 0x18ffffff };
+    const juce::Colour clickMarker  { 0xff4488ff };
+    constexpr float clickMarkerFadePerTick = 1.0f / 12.0f;   // ~400 ms at 30 Hz
 }
 
 //==============================================================================
@@ -30,7 +32,9 @@ void SliceWaveform::setChannel (int newChannel)
         engine.stopAuditionFrom (channel);
 
     channel = newChannel;
-    hoverSlice = draggingSlice = auditioningSlice = -1;
+    hoverSlice = draggingSlice = auditioningSlice = clickMarkerSample = -1;
+    clickMarkerAlpha = 0.0f;
+    stopTimer();
     lastBuffer = engine.getSampleBuffer (channel).get();
     zoomAll();
 }
@@ -275,6 +279,18 @@ void SliceWaveform::paint (juce::Graphics& g)
         g.drawText (hex2 (i), x + 3, r.getY() - 17, 30, 16, juce::Justification::centredLeft, false);
     }
 
+    // Audition click marker
+    if (clickMarkerSample >= 0 && clickMarkerAlpha > 0.0f)
+    {
+        const int x = sampleToX (clickMarkerSample);
+
+        if (x >= r.getX() && x <= r.getRight())
+        {
+            g.setColour (clickMarker.withAlpha (clickMarkerAlpha));
+            g.fillRect (x, r.getY(), 2, r.getHeight());
+        }
+    }
+
     if (len == 0)
     {
         g.setColour (Palette::valueText);
@@ -305,7 +321,10 @@ void SliceWaveform::mouseDown (const juce::MouseEvent& e)
     if (draggingSlice < 0 && e.getNumberOfClicks() == 1)
     {
         auditioningSlice = findSliceAt (e.x);
-        engine.auditionFrom (channel, juce::jlimit (0, getLength() - 1, xToSample (e.x)));   // play from the click
+        clickMarkerSample = juce::jlimit (0, getLength() - 1, xToSample (e.x));
+        clickMarkerAlpha = 1.0f;
+        stopTimer();
+        engine.auditionFrom (channel, clickMarkerSample);   // play from the click
         repaint();
     }
 }
@@ -333,10 +352,25 @@ void SliceWaveform::mouseUp (const juce::MouseEvent&)
     {
         engine.stopAuditionFrom (channel);
         auditioningSlice = -1;
+        startTimerHz (30);   // fade the click marker out
         repaint();
     }
 
     draggingSlice = -1;
+}
+
+void SliceWaveform::timerCallback()
+{
+    clickMarkerAlpha -= clickMarkerFadePerTick;
+
+    if (clickMarkerAlpha <= 0.0f)
+    {
+        clickMarkerAlpha = 0.0f;
+        clickMarkerSample = -1;
+        stopTimer();
+    }
+
+    repaint();
 }
 
 void SliceWaveform::mouseDoubleClick (const juce::MouseEvent& e)

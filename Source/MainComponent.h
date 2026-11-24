@@ -34,7 +34,7 @@ private:
     juce::TextButton playButton { "PLAY" }, playRowButton { "PLAY ROW" }, stopButton { "STOP" },
                      editButton { "EDIT" }, clearButton { "CLEAR" },
                      loadButton { "LOAD SAMPLE" }, sliceButton { "SLICE" }, audioButton { "AUDIO/MIDI" },
-                     trackButton { "TRACK" }, midiOutButton { "MIDI OUT" };
+                     trackButton { "TRACK" }, midiOutButton { "MIDI OUT" }, instrumentButton { "VST" };
 
     ValueBox bpmBox      { "BPM",      20, 999, 125, 1, 10 };
     ValueBox lengthBox   { "LENGTH",    1, Pattern::maxLength, Pattern::defaultLength, 1, 16 };
@@ -59,6 +59,10 @@ private:
     void browseForSample (int track);
     void showTrackMenu (int track);
     void showMidiOutMenu();
+    void showInstrumentMenu (int track);
+    void addInstrumentItems (juce::PopupMenu&, int track);
+    void loadInstrument (int track, const juce::PluginDescription&);
+    void restorePatternFocus();
 };
 
 } // namespace lt

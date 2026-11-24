@@ -43,8 +43,8 @@ target_sources(LondonTracker PRIVATE
 target_include_directories(LondonTracker PRIVATE Source)
 
 target_compile_definitions(LondonTracker PRIVATE
-    JUCE_PLUGINHOST_AU=0
-    JUCE_PLUGINHOST_VST3=0
+    JUCE_PLUGINHOST_AU=1
+    JUCE_PLUGINHOST_VST3=1
     JUCE_MODAL_LOOPS_PERMITTED=1
     JUCE_STRICT_REFCOUNTEDPOINTER=1
     JUCE_USE_CURL=0

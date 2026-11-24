@@ -60,6 +60,10 @@ TrackerEngine::~TrackerEngine()
         if (c.sequencer != nullptr)
             c.sequencer->setPattern (nullptr);
 
+        if (c.instrument != nullptr)
+            c.instrument->hideWindowForShutdown();
+
+        c.instrument = nullptr;
         c.slicer = nullptr;
         c.sequencer = nullptr;
     }
@@ -120,10 +124,19 @@ void TrackerEngine::setMode (int channel, Mode m)
     ch (channel).mode = m;
     ch (channel).sequencer->setDeferOnAllNotesOff (m == Mode::midiOut);
 
-    // MIDI out: the internal sampler is switched off (a disabled plugin passes MIDI straight through)
-    ch (channel).slicer->setEnabled (m == Mode::sampler);
+    updatePluginEnablement (ch (channel));
     updateOutputRouting();
     sendChangeMessage();
+}
+
+void TrackerEngine::updatePluginEnablement (Channel& c)
+{
+    // Only the active sound source runs; a disabled plugin is bypassed and passes MIDI
+    // (and audio) straight through, so MIDI OUT gets the sequencer's MIDI untouched.
+    c.slicer->setEnabled (c.mode == Mode::sampler);
+
+    if (c.instrument != nullptr)
+        c.instrument->setEnabled (c.mode == Mode::plugin);
 }
 
 void TrackerEngine::setMidiChannel (int channel, int midiChannel)
@@ -152,7 +165,99 @@ juce::String TrackerEngine::describeChannel (int channel) const
     if (c.mode == Mode::midiOut)
         return "MIDI CH " + juce::String (c.midiChannel);
 
+    if (c.mode == Mode::plugin)
+        return "VST " + (c.instrument != nullptr ? c.instrument->getName() : juce::String ("(none)"));
+
     return "SMP " + c.sampleName;
+}
+
+//==============================================================================
+juce::Array<juce::PluginDescription> TrackerEngine::getAvailableInstruments() const
+{
+    juce::Array<juce::PluginDescription> result;
+
+    for (const auto& d : engine.getPluginManager().knownPluginList.getTypes())
+        if (d.isInstrument)
+            result.add (d);
+
+    std::sort (result.begin(), result.end(), [] (const auto& a, const auto& b)
+    {
+        const auto ma = a.manufacturerName.toLowerCase(), mb = b.manufacturerName.toLowerCase();
+        return ma != mb ? ma < mb : a.name.toLowerCase() < b.name.toLowerCase();
+    });
+
+    return result;
+}
+
+juce::String TrackerEngine::loadInstrument (int channel, const juce::PluginDescription& desc)
+{
+    auto& c = ch (channel);
+    auto p = edit->getPluginCache().createNewPlugin (te::ExternalPlugin::xmlTypeName, desc);
+    auto* ext = dynamic_cast<te::ExternalPlugin*> (p.get());
+
+    if (ext == nullptr)
+        return "Couldn't create plugin";
+
+    if (ext->getAudioPluginInstance() == nullptr)
+    {
+        const auto error = ext->getLoadError();
+        return error.isNotEmpty() ? error : juce::String ("Couldn't load " + desc.name);
+    }
+
+    removeInstrument (channel);
+
+    // Right after the slicer, before Tracktion's volume/pan and meter
+    const int index = c.track->pluginList.indexOf (c.slicer.get()) + 1;
+    c.track->pluginList.insertPlugin (p, index, nullptr);
+    c.instrument = ext;
+
+    c.mode = Mode::plugin;
+    c.sequencer->setDeferOnAllNotesOff (false);
+    updatePluginEnablement (c);
+    updateOutputRouting();
+    sendChangeMessage();
+    return {};
+}
+
+void TrackerEngine::removeInstrument (int channel)
+{
+    auto& c = ch (channel);
+
+    if (c.instrument == nullptr)
+        return;
+
+    c.instrument->hideWindowForShutdown();
+    c.instrument->deleteFromParent();
+    c.instrument = nullptr;
+
+    if (c.mode == Mode::plugin)
+        setMode (channel, Mode::sampler);
+    else
+        sendChangeMessage();
+}
+
+void TrackerEngine::showInstrumentEditor (int channel)
+{
+    if (auto* p = getInstrument (channel))
+        p->showWindowExplicitly();
+}
+
+void TrackerEngine::showPluginList()
+{
+    auto& pm = engine.getPluginManager();
+
+    juce::DialogWindow::LaunchOptions o;
+    o.dialogTitle = "Plugins (scan for VST3 / AU instruments)";
+    o.dialogBackgroundColour = juce::Colour (0xff888888);
+    o.content.setOwned (new juce::PluginListComponent (pm.pluginFormatManager, pm.knownPluginList,
+                                                       engine.getTemporaryFileManager().getTempFile ("PluginScanDeadMansPedal"),
+                                                       std::addressof (engine.getPropertyStorage().getPropertiesFile()),
+                                                       true));
+    o.content->setSize (800, 600);
+    o.resizable = true;
+    o.useNativeTitleBar = true;
+    o.escapeKeyTriggersCloseButton = true;
+    o.launchAsync();
 }
 
 //==============================================================================
@@ -357,7 +462,7 @@ bool TrackerEngine::renderToFile (const juce::File& file, double seconds)
     {
         c.sequencer->setStartRow (0);
 
-        if (c.mode == Mode::sampler)
+        if (c.mode != Mode::midiOut)
             tracksToDo.setBit (allTracks.indexOf (c.track));
     }
 

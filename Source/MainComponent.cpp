@@ -9,7 +9,7 @@ MainComponent::MainComponent (TrackerEngine& e)
     setLookAndFeel (&lookAndFeel);
 
     for (auto* b : { &playButton, &playRowButton, &stopButton, &editButton, &clearButton, &loadButton,
-                     &sliceButton, &audioButton, &trackButton, &midiOutButton })
+                     &sliceButton, &audioButton, &trackButton, &midiOutButton, &instrumentButton })
     {
         b->setWantsKeyboardFocus (false);
         b->setMouseClickGrabsKeyboardFocus (false);
@@ -40,6 +40,7 @@ MainComponent::MainComponent (TrackerEngine& e)
     sliceEditor.onClose   = [this] { showSliceScreen (false); };
     trackButton.onClick   = [this] { showTrackMenu (currentTrack()); };
     midiOutButton.onClick = [this] { showMidiOutMenu(); };
+    instrumentButton.onClick = [this] { showInstrumentMenu (currentTrack()); };
 
     // --- values
     bpmBox.setValue ((int) engine.getBpm(), juce::dontSendNotification);
@@ -143,7 +144,9 @@ void MainComponent::resized()
     // Column 4: current track, status, track menu + MIDI port
     trackBox.setBounds (controls.removeFromTop (rowH).reduced (1));
     statusBox.setBounds (controls.removeFromTop (rowH).reduced (1));
-    split (controls.removeFromTop (rowH), trackButton, midiOutButton, 1, 3);
+    auto row3 = controls.removeFromTop (rowH);
+    trackButton.setBounds (row3.removeFromLeft (row3.getWidth() / 4).reduced (1));
+    split (row3, instrumentButton, midiOutButton, 1, 3);
 
     patternEditor.setBounds (r.reduced (4, 2));
     sliceEditor.setBounds (r.reduced (4, 2));
@@ -166,6 +169,7 @@ void MainComponent::syncFromEditor()
 
     const auto port = engine.getMidiOutputPortName();
     midiOutButton.setButtonText ("MIDI OUT: " + (port.isEmpty() ? juce::String ("NONE") : port.toUpperCase()));
+    instrumentButton.setToggleState (engine.getMode (t) == TrackerEngine::Mode::plugin, juce::dontSendNotification);
 
     loadButton.setEnabled (engine.getMode (t) == TrackerEngine::Mode::sampler);
     timerCallback();
@@ -207,6 +211,7 @@ void MainComponent::showTrackMenu (int track)
     using Mode = TrackerEngine::Mode;
     const auto mode = engine.getMode (track);
     const bool isSampler = mode == Mode::sampler;
+    auto* instrument = engine.getInstrument (track);
 
     juce::PopupMenu channelMenu;
 
@@ -217,27 +222,99 @@ void MainComponent::showTrackMenu (int track)
     juce::PopupMenu m;
     m.addSectionHeader ("TRACK " + juce::String (track + 1).paddedLeft ('0', 2));
     m.addItem ("Sampler", true, isSampler, [this, track] { engine.setMode (track, Mode::sampler); });
-    m.addItem ("MIDI out", true, ! isSampler, [this, track]
+    m.addItem ("MIDI out", true, mode == Mode::midiOut, [this, track]
     {
         engine.setMode (track, Mode::midiOut);
 
         if (engine.getMidiOutputPortName().isEmpty())
             showMidiOutMenu();   // no port yet: ask for one
     });
+    m.addItem ("VST: " + (instrument != nullptr ? instrument->getName() : juce::String ("(none loaded)")),
+               instrument != nullptr, mode == Mode::plugin, [this, track] { engine.setMode (track, Mode::plugin); });
     m.addSubMenu ("MIDI channel: " + juce::String (engine.getMidiChannel (track)), channelMenu);
     m.addSeparator();
     m.addItem ("Load sample...", isSampler, false, [this, track] { browseForSample (track); });
     m.addItem ("Slice editor", isSampler, false, [this] { showSliceScreen (true); });
     m.addSeparator();
+    addInstrumentItems (m, track);
+    m.addSeparator();
     m.addItem ("Mute", true, engine.isMuted (track), [this, track] { engine.setMuted (track, ! engine.isMuted (track)); });
     m.addItem ("MIDI output port...", [this] { showMidiOutMenu(); });
 
-    m.showMenuAsync (juce::PopupMenu::Options().withMousePosition(),
-                     [sp = juce::Component::SafePointer<PatternEditor> (&patternEditor)] (int)
-                     {
-                         if (sp != nullptr && sp->isVisible())
-                             sp->grabKeyboardFocus();
-                     });
+    m.showMenuAsync (juce::PopupMenu::Options().withMousePosition(), [this] (int) { restorePatternFocus(); });
+}
+
+void MainComponent::restorePatternFocus()
+{
+    if (patternEditor.isVisible())
+        patternEditor.grabKeyboardFocus();
+}
+
+//==============================================================================
+void MainComponent::addInstrumentItems (juce::PopupMenu& m, int track)
+{
+    auto* instrument = engine.getInstrument (track);
+
+    // Scanned instruments, one submenu per manufacturer
+    juce::PopupMenu pluginMenu;
+    const auto instruments = engine.getAvailableInstruments();
+    juce::String currentMaker;
+    juce::PopupMenu makerMenu;
+
+    auto flushMaker = [&]
+    {
+        if (makerMenu.getNumItems() > 0)
+            pluginMenu.addSubMenu (currentMaker.isEmpty() ? juce::String ("(unknown)") : currentMaker, makerMenu);
+
+        makerMenu = {};
+    };
+
+    for (const auto& d : instruments)
+    {
+        if (d.manufacturerName != currentMaker)
+        {
+            flushMaker();
+            currentMaker = d.manufacturerName;
+        }
+
+        const bool isCurrent = instrument != nullptr && instrument->getName() == d.name;
+        makerMenu.addItem (d.name + "  (" + d.pluginFormatName + ")", true, isCurrent,
+                           [this, track, d] { loadInstrument (track, d); });
+    }
+
+    flushMaker();
+
+    if (instruments.isEmpty())
+        pluginMenu.addItem ("(no instruments - scan first)", false, false, nullptr);
+
+    pluginMenu.addSeparator();
+    pluginMenu.addItem ("Scan for plugins...", [this] { engine.showPluginList(); });
+
+    m.addSubMenu ("Load VST instrument", pluginMenu);
+    m.addItem ("Open VST editor", instrument != nullptr, false, [this, track] { engine.showInstrumentEditor (track); });
+    m.addItem ("Remove VST", instrument != nullptr, false, [this, track] { engine.removeInstrument (track); });
+}
+
+void MainComponent::showInstrumentMenu (int track)
+{
+    juce::PopupMenu m;
+    m.addSectionHeader ("TRACK " + juce::String (track + 1).paddedLeft ('0', 2) + " INSTRUMENT");
+    addInstrumentItems (m, track);
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&instrumentButton), [this] (int) { restorePatternFocus(); });
+}
+
+void MainComponent::loadInstrument (int track, const juce::PluginDescription& d)
+{
+    const auto error = engine.loadInstrument (track, d);
+
+    if (error.isNotEmpty())
+    {
+        trackBox.setText ("ERROR: " + error);
+        trackBox.setTextColour (juce::Colour (0xffff6666));
+        return;
+    }
+
+    engine.showInstrumentEditor (track);
 }
 
 void MainComponent::showMidiOutMenu()

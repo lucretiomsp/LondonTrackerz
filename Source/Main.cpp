@@ -7,10 +7,19 @@ class LondonTrackerApplication  : public juce::JUCEApplication
 public:
     const juce::String getApplicationName() override       { return ProjectInfo::projectName; }
     const juce::String getApplicationVersion() override    { return ProjectInfo::versionString; }
-    bool moreThanOneInstanceAllowed() override             { return false; }
+    // Single instance, except for the plugin-scanner child process Tracktion launches from this same binary
+    bool moreThanOneInstanceAllowed() override             { return isPluginScanProcess (getCommandLineParameters()); }
+
+    static bool isPluginScanProcess (const juce::String& commandLine)
+    {
+        return commandLine.contains ("PluginScan");   // = PluginScanHelpers::commandLineUID (private to Tracktion)
+    }
 
     void initialise (const juce::String& commandLine) override
     {
+        if (isPluginScanProcess (commandLine) && te::PluginManager::startChildProcessPluginScan (commandLine))
+            return;
+
         trackerEngine = std::make_unique<lt::TrackerEngine>();
 
         if (runSelfTest (juce::StringArray::fromTokens (commandLine, true)))
@@ -57,7 +66,7 @@ private:
     std::unique_ptr<MainWindow> mainWindow;
     std::unique_ptr<lt::selftest::MidiOutTest> midiTest;
 
-    /** Handles the --render / --snapshot / --slicetest / --miditest options (see SelfTests.h). */
+    /** Handles the --render / --snapshot / --slicetest / --plugintest / --miditest options (see SelfTests.h). */
     bool runSelfTest (const juce::StringArray& args)
     {
         auto argFile = [&] (int i) { return juce::File::getCurrentWorkingDirectory().getChildFile (args[i + 1].unquoted()); };
@@ -88,6 +97,14 @@ private:
         {
             argFile (i).createDirectory();
             lt::selftest::runSliceTest (*trackerEngine, argFile (i));
+            quit();
+            return true;
+        }
+
+        if (auto i = args.indexOf ("--plugintest"); i >= 0)
+        {
+            const bool ok = lt::selftest::runPluginTest (*trackerEngine, argFile (i), argFile (i + 1));
+            setApplicationReturnValue (ok ? 0 : 1);
             quit();
             return true;
         }

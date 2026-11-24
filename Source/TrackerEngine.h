@@ -2,6 +2,7 @@
 
 #include "TrackerSequencerPlugin.h"
 #include "SlicerSamplerPlugin.h"
+#include "PluginHosting.h"
 
 namespace lt
 {
@@ -12,11 +13,14 @@ namespace lt
 
     Each of the Pattern::numTracks channels is a Tracktion AudioTrack:
 
-        [TrackerSequencerPlugin (column n)] -> MIDI -> [SlicerSamplerPlugin] -> volume -> output
+        [TrackerSequencerPlugin (column n)] -> MIDI -> [SlicerSamplerPlugin] -> [instrument plugin] -> volume -> output
 
     In SAMPLER mode the track outputs audio to the master; in MIDI OUT mode the track's
     output is the selected MIDI port, so the sequencer's MIDI (on the channel's MIDI
-    channel) goes to the hardware/virtual port, timed by Tracktion.
+    channel) goes to the hardware/virtual port, timed by Tracktion. In PLUGIN mode the
+    slicer is bypassed (MIDI passes through) and the channel's own VST3/AU instrument
+    (one mono-timbral instance per channel) makes the sound. Disabled plugins are
+    bypassed, so the slicer and the instrument are only enabled in their own mode.
 
     Listeners (ChangeBroadcaster) are told when samples, slices or channel settings change.
 */
@@ -26,7 +30,7 @@ public:
     static constexpr int numChannels = Pattern::numTracks;
     static constexpr int rootNote = SlicerSamplerPlugin::rootNote;   // C-4
 
-    enum class Mode { sampler, midiOut };
+    enum class Mode { sampler, midiOut, plugin };
 
     TrackerEngine();
     ~TrackerEngine() override;
@@ -79,8 +83,24 @@ public:
     void auditionNoteOn (int channel, int note, uint8_t velocity);
     void auditionNoteOff (int channel, int note);
 
-    /** Short description for headers: "SMP name" or "MIDI CH 3". */
+    /** Short description for headers: "SMP name", "MIDI CH 3" or "VST name". */
     juce::String describeChannel (int channel) const;
+
+    //==============================================================================
+    // Instrument plugins (VST3 / AU), one instance per channel
+    /** The scanned instruments, sorted by manufacturer and name. */
+    juce::Array<juce::PluginDescription> getAvailableInstruments() const;
+
+    /** Puts a new instance of the plugin on the channel (replacing any previous one) and
+        switches the channel to PLUGIN mode. Returns an error or {}. */
+    juce::String loadInstrument (int channel, const juce::PluginDescription&);
+    void removeInstrument (int channel);
+    te::ExternalPlugin* getInstrument (int channel) const               { return channels[(size_t) channel].instrument.get(); }
+
+    void showInstrumentEditor (int channel);
+
+    /** Opens the plugin manager / scanner window. */
+    void showPluginList();
 
     //==============================================================================
     // MIDI output port (shared by all channels in MIDI OUT mode)
@@ -101,6 +121,7 @@ private:
         te::AudioTrack* track = nullptr;
         juce::ReferenceCountedObjectPtr<TrackerSequencerPlugin> sequencer;
         juce::ReferenceCountedObjectPtr<SlicerSamplerPlugin> slicer;
+        te::ExternalPlugin::Ptr instrument;
 
         Mode mode = Mode::sampler;
         int midiChannel = 1;
@@ -112,7 +133,8 @@ private:
         int previewSlice = -1;      // slice held by auditionFrom() in MIDI OUT mode
     };
 
-    te::Engine engine { ProjectInfo::projectName };
+    te::Engine engine { ProjectInfo::projectName, std::make_unique<PluginUIBehaviour>(),
+                        std::make_unique<TrackerEngineBehaviour>() };
     Pattern pattern;
     std::unique_ptr<te::Edit> edit;
     std::array<Channel, numChannels> channels;
@@ -120,6 +142,7 @@ private:
 
     Channel& ch (int i)                             { return channels[(size_t) juce::jlimit (0, numChannels - 1, i)]; }
     void updateOutputRouting();
+    void updatePluginEnablement (Channel&);
     juce::File createDefaultSample();
 
     JUCE_DECLARE_NON_COPYABLE (TrackerEngine)

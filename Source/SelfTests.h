@@ -8,6 +8,8 @@
       LondonTracker --snapshot <out.png>    UI image with the demo pattern
       LondonTracker --slicetest <dir>       auto-slice accuracy + CC20 slice playback + slice screen PNG
       LondonTracker --miditest <out.txt>    MIDI OUT end to end through a virtual CoreMIDI port (live playback)
+      LondonTracker --plugintest <plugin.vst3> <out.wav>
+                                            VST3/AU instrument on tracks 1-3, offline render, checks it isn't silent
 */
 
 namespace lt::selftest
@@ -117,6 +119,71 @@ inline void runSliceTest (TrackerEngine& engine, const juce::File& dir)
     writePng (mc, dir.getChildFile ("slicetest_zoom.png"));
     wave.zoom (1.0 / 512.0, juce::roundToInt (wave.getWidth() * 0.553));
     writePng (mc, dir.getChildFile ("slicetest_zoom_max.png"));
+}
+
+//==============================================================================
+/** Scans one plugin file, puts a separate instance of its instrument on tracks 1-3 (the demo
+    pattern's tracks) and renders offline. Passes if the render isn't silent. */
+inline bool runPluginTest (TrackerEngine& engine, const juce::File& pluginFile, const juce::File& outWav)
+{
+    auto& pm = engine.getEngine().getPluginManager();
+    juce::OwnedArray<juce::PluginDescription> found;
+
+    for (auto* format : pm.pluginFormatManager.getFormats())
+        if (format->fileMightContainThisPluginType (pluginFile.getFullPathName()))
+            format->findAllTypesForFile (found, pluginFile.getFullPathName());
+
+    const juce::PluginDescription* instrument = nullptr;
+
+    for (auto* d : found)
+    {
+        pm.knownPluginList.addType (*d);
+        std::cout << "found: " << d->name << " (" << d->pluginFormatName << (d->isInstrument ? ", instrument)" : ", effect)") << std::endl;
+
+        if (instrument == nullptr && d->isInstrument)
+            instrument = d;
+    }
+
+    if (instrument == nullptr)
+    {
+        std::cout << "plugintest FAILED: no instrument found in " << pluginFile.getFullPathName() << std::endl;
+        return false;
+    }
+
+    std::cout << "plugin: " << instrument->name << " (" << instrument->pluginFormatName << ", "
+              << instrument->manufacturerName << ")" << std::endl;
+
+    fillDemoPattern (engine.getPattern());
+
+    for (int t = 0; t < 3; ++t)
+    {
+        const auto error = engine.loadInstrument (t, *instrument);
+        std::cout << "track " << (t + 1) << ": " << (error.isEmpty() ? engine.describeChannel (t) : "FAILED " + error) << std::endl;
+
+        if (error.isNotEmpty())
+            return false;
+    }
+
+    if (! engine.renderToFile (outWav, 4.0))
+    {
+        std::cout << "plugintest FAILED: render" << std::endl;
+        return false;
+    }
+
+    float peak = 0.0f;
+    juce::WavAudioFormat wav;
+
+    if (auto reader = std::unique_ptr<juce::AudioFormatReader> (wav.createReaderFor (outWav.createInputStream().release(), true)))
+    {
+        juce::AudioBuffer<float> b ((int) reader->numChannels, (int) reader->lengthInSamples);
+        reader->read (&b, 0, b.getNumSamples(), 0, true, true);
+        peak = b.getMagnitude (0, b.getNumSamples());
+    }
+
+    const bool ok = peak > 0.001f;
+    std::cout << "render: " << outWav.getFullPathName() << "  peak " << juce::String (peak, 4)
+              << (ok ? "  ok" : "  FAILED (silent)") << std::endl;
+    return ok;
 }
 
 //==============================================================================

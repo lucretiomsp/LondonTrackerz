@@ -13,7 +13,8 @@ namespace lt
     Mouse wheel: zoom around the pointer.  Horizontal wheel / trackpad: scroll.
 */
 class SliceWaveform  : public juce::Component,
-                       private juce::ChangeListener
+                       private juce::ChangeListener,
+                       private juce::Timer
 {
 public:
     SliceWaveform (TrackerEngine&);
@@ -51,6 +52,11 @@ private:
     std::vector<std::pair<float, float>> peaks;   // min/max per pixel column
     bool peaksDirty = true;
     int draggingSlice = -1, auditioningSlice = -1, hoverSlice = -1;
+
+    // Blue marker where the user clicked to audition: solid while held, then fades out
+    int clickMarkerSample = -1;
+    float clickMarkerAlpha = 0.0f;
+    void timerCallback() override;
 
     // Visible range in samples
     double viewStart = 0.0, viewLength = 1.0;
