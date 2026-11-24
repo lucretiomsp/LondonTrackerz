@@ -22,7 +22,7 @@ public:
         auto r = getLocalBounds();
         g.setColour (highlighted ? Palette::panel.brighter (0.08f) : Palette::panel);
         g.fillRect (r);
-        drawBevel (g, r, down);
+        drawAmigaBevel (g, r, down);
 
         auto a = r.toFloat().reduced ((float) r.getWidth() * 0.3f, (float) r.getHeight() * 0.32f);
 
@@ -106,7 +106,7 @@ public:
         auto vb = getValueArea();
         g.setColour (Palette::valueBg);
         g.fillRect (vb);
-        drawBevel (g, vb, true, 1);
+        drawAmigaBevel (g, vb, true, 1);
         g.setColour (Palette::valueText);
         g.setFont (trackerFont (15.0f));
         g.drawText (formatter (value), vb, juce::Justification::centred);
@@ -197,7 +197,7 @@ public:
         auto vb = r.reduced (3);
         g.setColour (Palette::valueBg);
         g.fillRect (vb);
-        drawBevel (g, vb, true, 1);
+        drawAmigaBevel (g, vb, true, 1);
         g.setColour (colour);
         g.setFont (trackerFont (15.0f));
         g.drawText (text, vb.reduced (6, 0), juce::Justification::centredLeft, true);

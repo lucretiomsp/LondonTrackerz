@@ -8,6 +8,10 @@
     {
       "content": "I want to buil a tracker similar to protracker in color styles but mdern in functionalities - we use tracktion engine from here: /Users/domenicocipriani/MyStuff/coding/tracktion_engine - we start with one track notes and velocity and we use their sampler. control for bpm and for pattern lenght . default length 32 steps. we use midi 2.0 because later I would like to control synths and sampler with midi 2 - lets go",
       "attachments": []
+    },
+    {
+      "content": "sorry I wouldnt hit stop. but time to go so see you later",
+      "attachments": []
     }
   ],
   "metadata": {
@@ -15,8 +19,8 @@
   },
   "windowStates": {
     "main": {
-      "x": 107,
-      "y": 0,
+      "x": -27,
+      "y": 1,
       "width": 1439,
       "height": 899,
       "hasPos": true,

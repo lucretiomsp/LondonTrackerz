@@ -45,7 +45,7 @@ inline juce::Font trackerFont (float height, bool bold = true)
 }
 
 /** Classic raised (or sunken) Amiga bevel. */
-inline void drawBevel (juce::Graphics& g, juce::Rectangle<int> r, bool sunken, int thickness = 2)
+inline void drawAmigaBevel (juce::Graphics& g, juce::Rectangle<int> r, bool sunken, int thickness = 2)
 {
     const auto tl = sunken ? Palette::bevelDark : Palette::bevelLight;
     const auto br = sunken ? Palette::bevelLight : Palette::bevelDark;
@@ -66,7 +66,7 @@ inline void drawPanel (juce::Graphics& g, juce::Rectangle<int> r)
 {
     g.setColour (Palette::panel);
     g.fillRect (r);
-    drawBevel (g, r, false);
+    drawAmigaBevel (g, r, false);
 }
 
 //==============================================================================
@@ -95,7 +95,7 @@ public:
 
         g.setColour (on ? Palette::bevelDark : (isHighlighted ? Palette::panel.brighter (0.08f) : Palette::panel));
         g.fillRect (r);
-        drawBevel (g, r, isDown || on);
+        drawAmigaBevel (g, r, isDown || on);
     }
 
     void drawButtonText (juce::Graphics& g, juce::TextButton& b, bool, bool isDown) override
@@ -119,7 +119,7 @@ public:
     void fillTextEditorBackground (juce::Graphics& g, int w, int h, juce::TextEditor&) override
     {
         g.fillAll (Palette::valueBg);
-        drawBevel (g, { 0, 0, w, h }, true, 1);
+        drawAmigaBevel (g, { 0, 0, w, h }, true, 1);
     }
 
     void drawTextEditorOutline (juce::Graphics&, int, int, juce::TextEditor&) override {}

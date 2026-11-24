@@ -44,23 +44,41 @@ void TrackerSequencerPlugin::applyToBuffer (const te::PluginRenderContext& fc)
     auto* pat = pattern.load (std::memory_order_acquire);
     const bool playing = fc.isPlaying && pat != nullptr;
 
-    if (playing && ! wasPlaying)
+    const auto samplesPerRow = currentSampleRate * 60.0 / (bpm.load() * (double) rowsPerBeat.load());
+    const auto blockStart = fc.editTime.getStart().inSeconds();
+
+    if (playing)
     {
-        currentRow = startRow.load() - 1;
-        samplesUntilNextRow = 0.0;
+        // The row clock free-runs (so tempo changes land smoothly on the next row), but it is
+        // re-synchronised to the Edit timeline whenever playback starts or the playhead jumps
+        // (pre-roll, relocation...). Playback always starts at timeline 0 = startRow.
+        const bool continuous = wasPlaying && std::abs (blockStart - expectedBlockStart) * currentSampleRate < 0.5;
+
+        if (! continuous)
+        {
+            if (wasPlaying)
+                releaseActiveNote (offset);
+
+            const auto rowsElapsed = blockStart * currentSampleRate / samplesPerRow;
+            const auto nextRowIndex = std::max (0.0, std::ceil (rowsElapsed - 1.0e-9));
+            const int length = pat->getLength();
+
+            samplesUntilNextRow = (nextRowIndex - rowsElapsed) * samplesPerRow;
+            currentRow = (int) ((startRow.load() + (int64_t) nextRowIndex) % length) - 1;
+        }
     }
-    else if (! playing && wasPlaying)
+    else if (wasPlaying)
     {
         releaseActiveNote (offset);
         currentRow = -1;
     }
 
     wasPlaying = playing;
+    expectedBlockStart = fc.editTime.getEnd().inSeconds();
 
     if (playing)
     {
         const auto numSamples = (double) fc.bufferNumSamples;
-        const auto samplesPerRow = currentSampleRate * 60.0 / (bpm.load() * (double) rowsPerBeat.load());
 
         while (samplesUntilNextRow < numSamples)
         {

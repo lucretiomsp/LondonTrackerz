@@ -58,7 +58,7 @@ void TrackerEngine::play (int fromRow)
         transport.stop (false, false);
 
     sequencer->setStartRow (juce::jlimit (0, pattern.getLength() - 1, fromRow));
-    transport.setPosition (0s);
+    transport.setPosition (tracktion::TimePosition());
     transport.play (false);
 }
 
@@ -139,7 +139,7 @@ bool TrackerEngine::renderToFile (const juce::File& file, double seconds)
     tracksToDo.setBit (te::getAllTracks (*edit).indexOf (track));
 
     return te::Renderer::renderToFile ("Render", file, *edit,
-                                       { 0s, te::TimeDuration::fromSeconds (seconds) },
+                                       { tracktion::TimePosition(), tracktion::TimeDuration::fromSeconds (seconds) },
                                        tracksToDo, true, false, {}, false);
 }
 

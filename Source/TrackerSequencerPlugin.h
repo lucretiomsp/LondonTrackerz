@@ -87,6 +87,7 @@ private:
     // Audio-thread state
     double currentSampleRate = 44100.0;
     double samplesUntilNextRow = 0.0;
+    double expectedBlockStart = 0.0;
     int currentRow = -1;
     int activeNote = -1;
     bool wasPlaying = false;
