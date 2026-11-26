@@ -65,6 +65,11 @@ public:
     bool isSliceKeys (int channel) const            { return channels[(size_t) channel].sliceKeys; }
     void setSliceKeys (int channel, bool);
 
+    /** CC number (0..119, default 20) that selects the slice: used by the slicer, slice keys
+        entry and slice auditioning (also what's sent to MIDI OUT). */
+    int getSliceCC (int channel) const              { return channels[(size_t) channel].sliceCC; }
+    void setSliceCC (int channel, int cc);
+
     /** Sampler bitcrusher: 0 = off, 12 or 8 bit. */
     int getCrushBits (int channel) const            { return channels[(size_t) channel].slicer->getCrushBits(); }
     void setCrushBits (int channel, int bits);
@@ -80,7 +85,7 @@ public:
     void setSlices (int channel, std::vector<int>);
     void autoSlice (int channel, int numSlices);
 
-    /** Plays slice `index` of a channel at original pitch (CC20 + note). */
+    /** Plays slice `index` of a channel at original pitch (slice CC + note). */
     void auditionSlice (int channel, int index, bool start);
 
     /** Slice-editor click: plays the sample from `startSample` (to the end) while held.
@@ -129,6 +134,9 @@ public:
 
     void showEffectEditor (int channel, int slot);
 
+    /** Opens a plugin's editor window, or brings it to the front if it's already open. */
+    void showPluginEditor (te::Plugin*);
+
     /** Opens the plugin manager / scanner window. */
     void showPluginList();
 
@@ -158,6 +166,7 @@ private:
         Mode mode = Mode::sampler;
         int midiChannel = 1;
         bool sliceKeys = false;
+        int sliceCC = SlicerSamplerPlugin::sliceSelectCC;
 
         SlicerSamplerPlugin::SampleBuffer sample;
         double sampleRate = 44100.0;

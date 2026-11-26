@@ -13,7 +13,7 @@ namespace te = tracktion::engine;
 
     - The sample is cut into up to 128 slices (slice 0 always starts at the sample start,
       each slice ends where the next begins).
-    - CC 20 selects the slice that following notes play (value = slice index, clamped).
+    - CC 20 (settable: setSliceCC) selects the slice that following notes play (value = slice index, clamped).
     - The note sets the pitch: rootNote (C-3 = MIDI 60) plays the slice at its original pitch.
     - Channel pitch bend: +/- 2 semitones.  CC 123: all notes off.
 */
@@ -21,7 +21,7 @@ class SlicerSamplerPlugin  : public te::Plugin
 {
 public:
     static constexpr int maxSlices = 128;
-    static constexpr int sliceSelectCC = 20;
+    static constexpr int sliceSelectCC = 20;   // default slice select CC (per channel: setSliceCC)
     static constexpr int rootNote = 60;
 
     using SampleBuffer = std::shared_ptr<const juce::AudioBuffer<float>>;
@@ -48,6 +48,10 @@ public:
         vintage rate, unfiltered (12 bit = SP-1200 26.04 kHz, 8 bit = Amiga C-3 16.574 kHz); 0 = off. */
     void setCrushBits (int bits)                             { crushBits.store (bits == 12 || bits == 8 ? bits : 0); }
     int getCrushBits() const noexcept                        { return crushBits.load(); }
+
+    /** Any thread. The CC number (0..119) that selects the slice. */
+    void setSliceCC (int cc)                                 { sliceCC.store (juce::jlimit (0, 119, cc)); }
+    int getSliceCC() const noexcept                          { return sliceCC.load(); }
 
     //==============================================================================
     juce::String getName() const override                    { return getPluginName(); }
@@ -100,6 +104,7 @@ private:
     std::atomic<int> pendingPreviewStart { -1 };
     std::atomic<bool> pendingPreviewStop { false };
     std::atomic<int> crushBits { 0 };
+    std::atomic<int> sliceCC { sliceSelectCC };
     double crushPhase = 1.0;                   // sample & hold rate reduction state
     float crushHeld[2] {};
 

@@ -177,6 +177,17 @@ void TrackerEngine::setSliceKeys (int channel, bool shouldBeOn)
     sendChangeMessage();
 }
 
+void TrackerEngine::setSliceCC (int channel, int cc)
+{
+    auto& c = ch (channel);
+    c.sliceCC = juce::jlimit (0, 119, cc);
+
+    if (c.slicer != nullptr)
+        c.slicer->setSliceCC (c.sliceCC);
+
+    sendChangeMessage();
+}
+
 void TrackerEngine::setCrushBits (int channel, int bits)
 {
     if (auto& s = ch (channel).slicer)
@@ -284,10 +295,28 @@ void TrackerEngine::removeInstrument (int channel)
         sendChangeMessage();
 }
 
+void TrackerEngine::showPluginEditor (te::Plugin* p)
+{
+    if (p == nullptr)
+        return;
+
+    // showWindowExplicitly() is a no-op for a window that is already open (e.g. lost behind the
+    // main window), so also bring it to the front, un-minimising it if needed
+    p->showWindowExplicitly();
+
+    if (auto* w = p->windowState->pluginWindow.get())
+    {
+        if (auto* peer = w->getPeer(); peer != nullptr && peer->isMinimised())
+            peer->setMinimised (false);
+
+        w->setVisible (true);
+        w->toFront (true);
+    }
+}
+
 void TrackerEngine::showInstrumentEditor (int channel)
 {
-    if (auto* p = getInstrument (channel))
-        p->showWindowExplicitly();
+    showPluginEditor (getInstrument (channel));
 }
 
 //==============================================================================
@@ -382,8 +411,7 @@ void TrackerEngine::setEffectBypassed (int channel, int slot, bool shouldBypass)
 
 void TrackerEngine::showEffectEditor (int channel, int slot)
 {
-    if (auto* p = getEffect (channel, slot))
-        p->showWindowExplicitly();
+    showPluginEditor (getEffect (channel, slot));
 }
 
 void TrackerEngine::showPluginList()
@@ -473,7 +501,7 @@ void TrackerEngine::auditionSlice (int channel, int index, bool start)
 
     if (start)
     {
-        seq.sendLivePacket (midi2::controlChange (seq.getGroup(), seq.getChannel(), SlicerSamplerPlugin::sliceSelectCC,
+        seq.sendLivePacket (midi2::controlChange (seq.getGroup(), seq.getChannel(), (uint8_t) ch (channel).sliceCC,
                                                   midi2::value7To32 ((uint8_t) juce::jlimit (0, 127, index))));
         seq.sendLivePacket (midi2::noteOn (seq.getGroup(), seq.getChannel(), (uint8_t) rootNote, midi2::velocity7To16 (0x7f)));
     }

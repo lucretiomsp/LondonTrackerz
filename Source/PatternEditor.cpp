@@ -198,6 +198,60 @@ juce::Rectangle<int> PatternEditor::getSliceKeysButton (int track) const
     return { x, 4 + headerLine + 1, juce::jmax (12, right - x), juce::jmax (8, headerLine - 2) };
 }
 
+juce::Rectangle<int> PatternEditor::getPluginUIButton (int track) const
+{
+    // Right end of the title line, lined up with the "SK" toggle below it
+    const int headerLine = (headerHeight - 8) / 2;
+    const auto sk = getSliceKeysButton (track);
+    return { sk.getX(), 4 + 1, sk.getWidth(), juce::jmax (8, headerLine - 2) };
+}
+
+bool PatternEditor::hasPluginUI (int track) const
+{
+    return engine.getInstrument (track) != nullptr || engine.getNumEffects (track) > 0;
+}
+
+void PatternEditor::showPluginUIs (int track)
+{
+    auto* instrument = engine.getInstrument (track);
+    juce::Array<int> slots;
+
+    for (int slot = 0; slot < TrackerEngine::maxEffects; ++slot)
+        if (engine.getEffect (track, slot) != nullptr)
+            slots.add (slot);
+
+    // Just one plugin: open it straight away
+    if (instrument != nullptr && slots.isEmpty())   return engine.showInstrumentEditor (track);
+    if (instrument == nullptr && slots.size() == 1) return engine.showEffectEditor (track, slots[0]);
+
+    juce::PopupMenu m;
+    m.addSectionHeader ("TRACK " + juce::String (track + 1).paddedLeft ('0', 2) + " PLUGIN WINDOWS");
+
+    if (instrument != nullptr)
+        m.addItem ("VST: " + instrument->getName(), [this, track] { engine.showInstrumentEditor (track); });
+
+    for (int slot : slots)
+        m.addItem ("FX " + juce::String (slot + 1) + ": " + engine.getEffect (track, slot)->getName()
+                     + (engine.isEffectBypassed (track, slot) ? "  (bypassed)" : ""),
+                   [this, track, slot] { engine.showEffectEditor (track, slot); });
+
+    m.addSeparator();
+    m.addItem ("Show all", [this, track]
+    {
+        for (int slot = 0; slot < TrackerEngine::maxEffects; ++slot)
+            engine.showEffectEditor (track, slot);   // no-op for empty slots
+
+        engine.showInstrumentEditor (track);         // last, so the instrument ends up on top
+    });
+
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea (localAreaToGlobal (getPluginUIButton (track))),
+                     [sp = juce::Component::SafePointer<PatternEditor> (this)] (int)
+                     {
+                         if (sp != nullptr)
+                             sp->grabKeyboardFocus();
+                     });
+}
+
 int PatternEditor::rowAtY (int y, int centreRow) const
 {
     const int bodyHeight = getHeight() - headerHeight;
@@ -302,7 +356,21 @@ void PatternEditor::paint (juce::Graphics& g)
 
             const auto title = juce::String (t + 1).paddedLeft ('0', 2) + (muted ? "  MUTED  " : "  ")
                                  + engine.describeChannel (t).toUpperCase();
-            g.drawText (title, box.getX() + 5, line1Y, box.getWidth() - 8, headerLine, juce::Justification::centredLeft, true);
+            const bool hasUI = hasPluginUI (t);
+            const auto ui = getPluginUIButton (t);
+            const int titleRight = hasUI ? ui.getX() - 3 : box.getRight() - 3;
+            g.drawText (title, box.getX() + 5, line1Y, titleRight - box.getX() - 5, headerLine, juce::Justification::centredLeft, true);
+
+            // Plugin windows: reopen / bring to front
+            if (hasUI)
+            {
+                g.setColour (Palette::bevelDark.withAlpha (0.35f));
+                g.fillRect (ui);
+                drawAmigaBevel (g, ui, false, 1);
+                g.setColour (textColour);
+                g.setFont (trackerFont (smallFont - 1.0f));
+                g.drawText ("UI", ui, juce::Justification::centred, false);
+            }
 
             g.setFont (trackerFont (smallFont - 1.0f));
             auto label = [&] (const char* s, float pos)
@@ -484,7 +552,8 @@ void PatternEditor::enterNote (int note, int keyCode)
 void PatternEditor::enterSliceKey (int note, int keyCode)
 {
     // Slice keys mode: C-3 = slice 00, C#3 = 01, D-3 = 02 ... The row always gets the root
-    // note (original pitch) and a "C14 xx" slice select. Keys below C-3 do nothing.
+    // note (original pitch) and a "Cnn xx" slice select (nn = the track's slice CC, default
+    // 14 hex = 20). Keys below C-3 do nothing.
     const int slice = note - TrackerEngine::rootNote;
 
     if (slice < 0 || slice > 0x7f)
@@ -508,7 +577,7 @@ void PatternEditor::enterSliceKey (int note, int keyCode)
     s.velocity = defaultVelocity;
 
     // Reuse an existing slice-select slot, else the first free one, else FX1
-    const auto cc = (uint8_t) SlicerSamplerPlugin::sliceSelectCC;
+    const auto cc = (uint8_t) engine.getSliceCC (cursorTrack);
     FxSlot* target = nullptr;
 
     for (auto& f : s.fx)
@@ -1054,6 +1123,12 @@ void PatternEditor::mouseDown (const juce::MouseEvent& e)
             if (getSliceKeysButton (track).contains (e.getPosition()))
             {
                 engine.setSliceKeys (track, ! engine.isSliceKeys (track));
+                return;
+            }
+
+            if (hasPluginUI (track) && getPluginUIButton (track).contains (e.getPosition()))
+            {
+                showPluginUIs (track);
                 return;
             }
 

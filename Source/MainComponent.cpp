@@ -247,6 +247,28 @@ void MainComponent::showTrackMenu (int track)
     m.addItem ("Slice editor", isSampler, false, [this] { showSliceScreen (true); });
     m.addItem ("Slice keys mode (C-3 = slice 00, C#3 = 01...)", true, engine.isSliceKeys (track),
                [this, track] { engine.setSliceKeys (track, ! engine.isSliceKeys (track)); });
+
+    // Slice select CC: decimal + the FX column's hex form ("C14" = CC 20), grouped by 16
+    auto describeCC = [] (int cc) { return juce::String (cc) + "  (C" + juce::String::toHexString (cc).toUpperCase().paddedLeft ('0', 2) + ")"; };
+    const int sliceCC = engine.getSliceCC (track);
+    juce::PopupMenu sliceCCMenu;
+    sliceCCMenu.addItem ("Default: " + describeCC (SlicerSamplerPlugin::sliceSelectCC), true, sliceCC == SlicerSamplerPlugin::sliceSelectCC,
+                         [this, track] { engine.setSliceCC (track, SlicerSamplerPlugin::sliceSelectCC); });
+    sliceCCMenu.addSeparator();
+
+    for (int first = 0; first < 120; first += 16)
+    {
+        const int last = juce::jmin (119, first + 15);
+        juce::PopupMenu group;
+
+        for (int cc = first; cc <= last; ++cc)
+            group.addItem (describeCC (cc), true, sliceCC == cc, [this, track, cc] { engine.setSliceCC (track, cc); });
+
+        sliceCCMenu.addSubMenu ("CC " + juce::String (first) + "-" + juce::String (last), group, true, nullptr,
+                                sliceCC >= first && sliceCC <= last);
+    }
+
+    m.addSubMenu ("Slice CC: " + describeCC (sliceCC), sliceCCMenu);
     juce::PopupMenu crushMenu;
 
     for (int bits : { 0, 12, 8 })

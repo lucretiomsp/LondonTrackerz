@@ -166,9 +166,24 @@ inline bool runSliceKeysTest (TrackerEngine& engine, const juce::File& png)
     std::cout << "row 4 (SK off): " << NoteNames::toString (normal) << (normalOk ? "  ok" : "  FAILED") << std::endl;
 
     engine.setSliceKeys (0, true);
+
+    // Custom slice CC: typed slice uses it
+    engine.setSliceCC (0, 0x30);
+    pe.keyStateChanged (false);
+    pe.keyPressed (juce::KeyPress ('x', 0, 'x'));   // D-3 = slice 02
+    pe.keyStateChanged (false);
+    const auto custom = engine.getPattern().getStep (0, 5);
+    const auto* cf = custom.findFx (Fx::controlChange);
+    const bool customOk = custom.note == TrackerEngine::rootNote && cf != nullptr && cf->index == 0x30 && cf->value == 0x02;
+    std::cout << "row 5 (slice CC 30): " << NoteNames::toString (custom) << "  "
+              << (cf != nullptr ? "C" + hex2 (cf->index) + " " + hex2 (cf->value) : juce::String ("(no fx)"))
+              << (customOk ? "  ok" : "  FAILED") << std::endl;
+    engine.setSliceCC (0, SlicerSamplerPlugin::sliceSelectCC);
+
     writePng (mc, png);
-    std::cout << "slicekeys " << (ok && normalOk ? "PASSED" : "FAILED") << std::endl;
-    return ok && normalOk;
+    ok = ok && normalOk && customOk;
+    std::cout << "slicekeys " << (ok ? "PASSED" : "FAILED") << std::endl;
+    return ok;
 }
 
 //==============================================================================
@@ -366,6 +381,14 @@ inline bool runFxTest (TrackerEngine& engine, const juce::File& instrumentFile, 
     std::cout << "render: " << outWav.getFullPathName() << "  wet rms " << juce::String (rms (energy), 5)
               << "  wet-dry rms " << juce::String (rms (diff), 5) << (soundOk ? "  ok" : "  FAILED (FX made no difference / silent)")
               << std::endl;
+
+    // UI: tracks 1-3 have plugins, so their headers show the "UI" (reopen plugin windows) button
+    {
+        MainComponent mc (engine);
+        const auto png = outWav.getSiblingFile (outWav.getFileNameWithoutExtension() + "_ui.png");
+        writePng (mc, png);
+        std::cout << "ui: " << png.getFullPathName() << std::endl;
+    }
 
     const bool ok = orderOk && soundOk;
     std::cout << "fxtest " << (ok ? "PASSED" : "FAILED") << std::endl;

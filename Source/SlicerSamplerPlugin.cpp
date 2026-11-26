@@ -149,7 +149,7 @@ void SlicerSamplerPlugin::handleMidi (const juce::MidiMessage& m)
     }
     else if (m.isController())
     {
-        if (m.getControllerNumber() == sliceSelectCC)
+        if (m.getControllerNumber() == sliceCC.load())
             currentSlice = m.getControllerValue();
         else if (m.getControllerNumber() == 123)
             for (auto& v : voices)

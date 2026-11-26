@@ -124,6 +124,9 @@ private:
     int trackAtX (int x) const;                     // -1 if outside the tracks
     int rowAtY (int y, int centreRow) const;
     juce::Rectangle<int> getSliceKeysButton (int track) const;   // "SK" toggle in the track header
+    juce::Rectangle<int> getPluginUIButton (int track) const;    // "UI" button: reopen the track's plugin windows
+    bool hasPluginUI (int track) const;                          // instrument or any insert FX loaded
+    void showPluginUIs (int track);
     void ensureCursorTrackVisible();
     void drawCell (juce::Graphics&, const Step&, int track, int y, bool dim) const;
 
