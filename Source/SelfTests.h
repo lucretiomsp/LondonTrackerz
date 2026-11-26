@@ -11,6 +11,8 @@
       LondonTracker --slicekeystest <out.png>  slice keys mode: typed keys -> C-3 + C14 xx
       LondonTracker --plugintest <plugin.vst3> <out.wav>
                                             VST3/AU instrument on tracks 1-3, offline render, checks it isn't silent
+      LondonTracker --fxtest <instrument.vst3> <effect.vst3> <out.wav>
+                                            instrument + insert FX: chain order, and wet render differs from dry (FX bypassed)
 */
 
 namespace lt::selftest
@@ -231,6 +233,142 @@ inline bool runPluginTest (TrackerEngine& engine, const juce::File& pluginFile, 
     const bool ok = peak > 0.001f;
     std::cout << "render: " << outWav.getFullPathName() << "  peak " << juce::String (peak, 4)
               << (ok ? "  ok" : "  FAILED (silent)") << std::endl;
+    return ok;
+}
+
+//==============================================================================
+inline juce::AudioBuffer<float> readWav (const juce::File& f)
+{
+    juce::AudioBuffer<float> b;
+    juce::WavAudioFormat wav;
+
+    if (auto reader = std::unique_ptr<juce::AudioFormatReader> (wav.createReaderFor (f.createInputStream().release(), true)))
+    {
+        b.setSize ((int) reader->numChannels, (int) reader->lengthInSamples);
+        reader->read (&b, 0, b.getNumSamples(), 0, true, true);
+    }
+
+    return b;
+}
+
+/** Scans a plugin file and returns its first instrument (or effect), added to the known list. */
+inline std::optional<juce::PluginDescription> scanFirstPlugin (TrackerEngine& engine, const juce::File& file, bool instrument)
+{
+    auto& pm = engine.getEngine().getPluginManager();
+    juce::OwnedArray<juce::PluginDescription> found;
+
+    for (auto* format : pm.pluginFormatManager.getFormats())
+        if (format->fileMightContainThisPluginType (file.getFullPathName()))
+            format->findAllTypesForFile (found, file.getFullPathName());
+
+    for (auto* d : found)
+    {
+        pm.knownPluginList.addType (*d);
+
+        if (d->isInstrument == instrument)
+            return *d;
+    }
+
+    return std::nullopt;
+}
+
+/** Instrument on tracks 1-3 followed by the effect in FX slot 1. Checks the chain order
+    (instrument before the FX, FX in slot order, also after replacing the instrument) and
+    that the effect changes the render compared with the same render with the FX bypassed. */
+inline bool runFxTest (TrackerEngine& engine, const juce::File& instrumentFile, const juce::File& fxFile, const juce::File& outWav)
+{
+    const auto instrument = scanFirstPlugin (engine, instrumentFile, true);
+    const auto fx = scanFirstPlugin (engine, fxFile, false);
+
+    if (! instrument || ! fx)
+    {
+        std::cout << "fxtest FAILED: " << (! instrument ? "no instrument" : "no effect") << " found" << std::endl;
+        return false;
+    }
+
+    std::cout << "instrument: " << instrument->name << "   fx: " << fx->name << " (" << fx->pluginFormatName << ")" << std::endl;
+    fillDemoPattern (engine.getPattern());
+
+    // --- order: FX loaded into slots 3 then 1, then the instrument replaced, must read Instr < FX1 < FX3
+    bool orderOk = true;
+
+    auto check = [&] (const char* what, std::initializer_list<te::Plugin*> expected)
+    {
+        auto* list = engine.getEffect (0, 0)->getOwnerList();
+        int last = -1;
+        bool ok = true;
+
+        for (auto* p : expected)
+        {
+            const int index = list->indexOf (p);
+            ok = ok && index > last;
+            last = index;
+        }
+
+        std::cout << "order " << what << ": " << (ok ? "ok" : "FAILED") << std::endl;
+        orderOk = orderOk && ok;
+    };
+
+    for (const auto& error : { engine.loadInstrument (0, *instrument), engine.loadEffect (0, 2, *fx), engine.loadEffect (0, 0, *fx) })
+        if (error.isNotEmpty())
+        {
+            std::cout << "fxtest FAILED: " << error << std::endl;
+            return false;
+        }
+
+    check ("after loading FX 3 then FX 1", { engine.getInstrument (0), engine.getEffect (0, 0), engine.getEffect (0, 2) });
+    engine.loadInstrument (0, *instrument);
+    check ("after replacing the instrument", { engine.getInstrument (0), engine.getEffect (0, 0), engine.getEffect (0, 2) });
+    engine.removeEffect (0, 2);
+    orderOk = orderOk && engine.getNumEffects (0) == 1;
+
+    for (int t = 1; t < 3; ++t)
+        for (const auto& error : { engine.loadInstrument (t, *instrument), engine.loadEffect (t, 0, *fx) })
+            if (error.isNotEmpty())
+            {
+                std::cout << "fxtest FAILED: " << error << std::endl;
+                return false;
+            }
+
+    // --- sound: dry (FX bypassed) vs wet
+    const auto dryWav = outWav.getSiblingFile (outWav.getFileNameWithoutExtension() + "_dry.wav");
+
+    for (int t = 0; t < 3; ++t)
+        engine.setEffectBypassed (t, 0, true);
+
+    const bool dryRendered = engine.renderToFile (dryWav, 4.0);
+
+    for (int t = 0; t < 3; ++t)
+        engine.setEffectBypassed (t, 0, false);
+
+    if (! dryRendered || ! engine.renderToFile (outWav, 4.0))
+    {
+        std::cout << "fxtest FAILED: render" << std::endl;
+        return false;
+    }
+
+    const auto dry = readWav (dryWav), wet = readWav (outWav);
+    const int n = std::min (dry.getNumSamples(), wet.getNumSamples());
+    const int numCh = std::min (dry.getNumChannels(), wet.getNumChannels());
+    double diff = 0.0, energy = 0.0;
+
+    for (int c = 0; c < numCh; ++c)
+        for (int i = 0; i < n; ++i)
+        {
+            const double d = wet.getSample (c, i) - dry.getSample (c, i);
+            diff += d * d;
+            energy += (double) wet.getSample (c, i) * wet.getSample (c, i);
+        }
+
+    const auto rms = [n, numCh] (double sum) { return std::sqrt (sum / std::max (1, n * numCh)); };
+    const bool soundOk = rms (energy) > 0.0005 && rms (diff) > 0.0005;
+
+    std::cout << "render: " << outWav.getFullPathName() << "  wet rms " << juce::String (rms (energy), 5)
+              << "  wet-dry rms " << juce::String (rms (diff), 5) << (soundOk ? "  ok" : "  FAILED (FX made no difference / silent)")
+              << std::endl;
+
+    const bool ok = orderOk && soundOk;
+    std::cout << "fxtest " << (ok ? "PASSED" : "FAILED") << std::endl;
     return ok;
 }
 

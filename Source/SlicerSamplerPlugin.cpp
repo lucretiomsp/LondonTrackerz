@@ -98,6 +98,43 @@ void SlicerSamplerPlugin::applyToBuffer (const te::PluginRenderContext& fc)
 
     if (done < num)
         render (dest, start + done, num - done);
+
+    crush (dest, start, num);
+}
+
+void SlicerSamplerPlugin::crush (juce::AudioBuffer<float>& dest, int startSample, int numSamples)
+{
+    const int bits = crushBits.load();
+
+    if (bits <= 0)
+        return;
+
+    // Snap to the nearest of 2^bits levels (clipping like a real DAC) and hold each value
+    // for outputRate / crushRate samples, with no anti-alias filter: the aliasing is the crunch.
+    const float levels = (float) (1 << (bits - 1));   // 2048 for 12 bit, 128 for 8 bit
+    const float inv = 1.0f / levels;
+    const float lo = -1.0f, hi = (levels - 1.0f) * inv;
+    const double crushRate = bits == 12 ? 26040.0 : 16574.0;
+    const double step = juce::jmin (1.0, crushRate / outputRate);
+
+    const int chans = juce::jmin (2, dest.getNumChannels());
+    float* d[2] = { dest.getWritePointer (0, startSample), dest.getWritePointer (chans - 1, startSample) };
+
+    for (int i = 0; i < numSamples; ++i)
+    {
+        crushPhase += step;
+
+        if (crushPhase >= 1.0)
+        {
+            crushPhase -= 1.0;
+
+            for (int ch = 0; ch < chans; ++ch)
+                crushHeld[ch] = juce::jlimit (lo, hi, std::round (d[ch][i] * levels) * inv);
+        }
+
+        for (int ch = 0; ch < chans; ++ch)
+            d[ch][i] = crushHeld[ch];
+    }
 }
 
 void SlicerSamplerPlugin::handleMidi (const juce::MidiMessage& m)

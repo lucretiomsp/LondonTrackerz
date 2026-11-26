@@ -63,6 +63,14 @@ TrackerEngine::~TrackerEngine()
         if (c.instrument != nullptr)
             c.instrument->hideWindowForShutdown();
 
+        for (auto& fx : c.effects)
+        {
+            if (fx != nullptr)
+                fx->hideWindowForShutdown();
+
+            fx = nullptr;
+        }
+
         c.instrument = nullptr;
         c.slicer = nullptr;
         c.sequencer = nullptr;
@@ -137,6 +145,11 @@ void TrackerEngine::updatePluginEnablement (Channel& c)
 
     if (c.instrument != nullptr)
         c.instrument->setEnabled (c.mode == Mode::plugin);
+
+    // Insert FX colour the audio of the sampler or the instrument; MIDI OUT has no audio
+    for (size_t i = 0; i < c.effects.size(); ++i)
+        if (c.effects[i] != nullptr)
+            c.effects[i]->setEnabled (c.mode != Mode::midiOut && ! c.effectBypassed[i]);
 }
 
 void TrackerEngine::setMidiChannel (int channel, int midiChannel)
@@ -164,6 +177,14 @@ void TrackerEngine::setSliceKeys (int channel, bool shouldBeOn)
     sendChangeMessage();
 }
 
+void TrackerEngine::setCrushBits (int channel, int bits)
+{
+    if (auto& s = ch (channel).slicer)
+        s->setCrushBits (bits);
+
+    sendChangeMessage();
+}
+
 juce::String TrackerEngine::describeChannel (int channel) const
 {
     const auto& c = channels[(size_t) channel];
@@ -178,12 +199,15 @@ juce::String TrackerEngine::describeChannel (int channel) const
 }
 
 //==============================================================================
-juce::Array<juce::PluginDescription> TrackerEngine::getAvailableInstruments() const
+juce::Array<juce::PluginDescription> TrackerEngine::getAvailableInstruments() const  { return getAvailablePlugins (true); }
+juce::Array<juce::PluginDescription> TrackerEngine::getAvailableEffects() const      { return getAvailablePlugins (false); }
+
+juce::Array<juce::PluginDescription> TrackerEngine::getAvailablePlugins (bool instruments) const
 {
     juce::Array<juce::PluginDescription> result;
 
     for (const auto& d : engine.getPluginManager().knownPluginList.getTypes())
-        if (d.isInstrument)
+        if (d.isInstrument == instruments)
             result.add (d);
 
     std::sort (result.begin(), result.end(), [] (const auto& a, const auto& b)
@@ -195,26 +219,44 @@ juce::Array<juce::PluginDescription> TrackerEngine::getAvailableInstruments() co
     return result;
 }
 
-juce::String TrackerEngine::loadInstrument (int channel, const juce::PluginDescription& desc)
+te::ExternalPlugin::Ptr TrackerEngine::createExternalPlugin (const juce::PluginDescription& desc, juce::String& error)
 {
-    auto& c = ch (channel);
     auto p = edit->getPluginCache().createNewPlugin (te::ExternalPlugin::xmlTypeName, desc);
-    auto* ext = dynamic_cast<te::ExternalPlugin*> (p.get());
+    te::ExternalPlugin::Ptr ext = dynamic_cast<te::ExternalPlugin*> (p.get());
 
     if (ext == nullptr)
-        return "Couldn't create plugin";
+    {
+        error = "Couldn't create plugin";
+        return {};
+    }
 
     if (ext->getAudioPluginInstance() == nullptr)
     {
-        const auto error = ext->getLoadError();
-        return error.isNotEmpty() ? error : juce::String ("Couldn't load " + desc.name);
+        error = ext->getLoadError();
+
+        if (error.isEmpty())
+            error = "Couldn't load " + desc.name;
+
+        return {};
     }
+
+    return ext;
+}
+
+juce::String TrackerEngine::loadInstrument (int channel, const juce::PluginDescription& desc)
+{
+    auto& c = ch (channel);
+    juce::String error;
+    auto ext = createExternalPlugin (desc, error);
+
+    if (ext == nullptr)
+        return error;
 
     removeInstrument (channel);
 
-    // Right after the slicer, before Tracktion's volume/pan and meter
+    // Right after the slicer, before the insert FX and Tracktion's volume/pan and meter
     const int index = c.track->pluginList.indexOf (c.slicer.get()) + 1;
-    c.track->pluginList.insertPlugin (p, index, nullptr);
+    c.track->pluginList.insertPlugin (te::Plugin::Ptr (ext.get()), index, nullptr);
     c.instrument = ext;
 
     c.mode = Mode::plugin;
@@ -248,12 +290,108 @@ void TrackerEngine::showInstrumentEditor (int channel)
         p->showWindowExplicitly();
 }
 
+//==============================================================================
+juce::String TrackerEngine::loadEffect (int channel, int slot, const juce::PluginDescription& desc)
+{
+    if (! juce::isPositiveAndBelow (slot, maxEffects))
+        return "Bad FX slot";
+
+    auto& c = ch (channel);
+    juce::String error;
+    auto ext = createExternalPlugin (desc, error);
+
+    if (ext == nullptr)
+        return error;
+
+    if (c.effects[(size_t) slot] != nullptr)
+    {
+        c.effects[(size_t) slot]->hideWindowForShutdown();
+        c.effects[(size_t) slot]->deleteFromParent();
+    }
+
+    // After the sound source and any filled earlier slot, so the chain order is the slot order
+    te::Plugin* anchor = c.slicer.get();
+
+    if (c.instrument != nullptr)
+        anchor = c.instrument.get();
+
+    for (int i = 0; i < slot; ++i)
+        if (c.effects[(size_t) i] != nullptr)
+            anchor = c.effects[(size_t) i].get();
+
+    const int index = c.track->pluginList.indexOf (anchor) + 1;
+    c.track->pluginList.insertPlugin (te::Plugin::Ptr (ext.get()), index, nullptr);
+    c.effects[(size_t) slot] = ext;
+    c.effectBypassed[(size_t) slot] = false;
+
+    updatePluginEnablement (c);
+    sendChangeMessage();
+    return {};
+}
+
+void TrackerEngine::removeEffect (int channel, int slot)
+{
+    if (! juce::isPositiveAndBelow (slot, maxEffects))
+        return;
+
+    auto& fx = ch (channel).effects[(size_t) slot];
+
+    if (fx == nullptr)
+        return;
+
+    fx->hideWindowForShutdown();
+    fx->deleteFromParent();
+    fx = nullptr;
+    ch (channel).effectBypassed[(size_t) slot] = false;
+    sendChangeMessage();
+}
+
+te::ExternalPlugin* TrackerEngine::getEffect (int channel, int slot) const
+{
+    if (! juce::isPositiveAndBelow (slot, maxEffects))
+        return nullptr;
+
+    return channels[(size_t) channel].effects[(size_t) slot].get();
+}
+
+int TrackerEngine::getNumEffects (int channel) const
+{
+    int n = 0;
+
+    for (auto& fx : channels[(size_t) channel].effects)
+        n += fx != nullptr ? 1 : 0;
+
+    return n;
+}
+
+bool TrackerEngine::isEffectBypassed (int channel, int slot) const
+{
+    return juce::isPositiveAndBelow (slot, maxEffects) && channels[(size_t) channel].effectBypassed[(size_t) slot];
+}
+
+void TrackerEngine::setEffectBypassed (int channel, int slot, bool shouldBypass)
+{
+    if (! juce::isPositiveAndBelow (slot, maxEffects))
+        return;
+
+    auto& c = ch (channel);
+    c.effectBypassed[(size_t) slot] = shouldBypass;
+    updatePluginEnablement (c);
+    sendChangeMessage();
+}
+
+void TrackerEngine::showEffectEditor (int channel, int slot)
+{
+    if (auto* p = getEffect (channel, slot))
+        p->showWindowExplicitly();
+}
+
 void TrackerEngine::showPluginList()
 {
     auto& pm = engine.getPluginManager();
 
     juce::DialogWindow::LaunchOptions o;
-    o.dialogTitle = "Plugins (scan for VST3 / AU instruments)";
+    o.dialogTitle = "Plugins (scan for VST3 / AU instruments and effects)";
     o.dialogBackgroundColour = juce::Colour (0xff888888);
     o.content.setOwned (new juce::PluginListComponent (pm.pluginFormatManager, pm.knownPluginList,
                                                        engine.getTemporaryFileManager().getTempFile ("PluginScanDeadMansPedal"),

@@ -34,7 +34,8 @@ private:
     juce::TextButton playButton { "PLAY" }, playRowButton { "PLAY ROW" }, stopButton { "STOP" },
                      editButton { "EDIT" }, clearButton { "CLEAR" },
                      loadButton { "LOAD SAMPLE" }, sliceButton { "SLICE" }, audioButton { "AUDIO/MIDI" },
-                     trackButton { "TRACK" }, midiOutButton { "MIDI OUT" }, instrumentButton { "VST" };
+                     trackButton { "TRACK" }, midiOutButton { "MIDI OUT" }, instrumentButton { "VST" },
+                     fxButton { "FX" };
 
     ValueBox bpmBox      { "BPM",      20, 999, 125, 1, 10 };
     ValueBox lengthBox   { "LENGTH",    1, Pattern::maxLength, Pattern::defaultLength, 1, 16 };
@@ -62,6 +63,14 @@ private:
     void showInstrumentMenu (int track);
     void addInstrumentItems (juce::PopupMenu&, int track);
     void loadInstrument (int track, const juce::PluginDescription&);
+    void showEffectsMenu (int track);
+    void addEffectItems (juce::PopupMenu&, int track);
+    void loadEffect (int track, int slot, const juce::PluginDescription&);
+    void showError (const juce::String&);
+
+    /** Scanned plugins grouped in one submenu per manufacturer (+ "Scan for plugins..."). */
+    juce::PopupMenu createPluginMenu (const juce::Array<juce::PluginDescription>&, const juce::String& currentName,
+                                      std::function<void (const juce::PluginDescription&)> onPick);
     void restorePatternFocus();
 };
 

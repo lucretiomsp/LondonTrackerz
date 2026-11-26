@@ -44,6 +44,11 @@ public:
     void startPreview (int startSample)                      { pendingPreviewStart.store (juce::jmax (0, startSample)); }
     void stopPreview()                                       { pendingPreviewStop.store (true); }
 
+    /** Any thread. Bitcrusher: quantises the output to `bits` and sample-and-holds it down to a
+        vintage rate, unfiltered (12 bit = SP-1200 26.04 kHz, 8 bit = Amiga C-3 16.574 kHz); 0 = off. */
+    void setCrushBits (int bits)                             { crushBits.store (bits == 12 || bits == 8 ? bits : 0); }
+    int getCrushBits() const noexcept                        { return crushBits.load(); }
+
     //==============================================================================
     juce::String getName() const override                    { return getPluginName(); }
     juce::String getPluginType() override                    { return xmlTypeName; }
@@ -94,6 +99,11 @@ private:
     static constexpr int previewNote = -2;    // marks the preview voice (never a MIDI note)
     std::atomic<int> pendingPreviewStart { -1 };
     std::atomic<bool> pendingPreviewStop { false };
+    std::atomic<int> crushBits { 0 };
+    double crushPhase = 1.0;                   // sample & hold rate reduction state
+    float crushHeld[2] {};
+
+    void crush (juce::AudioBuffer<float>&, int startSample, int numSamples);
 
     void handlePendingPreview();
     Voice& allocateVoice();

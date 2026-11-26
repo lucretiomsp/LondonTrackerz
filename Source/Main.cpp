@@ -74,6 +74,11 @@ private:
         if (auto i = args.indexOf ("--render"); i >= 0)
         {
             lt::selftest::fillDemoPattern (trackerEngine->getPattern());
+
+            if (auto c = args.indexOf ("--crush"); c >= 0)   // optional: --crush 12|8 on every channel
+                for (int ch = 0; ch < lt::TrackerEngine::numChannels; ++ch)
+                    trackerEngine->setCrushBits (ch, args[c + 1].getIntValue());
+
             const bool ok = trackerEngine->renderToFile (argFile (i), 4.0);
             std::cout << (ok ? "Rendered " : "Render FAILED ") << argFile (i).getFullPathName() << std::endl;
             setApplicationReturnValue (ok ? 0 : 1);
@@ -111,6 +116,14 @@ private:
         if (auto i = args.indexOf ("--plugintest"); i >= 0)
         {
             const bool ok = lt::selftest::runPluginTest (*trackerEngine, argFile (i), argFile (i + 1));
+            setApplicationReturnValue (ok ? 0 : 1);
+            quit();
+            return true;
+        }
+
+        if (auto i = args.indexOf ("--fxtest"); i >= 0)
+        {
+            const bool ok = lt::selftest::runFxTest (*trackerEngine, argFile (i), argFile (i + 1), argFile (i + 2));
             setApplicationReturnValue (ok ? 0 : 1);
             quit();
             return true;

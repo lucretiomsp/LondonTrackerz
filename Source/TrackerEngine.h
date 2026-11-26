@@ -13,7 +13,8 @@ namespace lt
 
     Each of the Pattern::numTracks channels is a Tracktion AudioTrack:
 
-        [TrackerSequencerPlugin (column n)] -> MIDI -> [SlicerSamplerPlugin] -> [instrument plugin] -> volume -> output
+        [TrackerSequencerPlugin (column n)] -> MIDI -> [SlicerSamplerPlugin] -> [instrument plugin]
+            -> [FX 1..4] -> volume -> output
 
     In SAMPLER mode the track outputs audio to the master; in MIDI OUT mode the track's
     output is the selected MIDI port, so the sequencer's MIDI (on the channel's MIDI
@@ -64,6 +65,10 @@ public:
     bool isSliceKeys (int channel) const            { return channels[(size_t) channel].sliceKeys; }
     void setSliceKeys (int channel, bool);
 
+    /** Sampler bitcrusher: 0 = off, 12 or 8 bit. */
+    int getCrushBits (int channel) const            { return channels[(size_t) channel].slicer->getCrushBits(); }
+    void setCrushBits (int channel, int bits);
+
     /** Loads an audio file into a channel's slicer (one slice = whole sample). Returns an error or {}. */
     juce::String loadSample (int channel, const juce::File&);
     juce::String getSampleName (int channel) const                      { return channels[(size_t) channel].sampleName; }
@@ -103,6 +108,27 @@ public:
 
     void showInstrumentEditor (int channel);
 
+    //==============================================================================
+    // Insert effects (VST3 / AU), up to maxEffects per channel, after the sound source:
+    //     [Sequencer] -> [Slicer] -> [Instrument] -> [FX 1] -> [FX 2] -> [FX 3] -> [FX 4] -> volume
+    // They process whatever the track sounds with (sampler or instrument); in MIDI OUT mode
+    // they're bypassed. Slots are fixed: an empty slot is simply skipped.
+    static constexpr int maxEffects = 4;
+
+    /** The scanned effect (non-instrument) plugins, sorted by manufacturer and name. */
+    juce::Array<juce::PluginDescription> getAvailableEffects() const;
+
+    /** Puts a new instance of the plugin into FX slot 0..maxEffects-1 (replacing any previous one). Returns an error or {}. */
+    juce::String loadEffect (int channel, int slot, const juce::PluginDescription&);
+    void removeEffect (int channel, int slot);
+    te::ExternalPlugin* getEffect (int channel, int slot) const;
+    int getNumEffects (int channel) const;
+
+    bool isEffectBypassed (int channel, int slot) const;
+    void setEffectBypassed (int channel, int slot, bool);
+
+    void showEffectEditor (int channel, int slot);
+
     /** Opens the plugin manager / scanner window. */
     void showPluginList();
 
@@ -126,6 +152,8 @@ private:
         juce::ReferenceCountedObjectPtr<TrackerSequencerPlugin> sequencer;
         juce::ReferenceCountedObjectPtr<SlicerSamplerPlugin> slicer;
         te::ExternalPlugin::Ptr instrument;
+        std::array<te::ExternalPlugin::Ptr, maxEffects> effects;
+        std::array<bool, maxEffects> effectBypassed {};
 
         Mode mode = Mode::sampler;
         int midiChannel = 1;
@@ -148,6 +176,8 @@ private:
     Channel& ch (int i)                             { return channels[(size_t) juce::jlimit (0, numChannels - 1, i)]; }
     void updateOutputRouting();
     void updatePluginEnablement (Channel&);
+    juce::Array<juce::PluginDescription> getAvailablePlugins (bool instruments) const;
+    te::ExternalPlugin::Ptr createExternalPlugin (const juce::PluginDescription&, juce::String& error);
     juce::File createDefaultSample();
 
     JUCE_DECLARE_NON_COPYABLE (TrackerEngine)

@@ -434,7 +434,13 @@ SliceEditor::SliceEditor (TrackerEngine& e)
     autoButton.onClick  = [this] { engine.autoSlice (waveform.getChannel(), countBox.getValue()); };
     clearButton.onClick = [this] { engine.setSlices (waveform.getChannel(), { 0 }); };
 
+    crushBox.formatter = [] (int v) { return v == 1 ? juce::String ("12") : v == 2 ? juce::String ("8") : juce::String ("OFF"); };
+    crushBox.parser = [] (const juce::String& s) { const int b = s.getIntValue(); return b == 12 ? 1 : b == 8 ? 2 : 0; };
+    crushBox.onValueChange = [this] (int v) { engine.setCrushBits (waveform.getChannel(), v == 1 ? 12 : v == 2 ? 8 : 0); };
+    addAndMakeVisible (crushBox);
+
     countBox.setLabelWidth (64);
+    crushBox.setLabelWidth (60);
     infoBox.setLabelWidth (52);
 
     setWantsKeyboardFocus (true);
@@ -466,6 +472,9 @@ void SliceEditor::scrollBarMoved (juce::ScrollBar*, double newRangeStart)
 
 void SliceEditor::updateInfo()
 {
+    const int bits = engine.getCrushBits (waveform.getChannel());
+    crushBox.setValue (bits == 12 ? 1 : bits == 8 ? 2 : 0, juce::dontSendNotification);
+
     const auto n = (int) engine.getSlices (waveform.getChannel()).size();
     infoBox.setText ("TRACK " + juce::String (waveform.getChannel() + 1).paddedLeft ('0', 2) + "  " + juce::String (n) + (n == 1 ? " SLICE" : " SLICES") + "  CC20: C14 00.." + hex2 (n - 1)
                      + "  DBLCLICK ADD/DEL  DRAG MOVE  CLICK PLAY");
@@ -484,6 +493,7 @@ void SliceEditor::resized()
     autoButton.setBounds (bar.removeFromLeft (120).reduced (1, 0));
     countBox.setBounds (bar.removeFromLeft (170).reduced (1, 0));
     clearButton.setBounds (bar.removeFromLeft (130).reduced (1, 0));
+    crushBox.setBounds (bar.removeFromLeft (150).reduced (1, 0));
     infoBox.setBounds (bar.reduced (1, 0));
 
     // Bottom bar: zoom - / + / ALL and the scroll bar

@@ -101,6 +101,7 @@ private:
 
     juce::TextButton autoButton { "AUTO SLICE" }, clearButton { "CLEAR SLICES" };
     ValueBox countBox { "SLICES", 2, SlicerSamplerPlugin::maxSlices, 16, 1, 8 };
+    ValueBox crushBox { "CRUSH", 0, 2, 0 };          // 0 = off, 1 = 12 bit, 2 = 8 bit
     InfoBox infoBox { "INFO" };
     SliceWaveform waveform;
 
