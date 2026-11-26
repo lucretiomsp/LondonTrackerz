@@ -85,7 +85,7 @@ private:
 
     int cursorRow = 0, cursorColumn = 0, cursorTrack = 0;
     int firstVisibleTrack = 0;
-    int octave = 3, editStep = 1;   // octave 3: Z = C-3 = MIDI 60
+    int octave = 3, editStep = 1;   // octave 3: A = C-3 = MIDI 60
     uint8_t defaultVelocity = 0x7f;
     bool editMode = true;
     int lastPlayingRow = -1;

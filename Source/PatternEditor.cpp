@@ -871,20 +871,15 @@ void PatternEditor::showContextMenu()
 //==============================================================================
 int PatternEditor::pianoKeyToSemitone (juce::juce_wchar c)
 {
-    // FastTracker / ProTracker layout: two octaves on the QWERTY keyboard
+    // Ableton Live "Computer MIDI Keyboard" layout: the home row plays the white keys
+    // (A = C), the row above the black keys (W E . T Y U . O P)
     switch (c)
     {
-        case 'z': return 0;   case 's': return 1;   case 'x': return 2;   case 'd': return 3;
-        case 'c': return 4;   case 'v': return 5;   case 'g': return 6;   case 'b': return 7;
-        case 'h': return 8;   case 'n': return 9;   case 'j': return 10;  case 'm': return 11;
-        case ',': return 12;  case 'l': return 13;  case '.': return 14;  case ';': return 15;
-        case '/': return 16;
-
-        case 'q': return 12;  case '2': return 13;  case 'w': return 14;  case '3': return 15;
-        case 'e': return 16;  case 'r': return 17;  case '5': return 18;  case 't': return 19;
-        case '6': return 20;  case 'y': return 21;  case '7': return 22;  case 'u': return 23;
-        case 'i': return 24;  case '9': return 25;  case 'o': return 26;  case '0': return 27;
-        case 'p': return 28;
+        case 'a': return 0;   case 'w': return 1;   case 's': return 2;   case 'e': return 3;
+        case 'd': return 4;   case 'f': return 5;   case 't': return 6;   case 'g': return 7;
+        case 'y': return 8;   case 'h': return 9;   case 'u': return 10;  case 'j': return 11;
+        case 'k': return 12;  case 'o': return 13;  case 'l': return 14;  case 'p': return 15;
+        case ';': return 16;  case '\'': return 17;
         default:  return -1;
     }
 }
@@ -980,11 +975,17 @@ bool PatternEditor::keyPressed (const juce::KeyPress& key)
         {
             if (ch == '1' || ch == '`' || ch == '\\')    { enterNoteOff(); return true; }
 
+            // Ableton: Z / X octave down / up, C / V velocity down / up by 20
+            if (ch == 'z')  { setOctave (octave - 1); notify(); return true; }
+            if (ch == 'x')  { setOctave (octave + 1); notify(); return true; }
+            if (ch == 'c')  { setDefaultVelocity (juce::jmax (1, defaultVelocity - 20)); notify(); return true; }
+            if (ch == 'v')  { setDefaultVelocity (defaultVelocity + 20); notify(); return true; }
+
             const int semitone = pianoKeyToSemitone (ch);
 
             if (semitone >= 0)
             {
-                enterNote ((octave + 2) * 12 + semitone, code);   // octave 3: Z = C-3 = MIDI 60
+                enterNote ((octave + 2) * 12 + semitone, code);   // octave 3: A = C-3 = MIDI 60
                 return true;
             }
 

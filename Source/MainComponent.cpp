@@ -96,7 +96,7 @@ void MainComponent::paint (juce::Graphics& g)
     drawPanel (g, footerArea);
     g.setFont (trackerFont (12.0f, false));
     g.setColour (Palette::panelText);
-    g.drawFittedText ("SPACE play  RET from row  ESC edit  F1/F2 oct  TAB track  1 off  0-F hex  DEL clear  Cmd+I ins  "
+    g.drawFittedText ("SPACE play  RET from row  ESC edit  A-' keys  Z/X oct  C/V vel  TAB track  1 off  0-F hex  DEL clear  Cmd+I ins  "
                       "Shift+BKSP del row  Shift+arrows select  Cmd+C/X/V  Cmd+Up/Dn transpose  header click: track menu  SK: slice keys\n"
                       "FX:  Cxx vv CC   C14 vv slice   Nxx vv per-note CC   P pn-bend   B bend   A poly-pressure   G program   "
                       "D delay   X cut   R retrig   (ticks: 6 per row, 40 = bend centre)",
@@ -158,6 +158,7 @@ void MainComponent::syncFromEditor()
     const int t = currentTrack();
 
     octaveBox.setValue (patternEditor.getOctave(), juce::dontSendNotification);
+    velocityBox.setValue (patternEditor.getDefaultVelocity(), juce::dontSendNotification);
     editButton.setToggleState (patternEditor.isEditMode(), juce::dontSendNotification);
     playButton.setToggleState (engine.isPlaying(), juce::dontSendNotification);
     sliceEditor.setChannel (t);
