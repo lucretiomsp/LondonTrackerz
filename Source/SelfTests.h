@@ -40,6 +40,7 @@ inline void fillDemoPattern (Pattern& p)
     p.setStep (0, 20, makeStep (63, 0x30, { Fx::pitchBend, 0, 0x40 }, { Fx::polyPressure, 0, 0x22 }));
     p.setStep (0, 22, makeStep (Step::noteOff, 0));
     p.setStep (0, 24, makeStep (67, 0x7f, { Fx::programChange, 0, 0x05 }));
+    p.setStep (0, 28, makeStep (60, 0x60, { Fx::controlChange, TrackerSequencerPlugin::defaultRollCC, 4 }));   // C-3 rolled, 4 hits (C1E 04)
 
     for (int r = 0; r < 32; r += 8)
         p.setStep (1, r, makeStep (48 + (r / 8 == 2 ? 5 : 0), 0x70));

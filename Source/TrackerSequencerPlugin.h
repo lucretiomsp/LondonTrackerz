@@ -45,6 +45,13 @@ public:
     /** The row playback starts from when the transport starts. */
     void setStartRow (int row) noexcept             { startRow.store (std::max (0, row)); }
 
+    /** Roll CC: a "C xx vv" with xx = this CC isn't sent; it rolls the row's note instead,
+        vv hits spread evenly over the row (00/01 = no roll, max maxRollHits). Per row only. */
+    static constexpr int defaultRollCC = 30;
+    static constexpr int maxRollHits = 32;
+    void setRollCC (int cc) noexcept                { rollCC.store (juce::jlimit (0, 119, cc)); }
+    int getRollCC() const noexcept                  { return rollCC.load(); }
+
     /** MIDI 2.0 addressing: UMP group (0-15) and channel (0-15). */
     void setDestination (uint8_t group, uint8_t channel) noexcept
     {
@@ -109,6 +116,7 @@ private:
     std::atomic<double> bpm { 125.0 };
     std::atomic<int> rowsPerBeat { 4 };
     std::atomic<int> startRow { 0 };
+    std::atomic<int> rollCC { defaultRollCC };
     std::atomic<int> playingRow { -1 };
     std::atomic<uint8_t> umpGroup { 0 }, umpChannel { 0 };
 

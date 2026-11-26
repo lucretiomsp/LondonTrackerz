@@ -258,27 +258,37 @@ void MainComponent::showTrackMenu (int track)
     m.addItem ("Slice keys mode (C-3 = slice 00, C#3 = 01...)", true, engine.isSliceKeys (track),
                [this, track] { engine.setSliceKeys (track, ! engine.isSliceKeys (track)); });
 
-    // Slice select CC: decimal + the FX column's hex form ("C14" = CC 20), grouped by 16
+    // Slice select / roll CC: decimal + the FX column's hex form ("C14" = CC 20), grouped by 16
     auto describeCC = [] (int cc) { return juce::String (cc) + "  (C" + juce::String::toHexString (cc).toUpperCase().paddedLeft ('0', 2) + ")"; };
-    const int sliceCC = engine.getSliceCC (track);
-    juce::PopupMenu sliceCCMenu;
-    sliceCCMenu.addItem ("Default: " + describeCC (SlicerSamplerPlugin::sliceSelectCC), true, sliceCC == SlicerSamplerPlugin::sliceSelectCC,
-                         [this, track] { engine.setSliceCC (track, SlicerSamplerPlugin::sliceSelectCC); });
-    sliceCCMenu.addSeparator();
 
-    for (int first = 0; first < 120; first += 16)
+    auto makeCCMenu = [&describeCC] (int current, int defaultCC, std::function<void (int)> set)
     {
-        const int last = juce::jmin (119, first + 15);
-        juce::PopupMenu group;
+        juce::PopupMenu menu;
+        menu.addItem ("Default: " + describeCC (defaultCC), true, current == defaultCC, [set, defaultCC] { set (defaultCC); });
+        menu.addSeparator();
 
-        for (int cc = first; cc <= last; ++cc)
-            group.addItem (describeCC (cc), true, sliceCC == cc, [this, track, cc] { engine.setSliceCC (track, cc); });
+        for (int first = 0; first < 120; first += 16)
+        {
+            const int last = juce::jmin (119, first + 15);
+            juce::PopupMenu group;
 
-        sliceCCMenu.addSubMenu ("CC " + juce::String (first) + "-" + juce::String (last), group, true, nullptr,
-                                sliceCC >= first && sliceCC <= last);
-    }
+            for (int cc = first; cc <= last; ++cc)
+                group.addItem (describeCC (cc), true, current == cc, [set, cc] { set (cc); });
 
-    m.addSubMenu ("Slice CC: " + describeCC (sliceCC), sliceCCMenu);
+            menu.addSubMenu ("CC " + juce::String (first) + "-" + juce::String (last), group, true, nullptr,
+                             current >= first && current <= last);
+        }
+
+        return menu;
+    };
+
+    const int sliceCC = engine.getSliceCC (track);
+    m.addSubMenu ("Slice CC: " + describeCC (sliceCC),
+                  makeCCMenu (sliceCC, SlicerSamplerPlugin::sliceSelectCC, [this, track] (int cc) { engine.setSliceCC (track, cc); }));
+
+    const int rollCC = engine.getRollCC (track);
+    m.addSubMenu ("Roll CC: " + describeCC (rollCC),
+                  makeCCMenu (rollCC, TrackerSequencerPlugin::defaultRollCC, [this, track] (int cc) { engine.setRollCC (track, cc); }));
     juce::PopupMenu crushMenu;
 
     for (int bits : { 0, 12, 8 })

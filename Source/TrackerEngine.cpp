@@ -188,6 +188,12 @@ void TrackerEngine::setSliceCC (int channel, int cc)
     sendChangeMessage();
 }
 
+void TrackerEngine::setRollCC (int channel, int cc)
+{
+    ch (channel).sequencer->setRollCC (cc);
+    sendChangeMessage();
+}
+
 void TrackerEngine::setCrushBits (int channel, int bits)
 {
     if (auto& s = ch (channel).slicer)

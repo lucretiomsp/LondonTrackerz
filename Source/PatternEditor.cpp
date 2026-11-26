@@ -100,7 +100,8 @@ int PatternEditor::getCentreRow() const
 {
     const auto playing = engine.getPlayingRow();
 
-    if (playing >= 0)
+    // Plain play: the view follows the play position.  Rec (edit) mode: the view stays on the cursor.
+    if (playing >= 0 && ! editMode)
         return playing;
 
     return dragStartRow >= 0 ? dragCentreRow : cursorRow;   // frozen while a mouse drag is in progress
@@ -113,8 +114,9 @@ void PatternEditor::timerCallback()
 
     if (playRow != lastPlayingRow)
     {
-        // While playing, the cursor rides the play position (live recording, as in ProTracker)
-        if (playRow >= 0)
+        // While playing (not recording), the cursor rides the play position.
+        // In rec (edit) mode the cursor stays where the user put it; the play row is still highlighted.
+        if (playRow >= 0 && ! editMode)
             cursorRow = playRow;
 
         const bool stateChanged = (playRow < 0) != (lastPlayingRow < 0);

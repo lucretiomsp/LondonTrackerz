@@ -70,6 +70,10 @@ public:
     int getSliceCC (int channel) const              { return channels[(size_t) channel].sliceCC; }
     void setSliceCC (int channel, int cc);
 
+    /** CC number (0..119, default 30) whose "C xx vv" rolls the row's note (vv hits per row). */
+    int getRollCC (int channel) const               { return channels[(size_t) channel].sequencer->getRollCC(); }
+    void setRollCC (int channel, int cc);
+
     /** Sampler bitcrusher: 0 = off, 12 or 8 bit. */
     int getCrushBits (int channel) const            { return channels[(size_t) channel].slicer->getCrushBits(); }
     void setCrushBits (int channel, int bits);

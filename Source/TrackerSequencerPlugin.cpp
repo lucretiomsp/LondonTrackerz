@@ -114,6 +114,8 @@ void TrackerSequencerPlugin::scheduleRow (const Pattern& pat, int row, double po
         pos += std::min<int> (d->value, Fx::ticksPerRow - 1) * tick;
 
     const int8_t rowNote = step.isNote() ? (int8_t) step.note : (int8_t) -1;
+    const int roll = rollCC.load();
+    const auto retrigVelocity = step.isNote() ? step.velocity : (uint8_t) 0xff;   // 0xff = the sounding note's
 
     // Channel-wide messages go *before* the row's note, so e.g. a slice select (CC20),
     // program change or bend on the same row already applies to that note
@@ -121,7 +123,11 @@ void TrackerSequencerPlugin::scheduleRow (const Pattern& pat, int row, double po
     {
         switch (f.command)
         {
-            case Fx::controlChange:  schedule ({ pos, Event::cc,            -1, f.index, f.value }); break;
+            case Fx::controlChange:
+                if (f.index != roll)   // the roll CC is a command for us, not sent on
+                    schedule ({ pos, Event::cc, -1, f.index, f.value });
+                break;
+
             case Fx::pitchBend:      schedule ({ pos, Event::pitchBend,     -1, 0,       f.value }); break;
             case Fx::programChange:  schedule ({ pos, Event::programChange, -1, 0,       f.value }); break;
             default: break;
@@ -150,7 +156,19 @@ void TrackerSequencerPlugin::scheduleRow (const Pattern& pat, int row, double po
             case Fx::retrigger:
                 if (f.value > 0)
                     for (int t = f.value; t < Fx::ticksPerRow; t += f.value)
-                        schedule ({ pos + t * tick, Event::noteOn, rowNote, step.isNote() ? step.velocity : (uint8_t) 0xff, 0 });
+                        schedule ({ pos + t * tick, Event::noteOn, rowNote, retrigVelocity, 0 });
+                break;
+
+            case Fx::controlChange:
+                // Roll CC (default 30 = "C1E vv"): vv hits evenly over the row, the first being the row's note.
+                // Not tied to the 6-tick grid, so 02 = 1/32, 03 = triplets, 04 = 1/64 (at 4 rows per beat)
+                if (f.index == roll && f.value > 1)
+                {
+                    const int hits = std::min<int> (f.value, maxRollHits);
+
+                    for (int k = 1; k < hits; ++k)
+                        schedule ({ pos + k * samplesPerRow / hits, Event::noteOn, rowNote, retrigVelocity, 0 });
+                }
                 break;
 
             default:
