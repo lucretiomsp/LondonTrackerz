@@ -138,6 +138,7 @@ private:
     void cutSelection();
     void paste();
     void clearSelectionContents();
+    void fillSelection (int every);                 // C-3 at full velocity every N rows
     void showContextMenu();
 
     // Editing

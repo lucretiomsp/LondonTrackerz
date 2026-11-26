@@ -806,6 +806,38 @@ void PatternEditor::paste()
     }
 }
 
+void PatternEditor::fillSelection (int every)
+{
+    if (every < 1)
+        return;
+
+    // With no selection, fill from the cursor down to the end of the pattern
+    auto rows = getSelectedRows();
+    const auto tracks = getSelectedTracks();
+
+    if (! hasSelection())
+        rows = { cursorRow, pattern.getLength() };
+
+    // A C-3 (MIDI 60) at full velocity on every N-th row from the top of the
+    // selection; the rows in between are cleared.
+    Step hit;
+    hit.note = 60;
+    hit.velocity = 127;
+
+    for (int t = tracks.getStart(); t < tracks.getEnd(); ++t)
+        for (int r = rows.getStart(); r < rows.getEnd(); ++r)
+            pattern.setStep (t, r, (r - rows.getStart()) % every == 0 ? hit : Step {});
+
+    if (! hasSelection())
+    {
+        anchorRow = rows.getStart();
+        endRow = rows.getEnd() - 1;
+        anchorTrack = endTrack = cursorTrack;
+    }
+
+    repaint();
+}
+
 void PatternEditor::showContextMenu()
 {
     const auto rows = getSelectedRows();
@@ -822,6 +854,14 @@ void PatternEditor::showContextMenu()
     m.addItem ("Cut           Cmd+X", [this] { cutSelection(); });
     m.addItem ("Paste         Cmd+V", canPaste, false, [this] { paste(); });
     m.addSeparator();
+
+    juce::PopupMenu fill;
+    // Note values with one row = a 1/16: 1/4 = every 4 rows, 1/8 = every 2, 1/16 = every row
+    fill.addItem ("1/4",  [this] { fillSelection (4); });
+    fill.addItem ("1/8",  [this] { fillSelection (2); });
+    fill.addItem ("1/16", [this] { fillSelection (1); });
+    m.addSubMenu ("Fill", fill);
+
     m.addItem ("Clear           DEL", [this] { clearSelectionContents(); });
     m.addItem ("Select all    Cmd+A", [this] { selectAll(); });
 
