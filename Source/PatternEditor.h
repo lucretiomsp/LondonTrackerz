@@ -58,6 +58,7 @@ public:
     bool keyStateChanged (bool isKeyDown) override;
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
     void focusLost (FocusChangeType) override;
 
@@ -94,7 +95,14 @@ private:
 
     // Selection: a block of whole steps (rows x tracks), inclusive. anchorRow < 0 = none.
     int anchorRow = -1, anchorTrack = 0, endRow = -1, endTrack = 0;
-    int dragCentreRow = 0, dragStartRow = -1, dragStartTrack = 0;
+    // Mouse drag: the view is frozen on dragCentreRow while the button is held (so the rows stay
+    // under the mouse); the cursor only moves on release. dragStartRow < 0 = no drag in progress.
+    int dragCentreRow = 0, dragStartRow = -1, dragStartTrack = 0, dragStartColumn = 0;
+    int dragAutoScroll = 0;            // rows per step while the mouse is above / below the body
+    int autoScrollTicks = 0;
+    juce::Point<int> lastDragPos;
+    bool dragMoved = false;
+    void updateDragSelection (juce::Point<int>);
 
     // Layout
     float fontHeight = 15.0f;     // chosen in resized() so all tracks fit if possible

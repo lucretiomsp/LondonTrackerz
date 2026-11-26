@@ -99,7 +99,11 @@ void PatternEditor::togglePlay (bool fromCursor)
 int PatternEditor::getCentreRow() const
 {
     const auto playing = engine.getPlayingRow();
-    return playing >= 0 ? playing : cursorRow;
+
+    if (playing >= 0)
+        return playing;
+
+    return dragStartRow >= 0 ? dragCentreRow : cursorRow;   // frozen while a mouse drag is in progress
 }
 
 //==============================================================================
@@ -124,6 +128,15 @@ void PatternEditor::timerCallback()
     if (cursorRow >= pattern.getLength())
     {
         cursorRow = pattern.getLength() - 1;
+        repaint();
+    }
+
+    // Drag-select past the top / bottom edge: scroll the frozen view and keep extending
+    if (dragStartRow >= 0 && dragAutoScroll != 0 && ++autoScrollTicks >= 3)
+    {
+        autoScrollTicks = 0;
+        dragCentreRow = juce::jlimit (0, pattern.getLength() - 1, dragCentreRow + dragAutoScroll);
+        updateDragSelection (lastDragPos);
         repaint();
     }
 }
@@ -1044,8 +1057,6 @@ void PatternEditor::mouseDown (const juce::MouseEvent& e)
     }
 
     clearSelection();
-    cursorRow = row;
-    setCursorTrack (track);
 
     // Pick the column whose characters are nearest the click
     const auto& cols = getColumns();
@@ -1059,28 +1070,31 @@ void PatternEditor::mouseDown (const juce::MouseEvent& e)
         if (d < bestDist)  { bestDist = d; best = i; }
     }
 
-    cursorColumn = best;
-
-    // A drag from here selects a block (the view centres on the new cursor row and stays put)
-    dragCentreRow = row;
+    // Hold & drag selects a rectangle of steps. The view stays frozen until the button is
+    // released, so the rows stay under the mouse; a plain click moves the cursor on release.
+    dragCentreRow = getCentreRow();
     dragStartRow = row;
     dragStartTrack = track;
+    dragStartColumn = best;
+    dragMoved = false;
+    dragAutoScroll = 0;
+    lastDragPos = e.getPosition();
     repaint();
 }
 
-void PatternEditor::mouseDrag (const juce::MouseEvent& e)
+void PatternEditor::updateDragSelection (juce::Point<int> pos)
 {
-    if (! e.mods.isLeftButtonDown() || engine.isPlaying() || dragStartRow < 0)
-        return;
-
-    const int row = juce::jlimit (0, pattern.getLength() - 1, rowAtY (e.y, dragCentreRow));
-    int track = trackAtX (e.x);
+    const int row = juce::jlimit (0, pattern.getLength() - 1, rowAtY (pos.y, dragCentreRow));
+    int track = trackAtX (pos.x);
 
     if (track < 0)
-        track = e.x < tableX + rowNumberWidth ? firstVisibleTrack
-                                              : juce::jmin (numTracks, firstVisibleTrack + getNumVisibleTracks()) - 1;
+        track = pos.x < tableX + rowNumberWidth ? firstVisibleTrack
+                                                : juce::jmin (numTracks, firstVisibleTrack + getNumVisibleTracks()) - 1;
 
-    if (row != dragStartRow || track != dragStartTrack || hasSelection())
+    if (row != dragStartRow || track != dragStartTrack)
+        dragMoved = true;
+
+    if (dragMoved)
     {
         anchorRow = dragStartRow;
         anchorTrack = dragStartTrack;
@@ -1088,6 +1102,55 @@ void PatternEditor::mouseDrag (const juce::MouseEvent& e)
         endTrack = track;
         repaint();
     }
+}
+
+void PatternEditor::mouseDrag (const juce::MouseEvent& e)
+{
+    if (! e.mods.isLeftButtonDown() || dragStartRow < 0)
+        return;
+
+    if (engine.isPlaying())
+    {
+        dragStartRow = -1;
+        return;
+    }
+
+    lastDragPos = e.getPosition();
+
+    // Above / below the rows: auto-scroll (faster the further out)
+    const int top = headerHeight, bottom = getHeight();
+
+    if (e.y < top)              dragAutoScroll = -(1 + (top - e.y) / (rowHeight * 2));
+    else if (e.y >= bottom)     dragAutoScroll = 1 + (e.y - bottom) / (rowHeight * 2);
+    else                        dragAutoScroll = 0;
+
+    updateDragSelection (lastDragPos);
+}
+
+void PatternEditor::mouseUp (const juce::MouseEvent&)
+{
+    if (dragStartRow < 0)
+        return;
+
+    const int row = dragStartRow;
+    dragStartRow = -1;
+    dragAutoScroll = 0;
+
+    if (! dragMoved)
+    {
+        // Plain click: move the cursor there (the view re-centres on it)
+        cursorRow = row;
+        setCursorTrack (dragStartTrack);
+        cursorColumn = dragStartColumn;
+    }
+    else
+    {
+        // Keep the view where the drag left it: put the cursor on the centre row
+        cursorRow = dragCentreRow;
+        setCursorTrack (endTrack);
+    }
+
+    repaint();
 }
 
 void PatternEditor::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
