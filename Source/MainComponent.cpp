@@ -11,7 +11,7 @@ MainComponent::MainComponent (TrackerEngine& e)
     juce::LookAndFeel::setDefaultLookAndFeel (&lookAndFeel);
 
     for (auto* b : { &playButton, &playRowButton, &stopButton, &editButton, &clearButton, &loadButton,
-                     &sliceButton, &audioButton, &trackButton, &midiOutButton, &instrumentButton, &fxButton })
+                     &sliceButton, &audioButton, &trackButton, &midiOutButton, &instrumentButton, &fxButton, &helpButton })
     {
         b->setWantsKeyboardFocus (false);
         b->setMouseClickGrabsKeyboardFocus (false);
@@ -44,6 +44,7 @@ MainComponent::MainComponent (TrackerEngine& e)
     midiOutButton.onClick = [this] { showMidiOutMenu(); };
     instrumentButton.onClick = [this] { showInstrumentMenu (currentTrack()); };
     fxButton.onClick         = [this] { showEffectsMenu (currentTrack()); };
+    helpButton.onClick       = [this] { showHelp(); };
 
     // --- values
     bpmBox.setValue ((int) engine.getBpm(), juce::dontSendNotification);
@@ -80,6 +81,7 @@ MainComponent::~MainComponent()
 {
     engine.removeChangeListener (this);
     juce::PopupMenu::dismissAllActiveMenus();
+    helpWindow.reset();   // before the look-and-feel goes away
 
     if (&juce::LookAndFeel::getDefaultLookAndFeel() == &lookAndFeel)
         juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
@@ -157,6 +159,7 @@ void MainComponent::resized()
     trackButton.setBounds (row3.removeFromLeft (row3W / 4).reduced (1));
     instrumentButton.setBounds (row3.removeFromLeft (row3W / 6).reduced (1));
     fxButton.setBounds (row3.removeFromLeft (row3W / 6).reduced (1));
+    helpButton.setBounds (row3.removeFromRight (row3W / 8).reduced (1));
     midiOutButton.setBounds (row3.reduced (1));
 
     patternEditor.setBounds (r.reduced (4, 2));
@@ -294,6 +297,30 @@ void MainComponent::showTrackMenu (int track)
     m.addItem ("MIDI output port...", [this] { showMidiOutMenu(); });
 
     m.showMenuAsync (juce::PopupMenu::Options().withMousePosition(), [this] (int) { restorePatternFocus(); });
+}
+
+void MainComponent::showHelp()
+{
+    if (helpWindow == nullptr)
+    {
+        helpWindow = std::make_unique<HelpWindow>();
+        helpWindow->centreAroundComponent (this, helpWindow->getWidth(), helpWindow->getHeight());
+    }
+
+    helpWindow->setVisible (true);
+    helpWindow->toFront (true);
+}
+
+bool MainComponent::keyPressed (const juce::KeyPress& key)
+{
+    // Cmd+/ (or Cmd+?) - unhandled keys bubble up here from the pattern / slice editors
+    if (key.getModifiers().isCommandDown() && (key.getKeyCode() == '/' || key.getTextCharacter() == '?'))
+    {
+        showHelp();
+        return true;
+    }
+
+    return false;
 }
 
 void MainComponent::restorePatternFocus()

@@ -4,6 +4,7 @@
 #include "PatternEditor.h"
 #include "SliceEditor.h"
 #include "Widgets.h"
+#include "HelpWindow.h"
 
 namespace lt
 {
@@ -24,6 +25,10 @@ public:
     void showSliceScreen (bool);
     SliceEditor& getSliceEditor() noexcept          { return sliceEditor; }
 
+    /** Show (or bring to front) the help window. */
+    void showHelp();
+    bool keyPressed (const juce::KeyPress&) override;
+
     bool isInterestedInFileDrag (const juce::StringArray&) override;
     void filesDropped (const juce::StringArray&, int, int) override;
 
@@ -35,7 +40,7 @@ private:
                      editButton { "EDIT" }, clearButton { "CLEAR" },
                      loadButton { "LOAD SAMPLE" }, sliceButton { "SLICE" }, audioButton { "AUDIO/MIDI" },
                      trackButton { "TRACK" }, midiOutButton { "MIDI OUT" }, instrumentButton { "VST" },
-                     fxButton { "FX" };
+                     fxButton { "FX" }, helpButton { "HELP" };
 
     ValueBox bpmBox      { "BPM",      20, 999, 125, 1, 10 };
     ValueBox lengthBox   { "LENGTH",    1, Pattern::maxLength, Pattern::defaultLength, 1, 16 };
@@ -48,6 +53,7 @@ private:
     PatternEditor patternEditor;
     SliceEditor sliceEditor;
     std::shared_ptr<juce::FileChooser> chooser;
+    std::unique_ptr<HelpWindow> helpWindow;
 
     juce::Rectangle<int> titleArea, footerArea;
 

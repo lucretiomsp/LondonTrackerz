@@ -1,0 +1,196 @@
+#pragma once
+
+#include "TrackerEngine.h"
+#include "TrackerLookAndFeel.h"
+
+namespace lt
+{
+
+//==============================================================================
+/** The full help text: keys, FX commands, channel modes, slice editor.
+    (Not called getHelpText: inside a Component that name resolves to juce::Component::getHelpText(),
+    the empty accessibility help string.) */
+inline juce::String getHelpPageText()
+{
+    juce::String t;
+
+    t << "LONDONTRACKER  -  HELP\n"
+         "=====================\n"
+         "\n"
+         "TRANSPORT\n"
+         "  SPACE              play / stop from the top\n"
+         "  RETURN             play / stop from the cursor row\n"
+         "  ESC                toggle EDIT (record) mode - red centre bar when on\n"
+         "\n"
+         "NAVIGATION\n"
+         "  Arrows             move cursor (rows / columns)\n"
+         "  PgUp / PgDn        move 16 rows\n"
+         "  Home / End         first / last row\n"
+         "  TAB / Shift+TAB    next / previous track\n"
+         "  Mouse wheel        move rows;  sideways or Shift+wheel: scroll tracks\n"
+         "  Click              move cursor;  click a track header: track menu\n"
+         "  Right-click        context menu for the step / selection\n"
+         "\n"
+         "NOTE COLUMN (in EDIT mode)\n"
+         "  A W S E D F T G Y H U J K O L P ; '\n"
+         "                     piano keys  C C# D D# E F F# G G# A A# B C C# D D# E F\n"
+         "                     (octave 3: A = C-3 = MIDI 60)\n"
+         "  1  `  \\            note off (===)\n"
+         "  Z / X  (F1 / F2)   octave down / up\n"
+         "  C / V              default velocity down / up by 20\n"
+         "\n"
+         "VELOCITY / FX INDEX / FX VALUE COLUMNS\n"
+         "  0-9 A-F            hex digits (00-7F)\n"
+         "\n"
+         "FX COMMAND COLUMN\n"
+         "  C N P B A G D X R  enter a command (see FX COMMANDS below)\n"
+         "  .                  clear\n"
+         "\n"
+         "EDITING\n"
+         "  DEL / BKSP         clear at cursor (or the whole selection)\n"
+         "  Shift+BKSP         delete row (pull the rows below up)\n"
+         "  Cmd+I / Insert     insert row\n"
+         "  Cmd+Up / Cmd+Dn    transpose +1 / -1 semitone   (Shift: +12 / -12)\n"
+         "\n"
+         "SELECTION & CLIPBOARD\n"
+         "  Shift+arrows       extend selection (Shift+PgUp/PgDn: 16 rows)\n"
+         "  Shift+click / drag select a block of steps\n"
+         "  Cmd+A              select all\n"
+         "  Cmd+C / X / V      copy / cut / paste\n"
+         "\n"
+         "FX COMMANDS   (cell = CMD INDEX VALUE, values 00-7F hex, 6 ticks per row)\n"
+         "  C xx vv   control change: CC xx = vv\n"
+         "  C14 vv    slice select (default slice CC = 20 = hex 14, per track in the track menu)\n"
+         "  N xx vv   MIDI 2.0 per-note controller xx on this row's note\n"
+         "  P -- vv   MIDI 2.0 per-note pitch bend   (40 = centre)\n"
+         "  B -- vv   channel pitch bend             (40 = centre)\n"
+         "  A -- vv   poly pressure (aftertouch) on this row's note\n"
+         "  G -- vv   program change\n"
+         "  D -- vv   delay the row by vv ticks\n"
+         "  X -- vv   cut the note after vv ticks\n"
+         "  R -- vv   retrigger the note every vv ticks\n"
+         "\n"
+         "TRACKS  (8 channels; TRACK button or click a track header)\n"
+         "  Sampler            plays the track's sample; LOAD SAMPLE or drag & drop an\n"
+         "                     audio file onto the window (goes into the current track)\n"
+         "  MIDI out           sends the track to the MIDI OUT port (choose it with the\n"
+         "                     MIDI OUT button); MIDI channel 1-16 per track\n"
+         "  VST                a VST3 / AU instrument per track - VST button: load, open\n"
+         "                     editor, remove;  'Scan for plugins...' finds new ones\n"
+         "  FX                 up to " << TrackerEngine::maxEffects << " insert effects after the instrument\n"
+         "                     (load / editor / bypass / remove; bypassed in MIDI out mode)\n"
+         "  Slice keys mode    C-3 = slice 00, C#3 = slice 01 ... (SK in the header)\n"
+         "                     always starts at C-3 (octaves below 3 act as octave 3)\n"
+         "  Bitcrush           off / 12 / 8 bit (sampler only)\n"
+         "  Mute               in the track menu\n"
+         "\n"
+         "SLICE SCREEN  (SLICE button)\n"
+         "  Click & hold       audition from that point\n"
+         "  Drag a line        move a slice point\n"
+         "  Double-click       add a slice;  on a line: delete it\n"
+         "  Wheel              zoom around the pointer;  sideways: scroll\n"
+         "  + / -  /  0        zoom in / out / show all\n"
+         "  SPACE              play / stop\n"
+         "  ESC                back to the pattern\n"
+         "\n"
+         "VALUE BOXES (BPM, LENGTH, OCTAVE, EDITSTEP, VELOCITY)\n"
+         "  Drag or wheel to change (Shift: coarse), or double-click and type\n"
+         "\n"
+         "OTHER\n"
+         "  AUDIO/MIDI         audio device and MIDI settings\n"
+         "  HELP / Cmd+/       this help (ESC closes it)\n";
+
+    return t;
+}
+
+//==============================================================================
+/** The help text drawn line by line, pattern-screen style (headings in the accent colour). */
+class HelpText  : public juce::Component
+{
+public:
+    HelpText()
+    {
+        lines.addLines (getHelpPageText());
+        setSize (760, margin * 2 + lines.size() * lineHeight);
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        g.fillAll (Palette::patternBg);
+
+        const auto font = trackerFont (13.0f, false);
+        const auto headingFont = trackerFont (13.0f, true);
+        const auto clip = g.getClipBounds();
+
+        for (int i = 0; i < lines.size(); ++i)
+        {
+            const juce::Rectangle<int> r (margin, margin + i * lineHeight, getWidth() - margin * 2, lineHeight);
+
+            if (! r.intersects (clip))
+                continue;
+
+            const auto& line = lines[i];
+            // Section titles: unindented, first word all caps
+            const auto firstWord = line.upToFirstOccurrenceOf (" ", false, false);
+            const bool heading = firstWord.isNotEmpty() && ! line.startsWithChar (' ')
+                                  && firstWord == firstWord.toUpperCase();
+
+            g.setFont (heading ? headingFont : font);
+            g.setColour (heading ? Palette::accent : Palette::valueText);
+            g.drawText (line, r, juce::Justification::centredLeft, false);
+        }
+    }
+
+private:
+    static constexpr int margin = 10, lineHeight = 17;
+    juce::StringArray lines;
+};
+
+//==============================================================================
+/** Non-modal, reusable help window (closing just hides it). */
+class HelpWindow  : public juce::DocumentWindow
+{
+public:
+    HelpWindow()
+        : juce::DocumentWindow ("LondonTracker Help", Palette::panel, juce::DocumentWindow::closeButton)
+    {
+        viewport.setViewedComponent (&text, false);
+        viewport.setScrollBarsShown (true, false);
+        viewport.setWantsKeyboardFocus (false);
+        viewport.setSize (text.getWidth() + viewport.getScrollBarThickness(), 680);
+
+        setContentNonOwned (&viewport, true);
+        setUsingNativeTitleBar (true);
+        setResizable (true, false);
+        setResizeLimits (400, 300, 4000, 4000);
+        setWantsKeyboardFocus (true);   // so ESC reaches keyPressed
+    }
+
+    /** For the headless snapshot: the whole text, not just the visible part. */
+    juce::Component& getTextComponent() noexcept    { return text; }
+
+    void resized() override
+    {
+        juce::DocumentWindow::resized();
+        text.setSize (juce::jmax (760, viewport.getMaximumVisibleWidth()), text.getHeight());
+    }
+
+    void closeButtonPressed() override   { setVisible (false); }
+
+    bool keyPressed (const juce::KeyPress& key) override
+    {
+        if (key == juce::KeyPress::escapeKey)
+        {
+            closeButtonPressed();
+            return true;
+        }
+
+        return juce::DocumentWindow::keyPressed (key);
+    }
+
+private:
+    HelpText text;
+    juce::Viewport viewport;
+};
+
+} // namespace lt

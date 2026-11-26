@@ -6,6 +6,7 @@
 
       LondonTracker --render <out.wav>      offline render of the demo pattern (all sampler tracks)
       LondonTracker --snapshot <out.png>    UI image with the demo pattern
+      LondonTracker --helpsnapshot <out.png>  the help window's content
       LondonTracker --slicetest <dir>       auto-slice accuracy + CC20 slice playback + slice screen PNG
       LondonTracker --miditest <out.txt>    MIDI OUT end to end through a virtual CoreMIDI port (live playback)
       LondonTracker --slicekeystest <out.png>  slice keys mode: typed keys -> C-3 + C14 xx
@@ -125,8 +126,8 @@ inline void runSliceTest (TrackerEngine& engine, const juce::File& dir)
 }
 
 //==============================================================================
-/** Slice keys mode on track 1: types Z S X Q (C-3 C#3 D-3 C-4) and checks each row became
-    C-3 with "C14 00/01/02/0C". Also writes a UI snapshot with the SK button lit. */
+/** Slice keys mode on track 1: types A W S K (C-3 C#3 D-3 C-4) and checks each row became
+    C-3 with "C14 00/01/02/0C"; then at octave 1 types A and expects slice 00 (SK starts at C-3). Also writes a UI snapshot with the SK button lit. */
 inline bool runSliceKeysTest (TrackerEngine& engine, const juce::File& png)
 {
     engine.getPattern().clear();
@@ -137,7 +138,7 @@ inline bool runSliceKeysTest (TrackerEngine& engine, const juce::File& png)
     pe.setSize (1200, 600);
     pe.setEditMode (true);
 
-    const char keys[] = { 'z', 's', 'x', 'q' };
+    const char keys[] = { 'a', 'w', 's', 'k' };
     const int expected[] = { 0x00, 0x01, 0x02, 0x0c };
     bool ok = true;
 
@@ -160,7 +161,8 @@ inline bool runSliceKeysTest (TrackerEngine& engine, const juce::File& png)
     }
 
     engine.setSliceKeys (0, false);
-    pe.keyPressed (juce::KeyPress ('z', 0, 'z'));   // normal mode again: plain C-3, no FX added
+    pe.keyPressed (juce::KeyPress ('a', 0, 'a'));   // normal mode again: plain C-3, no FX added
+    pe.keyStateChanged (false);
     const auto normal = engine.getPattern().getStep (0, 4);
     const bool normalOk = normal.note == 60 && normal.findFx (Fx::controlChange) == nullptr;
     std::cout << "row 4 (SK off): " << NoteNames::toString (normal) << (normalOk ? "  ok" : "  FAILED") << std::endl;
@@ -170,7 +172,7 @@ inline bool runSliceKeysTest (TrackerEngine& engine, const juce::File& png)
     // Custom slice CC: typed slice uses it
     engine.setSliceCC (0, 0x30);
     pe.keyStateChanged (false);
-    pe.keyPressed (juce::KeyPress ('x', 0, 'x'));   // D-3 = slice 02
+    pe.keyPressed (juce::KeyPress ('s', 0, 's'));   // D-3 = slice 02
     pe.keyStateChanged (false);
     const auto custom = engine.getPattern().getStep (0, 5);
     const auto* cf = custom.findFx (Fx::controlChange);
@@ -180,8 +182,20 @@ inline bool runSliceKeysTest (TrackerEngine& engine, const juce::File& png)
               << (customOk ? "  ok" : "  FAILED") << std::endl;
     engine.setSliceCC (0, SlicerSamplerPlugin::sliceSelectCC);
 
+    // Low octave: SK still starts at C-3, so A = slice 00
+    pe.setOctave (1);
+    pe.keyPressed (juce::KeyPress ('a', 0, 'a'));
+    pe.keyStateChanged (false);
+    const auto low = engine.getPattern().getStep (0, 6);
+    const auto* lf = low.findFx (Fx::controlChange);
+    const bool lowOk = low.note == TrackerEngine::rootNote && lf != nullptr && lf->value == 0x00;
+    std::cout << "row 6 (octave 1, A): " << NoteNames::toString (low) << "  "
+              << (lf != nullptr ? "C" + hex2 (lf->index) + " " + hex2 (lf->value) : juce::String ("(no fx)"))
+              << (lowOk ? "  ok" : "  FAILED") << std::endl;
+    pe.setOctave (3);
+
     writePng (mc, png);
-    ok = ok && normalOk && customOk;
+    ok = ok && normalOk && customOk && lowOk;
     std::cout << "slicekeys " << (ok ? "PASSED" : "FAILED") << std::endl;
     return ok;
 }

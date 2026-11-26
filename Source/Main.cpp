@@ -8,7 +8,12 @@ public:
     const juce::String getApplicationName() override       { return ProjectInfo::projectName; }
     const juce::String getApplicationVersion() override    { return ProjectInfo::versionString; }
     // Single instance, except for the plugin-scanner child process Tracktion launches from this same binary
-    bool moreThanOneInstanceAllowed() override             { return isPluginScanProcess (getCommandLineParameters()); }
+    // and the offline UI snapshot self-tests (so they can run while the app is open)
+    bool moreThanOneInstanceAllowed() override
+    {
+        const auto cl = getCommandLineParameters();
+        return isPluginScanProcess (cl) || cl.contains ("--snapshot") || cl.contains ("--helpsnapshot");
+    }
 
     static bool isPluginScanProcess (const juce::String& commandLine)
     {
@@ -94,6 +99,17 @@ private:
             lt::MainComponent mc (*trackerEngine);
             lt::selftest::writePng (mc, argFile (i));
             std::cout << "Snapshot " << argFile (i).getFullPathName() << std::endl;
+            quit();
+            return true;
+        }
+
+        if (auto i = args.indexOf ("--helpsnapshot"); i >= 0)
+        {
+            lt::MainComponent mc (*trackerEngine);   // installs the tracker look-and-feel as default
+            lt::HelpWindow hw;
+            lt::selftest::writePng (hw.getTextComponent(), argFile (i));
+            std::cout << "Help snapshot " << argFile (i).getFullPathName()
+                      << "  (" << hw.getTextComponent().getHeight() << " px)" << std::endl;
             quit();
             return true;
         }

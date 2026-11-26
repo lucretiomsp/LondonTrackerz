@@ -553,7 +553,11 @@ void PatternEditor::enterSliceKey (int note, int keyCode)
 {
     // Slice keys mode: C-3 = slice 00, C#3 = 01, D-3 = 02 ... The row always gets the root
     // note (original pitch) and a "Cnn xx" slice select (nn = the track's slice CC, default
-    // 14 hex = 20). Keys below C-3 do nothing.
+    // 14 hex = 20). The slice range always starts at C-3: below octave 3 the keys are
+    // lifted to octave 3, so the bottom key (A) is slice 00; higher octaves step by 12.
+    if (octave < 3)
+        note += (3 - octave) * 12;
+
     const int slice = note - TrackerEngine::rootNote;
 
     if (slice < 0 || slice > 0x7f)
