@@ -7,6 +7,8 @@ MainComponent::MainComponent (TrackerEngine& e)
     : engine (e), patternEditor (e), sliceEditor (e)
 {
     setLookAndFeel (&lookAndFeel);
+    // Popup menus (and other top-level windows) don't inherit a component's LAF — they use the default one.
+    juce::LookAndFeel::setDefaultLookAndFeel (&lookAndFeel);
 
     for (auto* b : { &playButton, &playRowButton, &stopButton, &editButton, &clearButton, &loadButton,
                      &sliceButton, &audioButton, &trackButton, &midiOutButton, &instrumentButton, &fxButton })
@@ -77,6 +79,11 @@ MainComponent::MainComponent (TrackerEngine& e)
 MainComponent::~MainComponent()
 {
     engine.removeChangeListener (this);
+    juce::PopupMenu::dismissAllActiveMenus();
+
+    if (&juce::LookAndFeel::getDefaultLookAndFeel() == &lookAndFeel)
+        juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
+
     setLookAndFeel (nullptr);
 }
 

@@ -146,6 +146,138 @@ public:
     }
 
     int getMinimumScrollbarThumbSize (juce::ScrollBar&) override    { return 24; }
+
+    //==============================================================================
+    // Popup / context menus: grey raised Amiga panel, highlighted row drawn like the PT edit line.
+    static constexpr int menuItemHeight = 20;
+
+    juce::Font getPopupMenuFont() override                          { return trackerFont (14.0f); }
+    int getPopupMenuBorderSize() override                           { return 3; }
+
+    void drawPopupMenuBackground (juce::Graphics& g, int width, int height) override
+    {
+        drawPanel (g, { 0, 0, width, height });
+    }
+
+    void getIdealPopupMenuItemSize (const juce::String& text, bool isSeparator, int standardMenuItemHeight,
+                                    int& idealWidth, int& idealHeight) override
+    {
+        if (isSeparator)
+        {
+            idealWidth = 50;
+            idealHeight = 8;
+            return;
+        }
+
+        const auto font = getPopupMenuFont();
+        idealHeight = standardMenuItemHeight > 0 ? standardMenuItemHeight : menuItemHeight;
+        idealWidth = juce::GlyphArrangement::getStringWidthInt (font, text) + idealHeight * 2 + 8;
+    }
+
+    void drawPopupMenuItem (juce::Graphics& g, const juce::Rectangle<int>& area,
+                            bool isSeparator, bool isActive, bool isHighlighted, bool isTicked, bool hasSubMenu,
+                            const juce::String& text, const juce::String& shortcutKeyText,
+                            const juce::Drawable* icon, const juce::Colour* textColourToUse) override
+    {
+        if (isSeparator)
+        {
+            // Etched groove
+            auto y = area.getCentreY();
+            g.setColour (Palette::bevelDark);
+            g.fillRect (area.getX() + 4, y - 1, area.getWidth() - 8, 1);
+            g.setColour (Palette::bevelLight);
+            g.fillRect (area.getX() + 4, y, area.getWidth() - 8, 1);
+            return;
+        }
+
+        const bool hot = isHighlighted && isActive;
+        auto r = area.reduced (1, 0);
+
+        if (hot)
+        {
+            g.setColour (Palette::patternBg);
+            g.fillRect (r);
+            g.setColour (Palette::centreBar);
+            g.fillRect (r.reduced (1));
+        }
+
+        auto textColour = hot ? Palette::panelTextHi
+                              : (textColourToUse != nullptr ? *textColourToUse : Palette::panelText);
+        if (! isActive)
+            textColour = Palette::bevelDark;
+
+        auto content = r.reduced (4, 0);
+        const int h = content.getHeight();
+        auto tickArea = content.removeFromLeft (h);
+
+        if (icon != nullptr)
+        {
+            icon->drawWithin (g, tickArea.reduced (3).toFloat(),
+                              juce::RectanglePlacement::centred | juce::RectanglePlacement::onlyReduceInSize, 1.0f);
+        }
+        else if (isTicked)
+        {
+            // Little sunken "LED" box, lit in accent colour
+            auto box = tickArea.withSizeKeepingCentre (9, 9);
+            g.setColour (Palette::valueBg);
+            g.fillRect (box);
+            drawAmigaBevel (g, box.expanded (1), true, 1);
+            g.setColour (hot ? Palette::accent : Palette::fxValue);
+            g.fillRect (box.reduced (2));
+        }
+
+        if (hasSubMenu)
+        {
+            auto arrowArea = content.removeFromRight (h / 2 + 4);
+            auto a = arrowArea.withSizeKeepingCentre (5, 9).toFloat();
+            juce::Path p;
+            p.addTriangle (a.getX(), a.getY(), a.getRight(), a.getCentreY(), a.getX(), a.getBottom());
+            g.setColour (textColour);
+            g.fillPath (p);
+        }
+
+        g.setFont (getPopupMenuFont());
+        g.setColour (textColour);
+
+        if (hot)   // pressed-in look, like a held button
+            content.translate (1, 0);
+
+        g.drawFittedText (text, content, juce::Justification::centredLeft, 1);
+
+        if (shortcutKeyText.isNotEmpty())
+        {
+            g.setFont (trackerFont (12.0f, false));
+            g.setColour (textColour.withMultipliedAlpha (0.75f));
+            g.drawText (shortcutKeyText, content.reduced (2, 0), juce::Justification::centredRight, true);
+        }
+    }
+
+    void drawPopupMenuSectionHeader (juce::Graphics& g, const juce::Rectangle<int>& area,
+                                     const juce::String& sectionName) override
+    {
+        auto r = area.reduced (4, 2);
+        g.setColour (Palette::bevelDark);
+        g.fillRect (r);
+        drawAmigaBevel (g, r, true, 1);
+        g.setFont (trackerFont (13.0f));
+        g.setColour (Palette::accent);
+        g.drawFittedText (sectionName.toUpperCase(), r.reduced (6, 0), juce::Justification::centredLeft, 1);
+    }
+
+    void drawPopupMenuUpDownArrow (juce::Graphics& g, int width, int height, bool isScrollUpArrow) override
+    {
+        drawPanel (g, { 0, 0, width, height });
+        auto a = juce::Rectangle<float> ((float) width, (float) height).withSizeKeepingCentre (9.0f, 5.0f);
+        juce::Path p;
+
+        if (isScrollUpArrow)
+            p.addTriangle (a.getX(), a.getBottom(), a.getCentreX(), a.getY(), a.getRight(), a.getBottom());
+        else
+            p.addTriangle (a.getX(), a.getY(), a.getRight(), a.getY(), a.getCentreX(), a.getBottom());
+
+        g.setColour (Palette::panelText);
+        g.fillPath (p);
+    }
 };
 
 } // namespace lt
