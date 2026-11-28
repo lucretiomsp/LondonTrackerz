@@ -9,6 +9,7 @@
       LondonTracker --helpsnapshot <out.png>  the help window's content
       LondonTracker --slicetest <dir>       auto-slice accuracy + CC20 slice playback + slice screen PNG
       LondonTracker --miditest <out.txt>    MIDI OUT end to end through a virtual CoreMIDI port (live playback)
+      LondonTracker --banktest <out.txt>    pattern banks: queued switches land at the pattern end (live playback) + <out.png>
       LondonTracker --slicekeystest <out.png>  slice keys mode: typed keys -> C-3 + C14 xx
       LondonTracker --plugintest <plugin.vst3> <out.wav>
                                             VST3/AU instrument on tracks 1-3, offline render, checks it isn't silent
@@ -554,6 +555,190 @@ private:
 
         if (input != nullptr)
             input->stop();
+
+        if (onDone)
+            juce::MessageManager::callAsync (onDone);
+    }
+};
+
+//==============================================================================
+/** Pattern banks, live playback: A01 (8 rows) plays, A02 (4 rows) is queued on row 2 and must
+    start exactly after row 7; then B05 is queued and cancelled (re-selecting A02), C16 is queued
+    and must start after A02's row 3; a change queued just before Stop is dropped. Writes a log
+    and a UI snapshot (taken while a change is queued). */
+class PatternBankTest  : private juce::Timer
+{
+public:
+    PatternBankTest (TrackerEngine& e, juce::File out, std::function<void()> done)
+        : engine (e), outFile (std::move (out)), onDone (std::move (done))
+    {
+        for (int i : { 0, 1, 20, 47 })
+            engine.getPattern (i).clear();
+
+        engine.getPattern (0).setLength (8);    // A01
+        engine.getPattern (1).setLength (4);    // A02
+        engine.getPattern (20).setLength (4);   // B05
+        engine.getPattern (47).setLength (4);   // C16
+
+        for (int i : { 0, 1, 20, 47 })
+            engine.getPattern (i).setStep (0, 0, makeStep (60 + i % 12, 0x7f));
+
+        engine.selectPattern (0);
+        engine.setBpm (300.0);   // 50 ms per row
+        startTimer (1500);       // let Tracktion open its devices
+    }
+
+private:
+    TrackerEngine& engine;
+    juce::File outFile;
+    std::function<void()> onDone;
+    std::unique_ptr<MainComponent> ui;
+
+    juce::StringArray log;
+    bool ok = true;
+    int stage = 0, lastPattern = -1, lastRow = -1, rowBeforeSwitch = -1;
+    int switchFrom = -1, switchTo = -1;
+    double deadline = 0;
+
+    static juce::String name (int i)    { return PatternBank::getName (i); }
+
+    void check (bool cond, const juce::String& what)
+    {
+        log.add ((cond ? "ok      " : "FAILED  ") + what);
+        ok = ok && cond;
+    }
+
+    void timerCallback() override
+    {
+        const auto now = juce::Time::getMillisecondCounterHiRes();
+
+        if (stage == 0)
+        {
+            check (engine.getCurrentPattern() == 0, "stopped: current is A01");
+            engine.selectPattern (1);
+            check (engine.getCurrentPattern() == 1 && engine.getQueuedPattern() < 0, "stopped: selecting A02 switches at once");
+            engine.selectPattern (0);
+            engine.play (0);
+            stage = 1;
+            deadline = now + 5000;
+            startTimer (1);
+            return;
+        }
+
+        // Track transitions of (pattern, row) of the playing sequencer
+        const auto row = engine.getPlayingRow();
+        const auto pat = engine.getCurrentPattern();
+
+        if (row >= 0 && (row != lastRow || pat != lastPattern))
+        {
+            if (pat != lastPattern && lastPattern >= 0)
+            {
+                log.add ("switch " + name (lastPattern) + " row " + juce::String (lastRow) + " -> " + name (pat) + " row " + juce::String (row));
+                switchFrom = lastPattern;
+                switchTo = pat;
+                rowBeforeSwitch = lastRow;
+            }
+
+            lastPattern = pat;
+            lastRow = row;
+        }
+
+        if (now > deadline)
+        {
+            check (false, "timed out at stage " + juce::String (stage));
+            finish();
+            return;
+        }
+
+        switch (stage)
+        {
+            case 1:   // A01 playing: queue A02 on row 2
+                if (pat == 0 && row == 2)
+                {
+                    engine.selectPattern (1);
+                    check (engine.getQueuedPattern() == 1 && engine.getCurrentPattern() == 0, "playing: A02 queued, A01 still playing");
+                    ui = std::make_unique<MainComponent> (engine);
+                    writePng (*ui, outFile.withFileExtension ("png"));
+                    ui = nullptr;
+                    stage = 2;
+                }
+                break;
+
+            case 2:
+                if (switchTo >= 0)
+                {
+                    check (switchFrom == 0 && switchTo == 1 && rowBeforeSwitch == 7 && row == 0,
+                           "A01 -> A02 after A01's last row (7)");
+                    check (engine.getQueuedPattern() < 0, "queue empty after the switch");
+                    switchTo = -1;
+                    stage = 3;
+                }
+                break;
+
+            case 3:   // A02 playing: queue B05, then cancel by re-selecting A02
+                if (pat == 1 && row == 1)
+                {
+                    engine.selectPattern (20);
+                    check (engine.getQueuedPattern() == 20, "B05 queued");
+                    engine.selectPattern (1);
+                    check (engine.getQueuedPattern() < 0, "re-selecting A02 cancels the queue");
+                    stage = 4;
+                }
+                break;
+
+            case 4:   // A02 must loop: wait for its row 0 again, then queue C16
+                if (switchTo >= 0)
+                {
+                    check (false, "unexpected switch to " + name (switchTo));
+                    switchTo = -1;
+                }
+
+                if (pat == 1 && row == 0)
+                    stage = 5;
+                break;
+
+            case 5:
+                if (pat == 1 && row == 1)
+                {
+                    engine.selectPattern (47);
+                    stage = 6;
+                }
+                break;
+
+            case 6:
+                if (switchTo >= 0)
+                {
+                    check (switchFrom == 1 && switchTo == 47 && rowBeforeSwitch == 3 && row == 0,
+                           "A02 -> C16 after A02's last row (3)");
+                    switchTo = -1;
+                    stage = 7;
+                }
+                break;
+
+            case 7:   // queue A01 and stop before it starts: it's dropped
+                if (pat == 47 && row == 1)
+                {
+                    engine.selectPattern (0);
+                    engine.stop();
+                    stage = 8;
+                    startTimer (300);
+                }
+                break;
+
+            default:
+                check (engine.getPlayingRow() < 0 && engine.getCurrentPattern() == 47, "stop drops the queued change: C16 stays");
+                finish();
+                break;
+        }
+    }
+
+    void finish()
+    {
+        stopTimer();
+        engine.stop();
+        log.add (juce::String ("banktest ") + (ok ? "PASSED" : "FAILED"));
+        outFile.replaceWithText (log.joinIntoString ("\n"));
+        std::cout << log.joinIntoString ("\n") << std::endl;
 
         if (onDone)
             juce::MessageManager::callAsync (onDone);

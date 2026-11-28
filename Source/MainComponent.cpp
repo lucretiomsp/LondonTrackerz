@@ -4,7 +4,7 @@ namespace lt
 {
 
 MainComponent::MainComponent (TrackerEngine& e)
-    : engine (e), patternEditor (e), sliceEditor (e)
+    : engine (e), bankBar (e), patternEditor (e), sliceEditor (e)
 {
     setLookAndFeel (&lookAndFeel);
     // Popup menus (and other top-level windows) don't inherit a component's LAF — they use the default one.
@@ -27,6 +27,7 @@ MainComponent::MainComponent (TrackerEngine& e)
         addAndMakeVisible (i);
     }
 
+    addAndMakeVisible (bankBar);
     addAndMakeVisible (patternEditor);
     addChildComponent (sliceEditor);
 
@@ -100,7 +101,7 @@ void MainComponent::paint (juce::Graphics& g)
     g.setColour (Palette::panelText);
     g.drawText ("LONDONTRACKER", titleArea.reduced (10, 0), juce::Justification::centredLeft);
     g.setFont (trackerFont (13.0f));
-    g.drawText ("v0.2  -  8 CHANNELS  -  TRACKTION ENGINE  -  MIDI 2.0", titleArea.reduced (10, 0), juce::Justification::centredRight);
+    g.drawFittedText ("v0.2  -  8 CHANNELS  -  TRACKTION ENGINE  -  MIDI 2.0", versionArea, juce::Justification::centredRight, 1, 1.0f);
 
     // Footer: key help
     drawPanel (g, footerArea);
@@ -118,6 +119,12 @@ void MainComponent::resized()
     auto r = getLocalBounds();
     titleArea = r.removeFromTop (30);
     footerArea = r.removeFromBottom (44);
+
+    // Title strip: LONDONTRACKER | bank / pattern buttons | version (if there's room)
+    versionArea = titleArea.reduced (10, 0);
+    versionArea.removeFromLeft (180);
+    bankBar.setBounds (versionArea.removeFromLeft (PatternBankBar::getIdealWidth()).reduced (0, 2));
+    versionArea.removeFromLeft (10);
 
     auto controls = r.removeFromTop (3 * 30 + 8).reduced (4);
     const int rowH = 30;
@@ -172,6 +179,7 @@ void MainComponent::syncFromEditor()
     const int t = currentTrack();
 
     octaveBox.setValue (patternEditor.getOctave(), juce::dontSendNotification);
+    lengthBox.setValue (engine.getPattern().getLength(), juce::dontSendNotification);
     velocityBox.setValue (patternEditor.getDefaultVelocity(), juce::dontSendNotification);
     editButton.setToggleState (patternEditor.isEditMode(), juce::dontSendNotification);
     playButton.setToggleState (engine.isPlaying(), juce::dontSendNotification);
@@ -199,15 +207,18 @@ void MainComponent::timerCallback()
 {
     const auto row = engine.getPlayingRow();
     const auto length = engine.getPattern().getLength();
+    const auto name = PatternBank::getName (engine.getCurrentPattern());
 
     if (row >= 0)
     {
-        statusBox.setText ("PLAYING  " + juce::String (row).paddedLeft ('0', 3) + "/" + juce::String (length).paddedLeft ('0', 3));
+        const auto queued = engine.getQueuedPattern();
+        statusBox.setText ("PLAYING  " + name + "  " + juce::String (row).paddedLeft ('0', 3) + "/" + juce::String (length).paddedLeft ('0', 3)
+                           + (queued >= 0 ? "  > " + PatternBank::getName (queued) : juce::String()));
         statusBox.setTextColour (juce::Colour (0xff66ff66));
     }
     else
     {
-        statusBox.setText (patternEditor.isEditMode() ? "STOPPED  EDIT" : "STOPPED");
+        statusBox.setText ((patternEditor.isEditMode() ? "STOPPED  EDIT  " : "STOPPED  ") + name);
         statusBox.setTextColour (patternEditor.isEditMode() ? juce::Colour (0xffff7777) : Palette::valueText);
     }
 

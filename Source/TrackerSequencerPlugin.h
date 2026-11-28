@@ -30,7 +30,9 @@ public:
     static const char* xmlTypeName;
 
     //==============================================================================
-    void setPattern (Pattern* p) noexcept           { pattern.store (p, std::memory_order_release); }
+    /** The patterns to play. The sequencer plays the bank's requested pattern from the start,
+        and only switches to a newly requested one when the current pattern ends. */
+    void setPatternBank (PatternBank* b) noexcept   { patternBank.store (b, std::memory_order_release); }
 
     /** Which pattern column (track) this sequencer plays. */
     void setTrackIndex (int t) noexcept             { trackIndex.store (juce::jlimit (0, Pattern::numTracks - 1, t)); }
@@ -61,6 +63,9 @@ public:
 
     /** The row being played, or -1 when stopped. Safe to call from any thread. */
     int getPlayingRow() const noexcept              { return playingRow.load (std::memory_order_acquire); }
+
+    /** The bank index of the pattern being played (meaningful while getPlayingRow() >= 0). */
+    int getPlayingPattern() const noexcept          { return playingPattern.load (std::memory_order_acquire); }
 
     /** Queue a MIDI 2.0 packet from the message thread (e.g. note audition). */
     bool sendLivePacket (const midi2::ump::PacketX2& p) noexcept   { return liveFifo.push (p); }
@@ -110,14 +115,14 @@ private:
 
     static constexpr int maxEvents = 128;
 
-    std::atomic<Pattern*> pattern { nullptr };
+    std::atomic<PatternBank*> patternBank { nullptr };
     std::atomic<int> trackIndex { 0 };
     std::atomic<bool> deferOnAllNotesOff { false };
     std::atomic<double> bpm { 136.0 };
     std::atomic<int> rowsPerBeat { 4 };
     std::atomic<int> startRow { 0 };
     std::atomic<int> rollCC { defaultRollCC };
-    std::atomic<int> playingRow { -1 };
+    std::atomic<int> playingRow { -1 }, playingPattern { 0 };
     std::atomic<uint8_t> umpGroup { 0 }, umpChannel { 0 };
 
     midi2::PacketFifo liveFifo;
@@ -129,6 +134,8 @@ private:
     double samplesUntilNextRow = 0.0;
     double expectedBlockStart = 0.0;
     int currentRow = -1;
+    int currentPattern = 0;
+    int64_t timelineRow = -1;      // row index on the timeline (from 0 at the playback start): the latch key
     int activeNote = -1;
     uint8_t activeVelocity = 0;
     bool wasPlaying = false;

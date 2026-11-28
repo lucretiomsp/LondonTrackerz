@@ -41,8 +41,8 @@ void TrackerSequencerPlugin::applyToBuffer (const te::PluginRenderContext& fc)
     liveFifo.popAll ([this, offset] (const midi2::ump::PacketX2& p) { emit (p, offset); });
 
     // 2. Pattern playback
-    auto* pat = pattern.load (std::memory_order_acquire);
-    const bool playing = fc.isPlaying && pat != nullptr;
+    auto* bank = patternBank.load (std::memory_order_acquire);
+    const bool playing = fc.isPlaying && bank != nullptr;
 
     const auto samplesPerRow = currentSampleRate * 60.0 / (bpm.load() * (double) rowsPerBeat.load());
     const auto blockStart = fc.editTime.getStart().inSeconds();
@@ -63,10 +63,16 @@ void TrackerSequencerPlugin::applyToBuffer (const te::PluginRenderContext& fc)
 
             const auto rowsElapsed = blockStart * currentSampleRate / samplesPerRow;
             const auto nextRowIndex = std::max (0.0, std::ceil (rowsElapsed - 1.0e-9));
-            const int length = pat->getLength();
+
+            // Playback start: play the requested pattern (a relocation keeps the current one)
+            if (! wasPlaying)
+                currentPattern = bank->latch ((int64_t) nextRowIndex);
+
+            const int length = bank->get (currentPattern).getLength();
 
             samplesUntilNextRow = (nextRowIndex - rowsElapsed) * samplesPerRow;
             currentRow = (int) ((startRow.load() + (int64_t) nextRowIndex) % length) - 1;
+            timelineRow = (int64_t) nextRowIndex - 1;
         }
     }
     else if (wasPlaying)
@@ -85,10 +91,20 @@ void TrackerSequencerPlugin::applyToBuffer (const te::PluginRenderContext& fc)
 
         while (samplesUntilNextRow < numSamples)
         {
-            const int length = pat->getLength();
-            currentRow = (currentRow + 1 >= length || currentRow < -1) ? 0 : currentRow + 1;
+            ++timelineRow;
 
-            scheduleRow (*pat, currentRow, samplesUntilNextRow, samplesPerRow);
+            if (currentRow >= 0 && currentRow + 1 >= bank->get (currentPattern).getLength())
+            {
+                // End of the pattern: this is where a queued pattern change happens
+                currentPattern = bank->latch (timelineRow);
+                currentRow = 0;
+            }
+            else
+            {
+                currentRow = currentRow < -1 ? 0 : currentRow + 1;
+            }
+
+            scheduleRow (bank->get (currentPattern), currentRow, samplesUntilNextRow, samplesPerRow);
             samplesUntilNextRow += samplesPerRow;
         }
 
@@ -97,6 +113,7 @@ void TrackerSequencerPlugin::applyToBuffer (const te::PluginRenderContext& fc)
 
     dispatchEvents (fc.bufferNumSamples, offset, midi->isAllNotesOff && deferOnAllNotesOff.load());
 
+    playingPattern.store (currentPattern, std::memory_order_release);
     playingRow.store (playing ? currentRow : -1, std::memory_order_release);
 
     if (hadMessages)

@@ -5,6 +5,7 @@
 #include "SliceEditor.h"
 #include "Widgets.h"
 #include "HelpWindow.h"
+#include "PatternBankBar.h"
 
 namespace lt
 {
@@ -50,12 +51,13 @@ private:
 
     InfoBox trackBox { "TRACK" }, statusBox { "STATUS" };
 
+    PatternBankBar bankBar;
     PatternEditor patternEditor;
     SliceEditor sliceEditor;
     std::shared_ptr<juce::FileChooser> chooser;
     std::unique_ptr<HelpWindow> helpWindow;
 
-    juce::Rectangle<int> titleArea, footerArea;
+    juce::Rectangle<int> titleArea, footerArea, versionArea;
 
     int currentTrack() const                        { return patternEditor.getCursorTrack(); }
 

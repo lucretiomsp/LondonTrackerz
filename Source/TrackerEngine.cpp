@@ -1,5 +1,6 @@
 #include "TrackerEngine.h"
 #include "TransientSlicer.h"
+#include "CmajorSupport.h"
 
 namespace lt
 {
@@ -8,6 +9,10 @@ TrackerEngine::TrackerEngine()
 {
     engine.getPluginManager().createBuiltInType<TrackerSequencerPlugin>();
     engine.getPluginManager().createBuiltInType<SlicerSamplerPlugin>();
+
+    // Cmajor patches: load the JIT runtime and pick up the patches in the default folders
+    if (cmajor::initialise())
+        cmajor::scanDefaultLocations (engine.getPluginManager());
 
     edit = te::Edit::createSingleTrackEdit (engine);
     edit->playInStopEnabled = true;   // keep the graph running while stopped, for note audition
@@ -39,7 +44,7 @@ TrackerEngine::TrackerEngine()
 
         jassert (c.slicer != nullptr && c.sequencer != nullptr);
 
-        c.sequencer->setPattern (&pattern);
+        c.sequencer->setPatternBank (&patterns);
         c.sequencer->setTrackIndex (i);
         c.sequencer->setDestination (0, (uint8_t) (c.midiChannel - 1));
 
@@ -58,7 +63,7 @@ TrackerEngine::~TrackerEngine()
     for (auto& c : channels)
     {
         if (c.sequencer != nullptr)
-            c.sequencer->setPattern (nullptr);
+            c.sequencer->setPatternBank (nullptr);
 
         if (c.instrument != nullptr)
             c.instrument->hideWindowForShutdown();
@@ -85,18 +90,43 @@ void TrackerEngine::play (int fromRow)
     auto& transport = edit->getTransport();
 
     if (transport.isPlaying())
-        transport.stop (false, false);
+        stop();
+
+    const auto& startPattern = patterns.get (patterns.getRequested());
 
     for (auto& c : channels)
-        c.sequencer->setStartRow (juce::jlimit (0, pattern.getLength() - 1, fromRow));
+        c.sequencer->setStartRow (juce::jlimit (0, startPattern.getLength() - 1, fromRow));
 
+    patterns.resetLatch();
     transport.setPosition (tracktion::TimePosition());
     transport.play (false);
 }
 
 void TrackerEngine::stop()
 {
+    // A change still waiting for the end of the pattern is dropped: we stay on what was playing
+    if (getPlayingRow() >= 0)
+        patterns.setRequested (channels[0].sequencer->getPlayingPattern());
+
     edit->getTransport().stop (false, false);
+}
+
+int TrackerEngine::getCurrentPattern() const
+{
+    const auto& seq = *channels[0].sequencer;
+    return seq.getPlayingRow() >= 0 ? seq.getPlayingPattern() : patterns.getRequested();
+}
+
+int TrackerEngine::getQueuedPattern() const
+{
+    const auto& seq = *channels[0].sequencer;
+    const auto requested = patterns.getRequested();
+    return seq.getPlayingRow() >= 0 && seq.getPlayingPattern() != requested ? requested : -1;
+}
+
+void TrackerEngine::selectPattern (int index)
+{
+    patterns.setRequested (index);
 }
 
 bool TrackerEngine::isPlaying() const
@@ -210,7 +240,8 @@ juce::String TrackerEngine::describeChannel (int channel) const
         return "MIDI CH " + juce::String (c.midiChannel);
 
     if (c.mode == Mode::plugin)
-        return "VST " + (c.instrument != nullptr ? c.instrument->getName() : juce::String ("(none)"));
+        return (c.instrument != nullptr && cmajor::isPatch (c.instrument->desc) ? "CMJ " : "VST ")
+                 + (c.instrument != nullptr ? c.instrument->getName() : juce::String ("(none)"));
 
     return "SMP " + c.sampleName;
 }
@@ -238,6 +269,12 @@ juce::Array<juce::PluginDescription> TrackerEngine::getAvailablePlugins (bool in
 
 te::ExternalPlugin::Ptr TrackerEngine::createExternalPlugin (const juce::PluginDescription& desc, juce::String& error)
 {
+    if (cmajor::isPatch (desc) && ! cmajor::isAvailable())
+    {
+        error = "Cmajor runtime (libCmajPerformer.dylib) not found - install Cmajor to play " + desc.name;
+        return {};
+    }
+
     auto p = edit->getPluginCache().createNewPlugin (te::ExternalPlugin::xmlTypeName, desc);
     te::ExternalPlugin::Ptr ext = dynamic_cast<te::ExternalPlugin*> (p.get());
 
@@ -254,6 +291,14 @@ te::ExternalPlugin::Ptr TrackerEngine::createExternalPlugin (const juce::PluginD
         if (error.isEmpty())
             error = "Couldn't load " + desc.name;
 
+        return {};
+    }
+
+    // A Cmajor patch that fails to compile still loads (and rebuilds itself when its files
+    // change), but it would be silent - report the compiler error instead
+    if (auto compileError = te::getCmajorPatchCompileError (*ext); compileError.isNotEmpty())
+    {
+        error = desc.name + ": " + compileError;
         return {};
     }
 
@@ -425,7 +470,8 @@ void TrackerEngine::showPluginList()
     auto& pm = engine.getPluginManager();
 
     juce::DialogWindow::LaunchOptions o;
-    o.dialogTitle = "Plugins (scan for VST3 / AU instruments and effects)";
+    o.dialogTitle = cmajor::isAvailable() ? "Plugins (scan for VST3 / AU / Cmajor instruments and effects)"
+                                          : "Plugins (scan for VST3 / AU instruments and effects)";
     o.dialogBackgroundColour = juce::Colour (0xff888888);
     o.content.setOwned (new juce::PluginListComponent (pm.pluginFormatManager, pm.knownPluginList,
                                                        engine.getTemporaryFileManager().getTempFile ("PluginScanDeadMansPedal"),
@@ -632,6 +678,7 @@ void TrackerEngine::updateOutputRouting()
 bool TrackerEngine::renderToFile (const juce::File& file, double seconds)
 {
     stop();
+    patterns.resetLatch();
 
     juce::BigInteger tracksToDo;
     const auto allTracks = te::getAllTracks (*edit);

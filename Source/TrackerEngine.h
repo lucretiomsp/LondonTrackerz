@@ -37,7 +37,21 @@ public:
     ~TrackerEngine() override;
 
     te::Engine& getEngine() noexcept                { return engine; }
-    Pattern& getPattern() noexcept                  { return pattern; }
+    /** The current pattern: the one playing, or (when stopped) the selected one. */
+    Pattern& getPattern() noexcept                  { return patterns.get (getCurrentPattern()); }
+    Pattern& getPattern (int index) noexcept        { return patterns.get (index); }
+
+    //==============================================================================
+    // Pattern banks: PatternBank::numBanks x PatternBank::patternsPerBank patterns
+    /** Index (0..numPatterns-1) of the pattern playing, or the selected one when stopped. */
+    int getCurrentPattern() const;
+
+    /** The pattern waiting to start at the end of the playing one, or -1. */
+    int getQueuedPattern() const;
+
+    /** Stopped: switches now. Playing: queues it, it starts when the playing pattern ends
+        (selecting the playing pattern cancels the queue). */
+    void selectPattern (int index);
 
     //==============================================================================
     void play (int fromRow = 0);
@@ -181,7 +195,7 @@ private:
 
     te::Engine engine { ProjectInfo::projectName, std::make_unique<PluginUIBehaviour>(),
                         std::make_unique<TrackerEngineBehaviour>() };
-    Pattern pattern;
+    PatternBank patterns;
     std::unique_ptr<te::Edit> edit;
     std::array<Channel, numChannels> channels;
     juce::String midiOutputId;

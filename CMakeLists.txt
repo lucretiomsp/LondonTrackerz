@@ -64,3 +64,73 @@ target_link_libraries(LondonTracker PRIVATE
 if (APPLE)
     target_compile_options(LondonTracker PRIVATE "-fno-aligned-allocation")
 endif()
+
+#==============================================================================
+# Cmajor patch hosting (Tracktion's TRACKTION_ENABLE_CMAJOR format). Needs the Cmajor
+# headers at build time; the JIT runtime (libCmajPerformer.dylib) is loaded at startup,
+# either from the app bundle (copied in below) or from a Cmajor install - see CmajorSupport.h
+set(CMAJOR_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../cmajor-main"
+    CACHE PATH "Path to the Cmajor repository (for its include/ folder)")
+get_filename_component(CMAJOR_DIR "${CMAJOR_DIR}" ABSOLUTE)
+option(LT_ENABLE_CMAJOR "Host Cmajor patches" ON)
+set(CMAJOR_PERFORMER_DYLIB "$ENV{HOME}/Library/Audio/Plug-Ins/VST3/libCmajPerformer.dylib"
+    CACHE FILEPATH "libCmajPerformer.dylib to bundle into the app (empty = don't bundle)")
+
+target_sources(LondonTracker PRIVATE Source/CmajorSupport.cpp)
+
+if (LT_ENABLE_CMAJOR AND EXISTS "${CMAJOR_DIR}/include/cmajor/helpers/cmaj_JUCEPluginFormat.h")
+    # Cmajor's headers include "../../choc/..." next to include/cmajor. A source snapshot may lack
+    # that submodule, and Tracktion picks up <choc/...> from the include path too, so both are
+    # pointed at one choc: Cmajor's own if present, else Tracktion's bundled copy.
+    if (EXISTS "${CMAJOR_DIR}/include/choc/platform/choc_Platform.h")
+        set(CMAJOR_CHOC_DIR "${CMAJOR_DIR}/include/choc")
+    else()
+        set(CMAJOR_CHOC_DIR "${TRACKTION_ENGINE_DIR}/modules/3rd_party/choc/choc")
+    endif()
+
+    # (clang resolves quoted includes from a header's real path, so the cmajor headers are
+    #  copied - not symlinked - next to a choc link; they're ~700 KB)
+    set(CMAJOR_INCLUDE_DIR "${CMAKE_CURRENT_BINARY_DIR}/cmajor_include")
+    file(REMOVE_RECURSE "${CMAJOR_INCLUDE_DIR}")
+    file(MAKE_DIRECTORY "${CMAJOR_INCLUDE_DIR}")
+    file(COPY "${CMAJOR_DIR}/include/cmajor" DESTINATION "${CMAJOR_INCLUDE_DIR}")
+    file(CREATE_LINK "${CMAJOR_CHOC_DIR}" "${CMAJOR_INCLUDE_DIR}/choc" SYMBOLIC)
+
+    # Patch the copy: Cmajor's JUCE wrapper only looks for the runtime in fixed places
+    # (Contents/Resources, next to the executable). Make it reuse the one CmajorSupport.cpp
+    # already loaded (bundled in Contents/Frameworks or a Cmajor install).
+    set(CMAJ_PLUGIN_H "${CMAJOR_INCLUDE_DIR}/cmajor/helpers/cmaj_JUCEPlugin.h")
+    file(READ "${CMAJ_PLUGIN_H}" CMAJ_PLUGIN_SRC)
+    set(CMAJ_DLL_HOOK "            if (initialised)\n                return true;\n")
+    string(FIND "${CMAJ_PLUGIN_SRC}" "${CMAJ_DLL_HOOK}" CMAJ_DLL_HOOK_POS)
+    if (CMAJ_DLL_HOOK_POS EQUAL -1)
+        message(FATAL_ERROR "Can't patch ${CMAJ_PLUGIN_H}: initialiseDLL() changed - update CMakeLists.txt")
+    endif()
+    string(REPLACE "${CMAJ_DLL_HOOK}"
+        "${CMAJ_DLL_HOOK}\n            if (cmaj::Library::getSharedLibraryPtr() != nullptr)   // LondonTracker: already loaded\n                return initialised = true;\n"
+        CMAJ_PLUGIN_SRC "${CMAJ_PLUGIN_SRC}")
+    file(WRITE "${CMAJ_PLUGIN_H}" "${CMAJ_PLUGIN_SRC}")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAJOR_DIR}/include/cmajor")
+
+    message(STATUS "Cmajor support ON (headers: ${CMAJOR_DIR}/include, choc: ${CMAJOR_CHOC_DIR})")
+    target_include_directories(LondonTracker PRIVATE "${CMAJOR_INCLUDE_DIR}")
+    target_compile_definitions(LondonTracker PRIVATE TRACKTION_ENABLE_CMAJOR=1 CMAJOR_DLL=1)
+
+    if (APPLE)
+        target_link_libraries(LondonTracker PRIVATE "-framework WebKit")   # patch GUIs (choc::ui::WebView)
+
+        if (CMAJOR_PERFORMER_DYLIB AND EXISTS "${CMAJOR_PERFORMER_DYLIB}")
+            message(STATUS "Bundling Cmajor runtime: ${CMAJOR_PERFORMER_DYLIB}")
+            # Copied with its own (Cmajor Software Developer ID) signature intact
+            add_custom_command(TARGET LondonTracker POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_BUNDLE_CONTENT_DIR:LondonTracker>/Frameworks"
+                COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAJOR_PERFORMER_DYLIB}"
+                        "$<TARGET_BUNDLE_CONTENT_DIR:LondonTracker>/Frameworks/libCmajPerformer.dylib"
+                VERBATIM)
+        else()
+            message(STATUS "Cmajor runtime not bundled (set CMAJOR_PERFORMER_DYLIB) - an installed one is used if found")
+        endif()
+    endif()
+else()
+    message(STATUS "Cmajor support OFF")
+endif()

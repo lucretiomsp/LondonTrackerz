@@ -178,11 +178,94 @@ public:
         sendChangeMessage();
     }
 
+    /** True if no step holds a note or an effect (the length doesn't count). */
+    bool isEmpty() const noexcept
+    {
+        const auto emptyWord = Step{}.pack();
+
+        for (auto& track : steps)
+            for (auto& s : track)
+                if (s.load (std::memory_order_relaxed) != emptyWord)
+                    return false;
+
+        return true;
+    }
+
 private:
     std::array<std::array<std::atomic<uint64_t>, maxLength>, numTracks> steps;
     std::atomic<int> length { defaultLength };
 
     JUCE_DECLARE_NON_COPYABLE (Pattern)
+};
+
+//==============================================================================
+/** numBanks banks of patternsPerBank patterns ("A01".."H16"). The patterns live as long as
+    the bank, so the audio thread can hold on to any of them.
+
+    Switching is queued: the message thread sets the requested pattern, and each track's
+    sequencer picks it up when the pattern it's playing reaches its end (or when playback starts).
+    latch() makes sure all tracks take the same decision for the same row, even if the request
+    changes while the tracks of one audio block are being processed.
+*/
+class PatternBank
+{
+public:
+    static constexpr int numBanks        = 8;
+    static constexpr int patternsPerBank = 16;
+    static constexpr int numPatterns     = numBanks * patternsPerBank;
+
+    PatternBank()
+    {
+        for (int i = 0; i < numPatterns; ++i)
+            patterns.add (new Pattern());
+    }
+
+    static int clampIndex (int index) noexcept      { return juce::jlimit (0, numPatterns - 1, index); }
+
+    Pattern& get (int index) noexcept               { return *patterns.getUnchecked (clampIndex (index)); }
+    const Pattern& get (int index) const noexcept   { return *patterns.getUnchecked (clampIndex (index)); }
+
+    /** "A01" .. "H16" */
+    static juce::String getName (int index)
+    {
+        index = clampIndex (index);
+        return juce::String::charToString ((juce::juce_wchar) ('A' + index / patternsPerBank))
+                 + juce::String (index % patternsPerBank + 1).paddedLeft ('0', 2);
+    }
+
+    /** The pattern to play next. Any thread. */
+    int getRequested() const noexcept               { return requested.load (std::memory_order_acquire); }
+    void setRequested (int index) noexcept          { requested.store (clampIndex (index), std::memory_order_release); }
+
+    /** Audio thread: the pattern that plays from the row `rowKey` on, where rowKey identifies
+        the row on the timeline (identical for all tracks, unique within one playback).
+        The first track to ask takes the requested pattern; the others get the same answer.
+    */
+    int latch (int64_t rowKey) noexcept
+    {
+        auto current = latched.load (std::memory_order_acquire);
+
+        for (;;)
+        {
+            if ((current >> 8) == rowKey)
+                return (int) (current & 0xff);
+
+            const auto decided = (rowKey << 8) | (int64_t) getRequested();
+
+            if (latched.compare_exchange_weak (current, decided, std::memory_order_acq_rel))
+                return (int) (decided & 0xff);
+        }
+    }
+
+    /** Forget the previous playback's decisions. Call while the transport is stopped. */
+    void resetLatch() noexcept                      { latched.store (-1, std::memory_order_release); }
+
+private:
+    juce::OwnedArray<Pattern> patterns;
+    std::atomic<int> requested { 0 };
+    std::atomic<int64_t> latched { -1 };   // (rowKey << 8) | pattern
+
+    JUCE_DECLARE_NON_COPYABLE (PatternBank)
 };
 
 //==============================================================================

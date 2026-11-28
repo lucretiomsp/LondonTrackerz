@@ -36,6 +36,7 @@ public:
     void shutdown() override
     {
         midiTest = nullptr;
+        bankTest = nullptr;
         mainWindow = nullptr;
         trackerEngine = nullptr;
     }
@@ -70,6 +71,7 @@ private:
     std::unique_ptr<lt::TrackerEngine> trackerEngine;
     std::unique_ptr<MainWindow> mainWindow;
     std::unique_ptr<lt::selftest::MidiOutTest> midiTest;
+    std::unique_ptr<lt::selftest::PatternBankTest> bankTest;
 
     /** Handles the --render / --snapshot / --slicetest / --plugintest / --miditest options (see SelfTests.h). */
     bool runSelfTest (const juce::StringArray& args)
@@ -142,6 +144,12 @@ private:
             const bool ok = lt::selftest::runFxTest (*trackerEngine, argFile (i), argFile (i + 1), argFile (i + 2));
             setApplicationReturnValue (ok ? 0 : 1);
             quit();
+            return true;
+        }
+
+        if (auto i = args.indexOf ("--banktest"); i >= 0)
+        {
+            bankTest = std::make_unique<lt::selftest::PatternBankTest> (*trackerEngine, argFile (i), [this] { quit(); });
             return true;
         }
 

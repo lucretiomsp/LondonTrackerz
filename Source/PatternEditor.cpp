@@ -41,11 +41,11 @@ const std::vector<PatternEditor::Column>& PatternEditor::getColumns()
 }
 
 PatternEditor::PatternEditor (TrackerEngine& e)
-    : engine (e), pattern (e.getPattern())
+    : engine (e), pattern (&e.getPattern())
 {
     setWantsKeyboardFocus (true);
     setOpaque (true);
-    pattern.addChangeListener (this);
+    pattern->addChangeListener (this);
     engine.addChangeListener (this);
     startTimerHz (60);
 }
@@ -54,7 +54,7 @@ PatternEditor::~PatternEditor()
 {
     stopAudition();
     engine.removeChangeListener (this);
-    pattern.removeChangeListener (this);
+    pattern->removeChangeListener (this);
 }
 
 //==============================================================================
@@ -110,6 +110,18 @@ int PatternEditor::getCentreRow() const
 //==============================================================================
 void PatternEditor::timerCallback()
 {
+    // Pattern change (selected while stopped, or a queued one has started)
+    if (auto* current = &engine.getPattern(); current != pattern)
+    {
+        pattern->removeChangeListener (this);
+        pattern = current;
+        pattern->addChangeListener (this);
+        repaint();
+
+        if (onStateChange)
+            onStateChange();
+    }
+
     const auto playRow = engine.getPlayingRow();
 
     if (playRow != lastPlayingRow)
@@ -127,9 +139,9 @@ void PatternEditor::timerCallback()
             onStateChange();
     }
 
-    if (cursorRow >= pattern.getLength())
+    if (cursorRow >= pattern->getLength())
     {
-        cursorRow = pattern.getLength() - 1;
+        cursorRow = pattern->getLength() - 1;
         repaint();
     }
 
@@ -137,7 +149,7 @@ void PatternEditor::timerCallback()
     if (dragStartRow >= 0 && dragAutoScroll != 0 && ++autoScrollTicks >= 3)
     {
         autoScrollTicks = 0;
-        dragCentreRow = juce::jlimit (0, pattern.getLength() - 1, dragCentreRow + dragAutoScroll);
+        dragCentreRow = juce::jlimit (0, pattern->getLength() - 1, dragCentreRow + dragAutoScroll);
         updateDragSelection (lastDragPos);
         repaint();
     }
@@ -403,7 +415,7 @@ void PatternEditor::paint (juce::Graphics& g)
     const int visibleRows = body.getHeight() / rowHeight + 1;
     const int centreIndex = (body.getHeight() / rowHeight) / 2;
     const int centreRow = getCentreRow();
-    const int length = pattern.getLength();
+    const int length = pattern->getLength();
     const int playRow = engine.getPlayingRow();
     const int rowsPerBeat = 4;
     const auto& columns = getColumns();
@@ -480,7 +492,7 @@ void PatternEditor::paint (juce::Graphics& g)
         }
 
         for (int t = firstVisibleTrack; t < lastTrack; ++t)
-            drawCell (g, pattern.getStep (t, row), t, y, muted[(size_t) t]);
+            drawCell (g, pattern->getStep (t, row), t, y, muted[(size_t) t]);
     }
 
     // Column separators
@@ -496,7 +508,7 @@ void PatternEditor::paint (juce::Graphics& g)
 //==============================================================================
 void PatternEditor::moveCursor (int delta)
 {
-    const int length = pattern.getLength();
+    const int length = pattern->getLength();
     cursorRow = ((cursorRow + delta) % length + length) % length;
     repaint();
 }
@@ -703,8 +715,8 @@ void PatternEditor::insertRow()
     if (! editMode)
         return;
 
-    for (int r = pattern.getLength() - 1; r > cursorRow; --r)
-        pattern.setStep (cursorTrack, r, pattern.getStep (cursorTrack, r - 1));
+    for (int r = pattern->getLength() - 1; r > cursorRow; --r)
+        pattern->setStep (cursorTrack, r, pattern->getStep (cursorTrack, r - 1));
 
     setCursorStep ({});
 }
@@ -714,12 +726,12 @@ void PatternEditor::deleteRow()
     if (! editMode)
         return;
 
-    const int length = pattern.getLength();
+    const int length = pattern->getLength();
 
     for (int r = cursorRow; r < length - 1; ++r)
-        pattern.setStep (cursorTrack, r, pattern.getStep (cursorTrack, r + 1));
+        pattern->setStep (cursorTrack, r, pattern->getStep (cursorTrack, r + 1));
 
-    pattern.setStep (cursorTrack, length - 1, {});
+    pattern->setStep (cursorTrack, length - 1, {});
 }
 
 void PatternEditor::transpose (int semitones)
@@ -784,7 +796,7 @@ void PatternEditor::extendSelection (int deltaRows, int deltaTracks)
         anchorTrack = endTrack = cursorTrack;
     }
 
-    endRow = juce::jlimit (0, pattern.getLength() - 1, endRow + deltaRows);
+    endRow = juce::jlimit (0, pattern->getLength() - 1, endRow + deltaRows);
     endTrack = juce::jlimit (0, numTracks - 1, endTrack + deltaTracks);
     cursorRow = endRow;
 
@@ -800,7 +812,7 @@ void PatternEditor::extendSelection (int deltaRows, int deltaTracks)
 void PatternEditor::selectAll()
 {
     anchorRow = 0;
-    endRow = pattern.getLength() - 1;
+    endRow = pattern->getLength() - 1;
     anchorTrack = 0;
     endTrack = numTracks - 1;
     repaint();
@@ -817,7 +829,7 @@ void PatternEditor::copySelection()
         juce::StringArray cells;
 
         for (int t = tracks.getStart(); t < tracks.getEnd(); ++t)
-            cells.add (juce::String::toHexString ((juce::int64) pattern.getStep (t, r).pack()).paddedLeft ('0', 16));
+            cells.add (juce::String::toHexString ((juce::int64) pattern->getStep (t, r).pack()).paddedLeft ('0', 16));
 
         text << cells.joinIntoString (" ") << "\n";
     }
@@ -838,7 +850,7 @@ void PatternEditor::clearSelectionContents()
 
     for (int t = tracks.getStart(); t < tracks.getEnd(); ++t)
         for (int r = rows.getStart(); r < rows.getEnd(); ++r)
-            pattern.setStep (t, r, {});
+            pattern->setStep (t, r, {});
 }
 
 void PatternEditor::paste()
@@ -851,7 +863,7 @@ void PatternEditor::paste()
     // Paste at the top-left of the selection (or the cursor), overwriting
     const int startRow = hasSelection() ? getSelectedRows().getStart() : cursorRow;
     const int startTrack = hasSelection() ? getSelectedTracks().getStart() : cursorTrack;
-    const int length = pattern.getLength();
+    const int length = pattern->getLength();
     int rowsPasted = 0, widest = 0;
 
     for (int i = 1; i < lines.size() && startRow + rowsPasted < length; ++i)
@@ -864,7 +876,7 @@ void PatternEditor::paste()
 
         for (int c = 0; c < cells.size() && startTrack + c < numTracks; ++c)
             if (cells[c].containsOnly ("0123456789abcdefABCDEF"))
-                pattern.setStep (startTrack + c, startRow + rowsPasted, Step::unpack ((uint64_t) cells[c].getHexValue64()));
+                pattern->setStep (startTrack + c, startRow + rowsPasted, Step::unpack ((uint64_t) cells[c].getHexValue64()));
 
         widest = juce::jmax (widest, juce::jmin (cells.size(), numTracks - startTrack));
         ++rowsPasted;
@@ -891,7 +903,7 @@ void PatternEditor::fillSelection (int every)
     const auto tracks = getSelectedTracks();
 
     if (! hasSelection())
-        rows = { cursorRow, pattern.getLength() };
+        rows = { cursorRow, pattern->getLength() };
 
     // A C-3 (MIDI 60) at full velocity on every N-th row from the top of the
     // selection; the rows in between are cleared.
@@ -901,7 +913,7 @@ void PatternEditor::fillSelection (int every)
 
     for (int t = tracks.getStart(); t < tracks.getEnd(); ++t)
         for (int r = rows.getStart(); r < rows.getEnd(); ++r)
-            pattern.setStep (t, r, (r - rows.getStart()) % every == 0 ? hit : Step {});
+            pattern->setStep (t, r, (r - rows.getStart()) % every == 0 ? hit : Step {});
 
     if (! hasSelection())
     {
@@ -1016,7 +1028,7 @@ bool PatternEditor::keyPressed (const juce::KeyPress& key)
     if (code == juce::KeyPress::pageUpKey)           { if (canMoveRows) moveCursor (-16); return true; }
     if (code == juce::KeyPress::pageDownKey)         { if (canMoveRows) moveCursor (16);  return true; }
     if (code == juce::KeyPress::homeKey)             { cursorRow = 0; repaint(); return true; }
-    if (code == juce::KeyPress::endKey)              { cursorRow = pattern.getLength() - 1; repaint(); return true; }
+    if (code == juce::KeyPress::endKey)              { cursorRow = pattern->getLength() - 1; repaint(); return true; }
     if (code == juce::KeyPress::leftKey)             { moveColumn (-1); return true; }
     if (code == juce::KeyPress::rightKey)            { moveColumn (1);  return true; }
 
@@ -1148,7 +1160,7 @@ void PatternEditor::mouseDown (const juce::MouseEvent& e)
     }
 
     const int row = rowAtY (e.y, getCentreRow());
-    const bool rowValid = juce::isPositiveAndBelow (row, pattern.getLength());
+    const bool rowValid = juce::isPositiveAndBelow (row, pattern->getLength());
 
     if (e.mods.isPopupMenu())
     {
@@ -1208,7 +1220,7 @@ void PatternEditor::mouseDown (const juce::MouseEvent& e)
 
 void PatternEditor::updateDragSelection (juce::Point<int> pos)
 {
-    const int row = juce::jlimit (0, pattern.getLength() - 1, rowAtY (pos.y, dragCentreRow));
+    const int row = juce::jlimit (0, pattern->getLength() - 1, rowAtY (pos.y, dragCentreRow));
     int track = trackAtX (pos.x);
 
     if (track < 0)

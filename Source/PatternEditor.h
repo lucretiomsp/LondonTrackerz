@@ -81,7 +81,7 @@ private:
     static constexpr int numTracks = Pattern::numTracks;
 
     TrackerEngine& engine;
-    Pattern& pattern;
+    Pattern* pattern;   // the engine's current pattern (followed in timerCallback)
 
     int cursorRow = 0, cursorColumn = 0, cursorTrack = 0;
     int firstVisibleTrack = 0;
@@ -149,8 +149,8 @@ private:
     void moveCursor (int deltaRows);
     void moveColumn (int delta);
     void advance();
-    Step getCursorStep() const                      { return pattern.getStep (cursorTrack, cursorRow); }
-    void setCursorStep (const Step& s)              { pattern.setStep (cursorTrack, cursorRow, s); }
+    Step getCursorStep() const                      { return pattern->getStep (cursorTrack, cursorRow); }
+    void setCursorStep (const Step& s)              { pattern->setStep (cursorTrack, cursorRow, s); }
     void enterNote (int note, int keyCode);
     void enterSliceKey (int note, int keyCode);
     void enterNoteOff();
