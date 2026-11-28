@@ -160,14 +160,15 @@ void TrackerSequencerPlugin::scheduleRow (const Pattern& pat, int row, double po
                 break;
 
             case Fx::controlChange:
-                // Roll CC (default 30 = "C1E vv"): vv hits evenly over the row, the first being the row's note.
-                // Not tied to the 6-tick grid, so 02 = 1/32, 03 = triplets, 04 = 1/64 (at 4 rows per beat)
-                if (f.index == roll && f.value > 1)
+                // Roll CC (default 30 = "C1E vv"): a roll at vv hits per *beat*, starting with the row's note
+                // and repeating through the row. Not tied to the 6-tick grid; at 4 rows per beat
+                // 08 = 1/32, 0C = 1/32 triplets, 10 = 1/64. Values up to rows-per-beat give just the note.
+                if (f.index == roll && f.value > 0)
                 {
-                    const int hits = std::min<int> (f.value, maxRollHits);
+                    const auto interval = samplesPerRow * rowsPerBeat.load() / f.value;
 
-                    for (int k = 1; k < hits; ++k)
-                        schedule ({ pos + k * samplesPerRow / hits, Event::noteOn, rowNote, retrigVelocity, 0 });
+                    for (int k = 1; k < maxRollHits && k * interval < samplesPerRow - 0.5; ++k)
+                        schedule ({ pos + k * interval, Event::noteOn, rowNote, retrigVelocity, 0 });
                 }
                 break;
 

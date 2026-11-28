@@ -46,7 +46,7 @@ public:
     void setStartRow (int row) noexcept             { startRow.store (std::max (0, row)); }
 
     /** Roll CC: a "C xx vv" with xx = this CC isn't sent; it rolls the row's note instead,
-        vv hits spread evenly over the row (00/01 = no roll, max maxRollHits). Per row only. */
+        repeating it at vv hits per beat through the row (max maxRollHits per row). Per row only. */
     static constexpr int defaultRollCC = 30;
     static constexpr int maxRollHits = 32;
     void setRollCC (int cc) noexcept                { rollCC.store (juce::jlimit (0, 119, cc)); }
@@ -113,7 +113,7 @@ private:
     std::atomic<Pattern*> pattern { nullptr };
     std::atomic<int> trackIndex { 0 };
     std::atomic<bool> deferOnAllNotesOff { false };
-    std::atomic<double> bpm { 125.0 };
+    std::atomic<double> bpm { 136.0 };
     std::atomic<int> rowsPerBeat { 4 };
     std::atomic<int> startRow { 0 };
     std::atomic<int> rollCC { defaultRollCC };

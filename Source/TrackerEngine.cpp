@@ -46,7 +46,7 @@ TrackerEngine::TrackerEngine()
         loadSample (i, defaultSample);
     }
 
-    setBpm (125.0);   // the ProTracker default
+    setBpm (136.0);   // LondonTracker default tempo
     updateOutputRouting();
     edit->getTransport().ensureContextAllocated();
 }

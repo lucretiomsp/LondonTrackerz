@@ -42,7 +42,7 @@ private:
                      trackButton { "TRACK" }, midiOutButton { "MIDI OUT" }, instrumentButton { "VST" },
                      fxButton { "FX" }, helpButton { "HELP" };
 
-    ValueBox bpmBox      { "BPM",      20, 999, 125, 1, 10 };
+    ValueBox bpmBox      { "BPM",      20, 999, 136, 1, 10 };
     ValueBox lengthBox   { "LENGTH",    1, Pattern::maxLength, Pattern::defaultLength, 1, 16 };
     ValueBox octaveBox   { "OCTAVE",    0, 8, 3, 1, 1 };
     ValueBox stepBox     { "EDITSTEP",  0, 16, 1, 1, 4 };

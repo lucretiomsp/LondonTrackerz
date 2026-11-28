@@ -983,7 +983,7 @@ bool PatternEditor::keyPressed (const juce::KeyPress& key)
     if (cmd && code == 'V')    { paste();         return true; }
     if (cmd && code == 'A')    { selectAll();     return true; }
 
-    if (shift && ! cmd && ! playing)
+    if (shift && ! cmd && (! playing || editMode))
     {
         if (code == juce::KeyPress::upKey)        { extendSelection (-1, 0);  return true; }
         if (code == juce::KeyPress::downKey)      { extendSelection (1, 0);   return true; }
@@ -1009,10 +1009,12 @@ bool PatternEditor::keyPressed (const juce::KeyPress& key)
     // --- navigation
     if (cmd && code == juce::KeyPress::upKey)        { transpose (shift ? 12 : 1);   return true; }
     if (cmd && code == juce::KeyPress::downKey)      { transpose (shift ? -12 : -1); return true; }
-    if (code == juce::KeyPress::upKey)               { if (! playing) moveCursor (-1);  return true; }
-    if (code == juce::KeyPress::downKey)             { if (! playing) moveCursor (1);   return true; }
-    if (code == juce::KeyPress::pageUpKey)           { if (! playing) moveCursor (-16); return true; }
-    if (code == juce::KeyPress::pageDownKey)         { if (! playing) moveCursor (16);  return true; }
+    // Rows are free to move when stopped, and in edit (rec) mode even while playing
+    const bool canMoveRows = ! playing || editMode;
+    if (code == juce::KeyPress::upKey)               { if (canMoveRows) moveCursor (-1);  return true; }
+    if (code == juce::KeyPress::downKey)             { if (canMoveRows) moveCursor (1);   return true; }
+    if (code == juce::KeyPress::pageUpKey)           { if (canMoveRows) moveCursor (-16); return true; }
+    if (code == juce::KeyPress::pageDownKey)         { if (canMoveRows) moveCursor (16);  return true; }
     if (code == juce::KeyPress::homeKey)             { cursorRow = 0; repaint(); return true; }
     if (code == juce::KeyPress::endKey)              { cursorRow = pattern.getLength() - 1; repaint(); return true; }
     if (code == juce::KeyPress::leftKey)             { moveColumn (-1); return true; }
@@ -1297,7 +1299,7 @@ void PatternEditor::mouseWheelMove (const juce::MouseEvent& e, const juce::Mouse
         return;
     }
 
-    if (! engine.isPlaying() && w.deltaY != 0.0f)
+    if ((! engine.isPlaying() || editMode) && w.deltaY != 0.0f)
         moveCursor (w.deltaY > 0 ? -1 : 1);
 }
 
