@@ -53,6 +53,7 @@ PatternEditor::PatternEditor (TrackerEngine& e)
 PatternEditor::~PatternEditor()
 {
     stopAudition();
+    midiAllNotesOff();
     engine.removeChangeListener (this);
     pattern->removeChangeListener (this);
 }
@@ -242,7 +243,7 @@ void PatternEditor::showPluginUIs (int track)
     m.addSectionHeader ("TRACK " + juce::String (track + 1).paddedLeft ('0', 2) + " PLUGIN WINDOWS");
 
     if (instrument != nullptr)
-        m.addItem ("VST: " + instrument->getName(), [this, track] { engine.showInstrumentEditor (track); });
+        m.addItem ("Instrument: " + instrument->getName(), [this, track] { engine.showInstrumentEditor (track); });
 
     for (int slot : slots)
         m.addItem ("FX " + juce::String (slot + 1) + ": " + engine.getEffect (track, slot)->getName()
@@ -591,8 +592,15 @@ void PatternEditor::enterSliceKey (int note, int keyCode)
         return;
 
     auto s = getCursorStep();
-    s.note = TrackerEngine::rootNote;
+    setSliceSelect (s, slice);
     s.velocity = defaultVelocity;
+    setCursorStep (s);
+    advance();
+}
+
+void PatternEditor::setSliceSelect (Step& s, int slice) const
+{
+    s.note = TrackerEngine::rootNote;
 
     // Reuse an existing slice-select slot, else the first free one, else FX1
     const auto cc = (uint8_t) engine.getSliceCC (cursorTrack);
@@ -610,8 +618,83 @@ void PatternEditor::enterSliceKey (int note, int keyCode)
         target = &s.fx[0];
 
     *target = { Fx::controlChange, cc, (uint8_t) slice };
+}
+
+//==============================================================================
+void PatternEditor::midiNoteOn (int note, int velocity, bool writeToPattern)
+{
+    note = juce::jlimit (0, 127, note);
+    const auto vel = (uint8_t) juce::jlimit (1, 127, useMidiVelocity ? velocity : (int) defaultVelocity);
+
+    midiNoteOff (note);   // same key again without a note off in between: retrigger
+
+    auto s = getCursorStep();   // keep the row's FX
+    HeldMidiNote held { note, cursorTrack, note, false };
+
+    if (engine.isSliceKeys (cursorTrack))
+    {
+        const int slice = note - TrackerEngine::rootNote;
+
+        if (slice < 0 || slice > 0x7f)
+            return;
+
+        // One root note plays the slice: a new slice cuts the previous one on this track
+        for (auto it = heldMidiNotes.begin(); it != heldMidiNotes.end();)
+        {
+            if (it->slice && it->track == cursorTrack)
+            {
+                engine.auditionSlice (it->track, 0, false);
+                it = heldMidiNotes.erase (it);
+            }
+            else
+            {
+                ++it;
+            }
+        }
+
+        engine.auditionSlice (cursorTrack, slice, true);
+        held.sounding = TrackerEngine::rootNote;
+        held.slice = true;
+        setSliceSelect (s, slice);
+    }
+    else
+    {
+        engine.auditionNoteOn (cursorTrack, note, vel);
+        s.note = note;
+    }
+
+    heldMidiNotes.push_back (held);
+
+    if (! (editMode && writeToPattern))
+        return;
+
+    s.velocity = vel;
     setCursorStep (s);
     advance();
+}
+
+void PatternEditor::midiNoteOff (int note)
+{
+    for (auto it = heldMidiNotes.begin(); it != heldMidiNotes.end();)
+    {
+        if (it->key == note)
+        {
+            if (it->slice)  engine.auditionSlice (it->track, 0, false);
+            else            engine.auditionNoteOff (it->track, it->sounding);
+
+            it = heldMidiNotes.erase (it);
+        }
+        else
+        {
+            ++it;
+        }
+    }
+}
+
+void PatternEditor::midiAllNotesOff()
+{
+    while (! heldMidiNotes.empty())
+        midiNoteOff (heldMidiNotes.front().key);
 }
 
 void PatternEditor::enterNoteOff()

@@ -6,6 +6,7 @@
 #include "Widgets.h"
 #include "HelpWindow.h"
 #include "PatternBankBar.h"
+#include "MidiInputHandler.h"
 
 namespace lt
 {
@@ -25,6 +26,8 @@ public:
     /** Swap the pattern view for the SLICE screen (and back). */
     void showSliceScreen (bool);
     SliceEditor& getSliceEditor() noexcept          { return sliceEditor; }
+    PatternEditor& getPatternEditor() noexcept      { return patternEditor; }
+    MidiInputHandler& getMidiInput() noexcept       { return midiInput; }
 
     /** Show (or bring to front) the help window. */
     void showHelp();
@@ -40,7 +43,7 @@ private:
     juce::TextButton playButton { "PLAY" }, playRowButton { "PLAY ROW" }, stopButton { "STOP" },
                      editButton { "EDIT" }, clearButton { "CLEAR" },
                      loadButton { "LOAD SAMPLE" }, sliceButton { "SLICE" }, audioButton { "AUDIO/MIDI" },
-                     trackButton { "TRACK" }, midiOutButton { "MIDI OUT" }, instrumentButton { "VST" },
+                     trackButton { "TRACK" }, midiOutButton { "MIDI OUT" }, midiInButton { "MIDI IN" }, instrumentButton { "INSTR" },
                      fxButton { "FX" }, helpButton { "HELP" };
 
     ValueBox bpmBox      { "BPM",      20, 999, 136, 1, 10 };
@@ -56,6 +59,7 @@ private:
     SliceEditor sliceEditor;
     std::shared_ptr<juce::FileChooser> chooser;
     std::unique_ptr<HelpWindow> helpWindow;
+    MidiInputHandler midiInput;   // after the editors: its callbacks use them
 
     juce::Rectangle<int> titleArea, footerArea, versionArea;
 
@@ -68,6 +72,7 @@ private:
     void browseForSample (int track);
     void showTrackMenu (int track);
     void showMidiOutMenu();
+    void showMidiInMenu();
     void showInstrumentMenu (int track);
     void addInstrumentItems (juce::PopupMenu&, int track);
     void loadInstrument (int track, const juce::PluginDescription&);

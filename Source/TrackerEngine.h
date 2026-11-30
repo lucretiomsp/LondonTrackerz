@@ -25,7 +25,8 @@ namespace lt
 
     Listeners (ChangeBroadcaster) are told when samples, slices or channel settings change.
 */
-class TrackerEngine  : public juce::ChangeBroadcaster
+class TrackerEngine  : public juce::ChangeBroadcaster,
+                       private juce::Timer
 {
 public:
     static constexpr int numChannels = Pattern::numTracks;
@@ -158,6 +159,10 @@ public:
     /** Opens the plugin manager / scanner window. */
     void showPluginList();
 
+    /** Called (on the message thread) when a loaded plugin reports an error after loading:
+        a Cmajor patch that fails to compile, at first or after its files are edited. */
+    std::function<void (const juce::String&)> onPluginError;
+
     //==============================================================================
     // MIDI output port (shared by all channels in MIDI OUT mode)
     struct MidiPort { juce::String id, name; };
@@ -199,6 +204,9 @@ private:
     std::unique_ptr<te::Edit> edit;
     std::array<Channel, numChannels> channels;
     juce::String midiOutputId;
+    std::map<te::Plugin*, juce::String> pluginErrors;   // last error seen per loaded Cmajor patch
+
+    void timerCallback() override;                      // watches Cmajor patches' (re)builds
 
     Channel& ch (int i)                             { return channels[(size_t) juce::jlimit (0, numChannels - 1, i)]; }
     void updateOutputRouting();

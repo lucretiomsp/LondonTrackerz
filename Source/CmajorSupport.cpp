@@ -1,7 +1,9 @@
 #include "CmajorSupport.h"
 
 #if TRACKTION_ENABLE_CMAJOR
- #include "cmajor/COM/cmaj_Library.h"
+ JUCE_BEGIN_IGNORE_DEPRECATION_WARNINGS
+ #include "cmajor/helpers/cmaj_JUCEPlugin.h"
+ JUCE_END_IGNORE_DEPRECATION_WARNINGS
 #endif
 
 namespace lt::cmajor
@@ -39,17 +41,26 @@ bool initialise()
         if (f.existsAsFile() && ::cmaj::Library::initialise (f.getFullPathName().toStdString()))
         {
             loadedRuntime = f;
-            DBG ("Cmajor " << getVersion() << " loaded from " << f.getFullPathName());
+            juce::Logger::writeToLog ("Cmajor " + getVersion() + " runtime: " + f.getFullPathName());
             return true;
         }
     }
 
-    DBG ("Cmajor runtime (libCmajPerformer.dylib) not found - Cmajor patches disabled");
+    juce::Logger::writeToLog ("Cmajor runtime (libCmajPerformer.dylib) not found - Cmajor patches disabled");
     return false;
 }
 
 bool isAvailable()              { return ::cmaj::Library::getSharedLibraryPtr() != nullptr; }
 juce::String getVersion()       { return isAvailable() ? juce::String (::cmaj::Library::getVersion()) : juce::String(); }
+
+bool isPlayable (te::Plugin& p)
+{
+    if (auto ext = dynamic_cast<te::ExternalPlugin*> (&p))
+        if (auto jit = dynamic_cast<::cmaj::plugin::SinglePatchJITPlugin*> (ext->getAudioPluginInstance()))
+            return jit->patch != nullptr && jit->patch->isPlayable();
+
+    return true;
+}
 
 #else
 
@@ -57,10 +68,28 @@ bool isCompiledIn()             { return false; }
 bool initialise()               { return false; }
 bool isAvailable()              { return false; }
 juce::String getVersion()       { return {}; }
+bool isPlayable (te::Plugin&)   { return true; }
 
 #endif
 
 juce::File getRuntimeFile()     { return loadedRuntime; }
+
+bool waitUntilPlayable (te::Plugin& p, int timeoutMs)
+{
+    const auto end = juce::Time::getMillisecondCounter() + (juce::uint32) timeoutMs;
+
+    while (! isPlayable (p))
+    {
+        if (juce::Time::getMillisecondCounter() > end || te::getCmajorPatchCompileError (p).isNotEmpty())
+            return false;
+
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (20);
+    }
+
+    // let Tracktion pick up the built patch's buses/parameters (onPatchChange -> reinitialise)
+    juce::MessageManager::getInstance()->runDispatchLoopUntil (100);
+    return true;
+}
 
 bool isPatch (const juce::PluginDescription& d)
 {

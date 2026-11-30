@@ -54,10 +54,14 @@ TrackerEngine::TrackerEngine()
     setBpm (136.0);   // LondonTracker default tempo
     updateOutputRouting();
     edit->getTransport().ensureContextAllocated();
+
+    if (cmajor::isAvailable())
+        startTimer (500);
 }
 
 TrackerEngine::~TrackerEngine()
 {
+    stopTimer();
     edit->getTransport().stop (false, true);
 
     for (auto& c : channels)
@@ -465,6 +469,33 @@ void TrackerEngine::showEffectEditor (int channel, int slot)
     showPluginEditor (getEffect (channel, slot));
 }
 
+void TrackerEngine::timerCallback()
+{
+    std::map<te::Plugin*, juce::String> errors;
+
+    auto check = [&] (te::ExternalPlugin* p)
+    {
+        if (p == nullptr || ! cmajor::isPatch (p->desc))
+            return;
+
+        const auto error = te::getCmajorPatchCompileError (*p);
+        errors[p] = error;
+
+        if (error.isNotEmpty() && pluginErrors[p] != error && onPluginError != nullptr)
+            onPluginError (p->getName() + ": " + error);
+    };
+
+    for (auto& c : channels)
+    {
+        check (c.instrument.get());
+
+        for (auto& fx : c.effects)
+            check (fx.get());
+    }
+
+    pluginErrors = std::move (errors);
+}
+
 void TrackerEngine::showPluginList()
 {
     auto& pm = engine.getPluginManager();
@@ -689,6 +720,14 @@ bool TrackerEngine::renderToFile (const juce::File& file, double seconds)
 
         if (c.mode != Mode::midiOut)
             tracksToDo.setBit (allTracks.indexOf (c.track));
+
+        // Cmajor patches JIT-compile in the background after loading and are silent until built
+        if (c.instrument != nullptr && ! cmajor::waitUntilPlayable (*c.instrument))
+            DBG ("Cmajor patch not built in time: " << c.instrument->getName());
+
+        for (auto& fx : c.effects)
+            if (fx != nullptr && ! cmajor::waitUntilPlayable (*fx))
+                DBG ("Cmajor patch not built in time: " << fx->getName());
     }
 
     return te::Renderer::renderToFile ("Render", file, *edit,

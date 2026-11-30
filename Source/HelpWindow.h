@@ -86,8 +86,9 @@ inline juce::String getHelpPageText()
          "                     audio file onto the window (goes into the current track)\n"
          "  MIDI out           sends the track to the MIDI OUT port (choose it with the\n"
          "                     MIDI OUT button); MIDI channel 1-16 per track\n"
-         "  VST                a VST3 / AU instrument per track - VST button: load, open\n"
-         "                     editor, remove;  'Scan for plugins...' finds new ones\n"
+         "  Instrument         a VST3 / AU / Cmajor instrument per track - INSTR button:\n"
+         "                     load, open editor, remove;  'Scan for plugins...' finds new\n"
+         "                     ones (header shows VST / CMJ)\n"
          "  FX                 up to " << TrackerEngine::maxEffects << " insert effects after the instrument\n"
          "                     (load / editor / bypass / remove; bypassed in MIDI out mode)\n"
          "  Slice keys mode    C-3 = slice 00, C#3 = slice 01 ... (SK in the header)\n"
@@ -109,6 +110,11 @@ inline juce::String getHelpPageText()
          "\n"
          "OTHER\n"
          "  AUDIO/MIDI         audio device and MIDI settings\n"
+         "  MIDI IN            MIDI keyboard for note entry: all inputs (default), one\n"
+         "                     device or none. Notes play on the current track as played\n"
+         "                     (no octave offset, chords sound) and, in EDIT, are written\n"
+         "                     at the cursor with the played velocity (or VELOCITY box).\n"
+         "                     Slice keys tracks: C-3 = slice 00. Remembered between runs.\n"
          "  HELP / Cmd+/       this help (ESC closes it)\n";
 
     return t;

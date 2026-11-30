@@ -32,6 +32,13 @@ namespace lt::cmajor
 
     bool isPatch (const juce::PluginDescription&);
 
+    /** Patches JIT-compile in the background after loading, and are silent until that's done.
+        True if the plugin isn't a Cmajor patch, or its patch is built and ready to play. */
+    bool isPlayable (te::Plugin&);
+
+    /** Runs the message loop until isPlayable() (false on timeout or a compile error). For offline renders / tests. */
+    bool waitUntilPlayable (te::Plugin&, int timeoutMs = 30000);
+
     /** Adds/updates the patches found in the default Cmajor folders in the known-plugin list.
         Patch scanning only reads the manifests, so this is quick. Returns the number found. */
     int scanDefaultLocations (te::PluginManager&);

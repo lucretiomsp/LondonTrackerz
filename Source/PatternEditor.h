@@ -45,6 +45,20 @@ public:
 
     void togglePlay (bool fromCursor);
 
+    //==============================================================================
+    /** MIDI keyboard input (message thread). The note is used as played (no octave offset);
+        it sounds on the cursor's track and, in edit mode, is written at the cursor like a
+        typed note. Held notes sound polyphonically until their note off. Slice keys tracks:
+        C-3 = slice 00, C#3 = 01... (notes below C-3 are ignored).
+        writeToPattern = false only auditions (e.g. while the SLICE screen is up). */
+    void midiNoteOn (int note, int velocity, bool writeToPattern = true);
+    void midiNoteOff (int note);
+    void midiAllNotesOff();
+
+    /** Write the played velocity (true, default) or the VELOCITY box value. */
+    bool isUsingMidiVelocity() const noexcept       { return useMidiVelocity; }
+    void setUsingMidiVelocity (bool b) noexcept     { useMidiVelocity = b; }
+
     /** Called when octave / edit mode / play state / current track change. */
     std::function<void()> onStateChange;
 
@@ -92,6 +106,11 @@ private:
 
     int auditionNote = -1, auditionKeyCode = 0, auditionTrack = 0;
     int auditionSlice = -1;   // slice keys mode: slice being auditioned (auditionNote is then the root note)
+
+    // MIDI keyboard: notes held on the controller, and what each one is sounding where
+    struct HeldMidiNote { int key, track, sounding; bool slice; };
+    std::vector<HeldMidiNote> heldMidiNotes;
+    bool useMidiVelocity = true;
 
     // Selection: a block of whole steps (rows x tracks), inclusive. anchorRow < 0 = none.
     int anchorRow = -1, anchorTrack = 0, endRow = -1, endTrack = 0;
@@ -153,6 +172,7 @@ private:
     void setCursorStep (const Step& s)              { pattern->setStep (cursorTrack, cursorRow, s); }
     void enterNote (int note, int keyCode);
     void enterSliceKey (int note, int keyCode);
+    void setSliceSelect (Step&, int slice) const;   // root note + "Cnn xx" slice select FX
     void enterNoteOff();
     void enterHexDigit (const Column&, int digit);
     void enterFxCommand (const Column&, uint8_t command);

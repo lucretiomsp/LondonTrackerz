@@ -11,6 +11,7 @@
       LondonTracker --miditest <out.txt>    MIDI OUT end to end through a virtual CoreMIDI port (live playback)
       LondonTracker --banktest <out.txt>    pattern banks: queued switches land at the pattern end (live playback) + <out.png>
       LondonTracker --slicekeystest <out.png>  slice keys mode: typed keys -> C-3 + C14 xx
+      LondonTracker --midiintest <out.txt>  MIDI IN note entry through the IAC loopback
       LondonTracker --plugintest <plugin.vst3> <out.wav>
                                             VST3/AU instrument on tracks 1-3, offline render, checks it isn't silent
       LondonTracker --fxtest <instrument.vst3> <effect.vst3> <out.wav>
@@ -245,7 +246,16 @@ inline bool runPluginTest (TrackerEngine& engine, const juce::File& pluginFile, 
             return false;
     }
 
-    if (! engine.renderToFile (outWav, 4.0))
+    const bool rendered = engine.renderToFile (outWav, 4.0);   // (waits for Cmajor patches to build)
+
+    if (auto* p = engine.getInstrument (0))
+        if (auto compileError = te::getCmajorPatchCompileError (*p); compileError.isNotEmpty())
+        {
+            std::cout << "plugintest FAILED: Cmajor patch didn't compile: " << compileError << std::endl;
+            return false;
+        }
+
+    if (! rendered)
     {
         std::cout << "plugintest FAILED: render" << std::endl;
         return false;
@@ -555,6 +565,136 @@ private:
 
         if (input != nullptr)
             input->stop();
+
+        if (onDone)
+            juce::MessageManager::callAsync (onDone);
+    }
+};
+
+//==============================================================================
+/** MIDI IN note entry through the IAC loopback: sends notes into the bus and checks that the
+    UI's MIDI input wrote them at the cursor (track 1: C-3 64 / E-3 32 / G-3 7F on rows 0-2),
+    then a slice keys track (track 2, row 3 - the cursor keeps its row: D-3 -> C-3 + C14 02) and that note on vel 0 counts as off. */
+class MidiInTest  : private juce::Timer
+{
+public:
+    MidiInTest (TrackerEngine& e, juce::File out, std::function<void()> done)
+        : engine (e), outFile (std::move (out)), onDone (std::move (done))
+    {
+        startTimer (500);
+    }
+
+private:
+    TrackerEngine& engine;
+    juce::File outFile;
+    std::function<void()> onDone;
+    std::unique_ptr<MainComponent> ui;
+    std::unique_ptr<juce::MidiOutput> output;
+    int stage = 0, attempts = 0;
+
+    void send (const juce::MidiMessage& m)      { output->sendMessageNow (m); }
+
+    void timerCallback() override
+    {
+        stopTimer();
+
+        if (stage == 0)
+        {
+            juce::String inID, outID;
+
+            for (auto& d : juce::MidiInput::getAvailableDevices())
+                if (d.name.startsWith ("IAC"))
+                {
+                    inID = d.identifier;
+
+                    for (auto& o : juce::MidiOutput::getAvailableDevices())
+                        if (o.name == d.name)
+                            outID = o.identifier;
+
+                    break;
+                }
+
+            if (outID.isEmpty())
+            {
+                if (++attempts < 10)
+                    return startTimer (500);
+
+                return finish ("FAILED: no IAC loopback bus (enable it in Audio MIDI Setup)");
+            }
+
+            for (int t : { 0, 1 })
+                for (int r = 0; r < 8; ++r)
+                    engine.getPattern().setStep (t, r, {});
+
+            engine.setSliceKeys (1, true);
+            ui = std::make_unique<MainComponent> (engine);
+            ui->setSize (1400, 760);
+            ui->getMidiInput().setSelection (inID, false);   // don't touch the user's saved choice
+            ui->getPatternEditor().setEditMode (true);
+
+            output = juce::MidiOutput::openDevice (outID);
+
+            // Note on, note off; vel-0 note on also releases
+            send (juce::MidiMessage::noteOn (1, 60, (juce::uint8) 100));
+            send (juce::MidiMessage::noteOff (1, 60));
+            send (juce::MidiMessage::noteOn (1, 64, (juce::uint8) 50));
+            send (juce::MidiMessage::noteOn (1, 64, (juce::uint8) 0));
+            send (juce::MidiMessage::noteOn (3, 67, (juce::uint8) 127));   // any channel
+            send (juce::MidiMessage::noteOff (3, 67));
+            stage = 1;
+            startTimer (500);
+        }
+        else if (stage == 1)
+        {
+            ui->getPatternEditor().setCursorTrack (1);
+            send (juce::MidiMessage::noteOn (1, 62, (juce::uint8) 90));
+            send (juce::MidiMessage::noteOff (1, 62));
+            send (juce::MidiMessage::noteOn (1, 48, (juce::uint8) 90));    // below C-3: ignored in SK mode
+            send (juce::MidiMessage::noteOff (1, 48));
+            stage = 2;
+            startTimer (500);
+        }
+        else
+        {
+            auto& p = engine.getPattern();
+            juce::String report;
+            bool ok = true;
+
+            auto check = [&] (int track, int row, int note, int vel)
+            {
+                const auto s = p.getStep (track, row);
+                const bool rowOk = s.note == note && (vel < 0 || s.velocity == vel);
+                report << "track " << (track + 1) << " row " << row << ": " << NoteNames::toString (s) << " " << hex2 (s.velocity)
+                       << (rowOk ? "  ok" : "  FAILED") << "\n";
+                ok = ok && rowOk;
+                return s;
+            };
+
+            check (0, 0, 60, 100);
+            check (0, 1, 64, 50);
+            check (0, 2, 67, 127);
+            check (0, 3, Step::empty, -1);
+
+            const auto sk = check (1, 3, TrackerEngine::rootNote, 90);   // cursor kept row 3
+            const auto* f = sk.findFx (Fx::controlChange);
+            const bool fxOk = f != nullptr && f->index == SlicerSamplerPlugin::sliceSelectCC && f->value == 0x02;
+            report << "track 2 row 3 fx: " << (f != nullptr ? "C" + hex2 (f->index) + " " + hex2 (f->value) : juce::String ("(none)"))
+                   << (fxOk ? "  ok" : "  FAILED") << "\n";
+            ok = ok && fxOk;
+            check (1, 4, Step::empty, -1);
+
+            engine.setSliceKeys (1, false);
+            juce::JUCEApplicationBase::getInstance()->setApplicationReturnValue (ok ? 0 : 1);
+            finish ("midiin " + juce::String (ok ? "PASSED" : "FAILED") + "\n" + report);
+        }
+    }
+
+    void finish (const juce::String& text)
+    {
+        outFile.replaceWithText (text);
+        std::cout << text << std::endl;
+        ui = nullptr;
+        output = nullptr;
 
         if (onDone)
             juce::MessageManager::callAsync (onDone);

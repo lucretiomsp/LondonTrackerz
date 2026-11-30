@@ -8,11 +8,12 @@ public:
     const juce::String getApplicationName() override       { return ProjectInfo::projectName; }
     const juce::String getApplicationVersion() override    { return ProjectInfo::versionString; }
     // Single instance, except for the plugin-scanner child process Tracktion launches from this same binary
-    // and the offline UI snapshot self-tests (so they can run while the app is open)
+    // and the offline self-tests (UI snapshots, plugin renders) so they can run while the app is open
     bool moreThanOneInstanceAllowed() override
     {
         const auto cl = getCommandLineParameters();
-        return isPluginScanProcess (cl) || cl.contains ("--snapshot") || cl.contains ("--helpsnapshot");
+        return isPluginScanProcess (cl) || cl.contains ("--snapshot") || cl.contains ("--helpsnapshot")
+                || cl.contains ("--plugintest") || cl.contains ("--fxtest");
     }
 
     static bool isPluginScanProcess (const juce::String& commandLine)
@@ -36,6 +37,7 @@ public:
     void shutdown() override
     {
         midiTest = nullptr;
+        midiInTest = nullptr;
         bankTest = nullptr;
         mainWindow = nullptr;
         trackerEngine = nullptr;
@@ -71,6 +73,7 @@ private:
     std::unique_ptr<lt::TrackerEngine> trackerEngine;
     std::unique_ptr<MainWindow> mainWindow;
     std::unique_ptr<lt::selftest::MidiOutTest> midiTest;
+    std::unique_ptr<lt::selftest::MidiInTest> midiInTest;
     std::unique_ptr<lt::selftest::PatternBankTest> bankTest;
 
     /** Handles the --render / --snapshot / --slicetest / --plugintest / --miditest options (see SelfTests.h). */
@@ -156,6 +159,12 @@ private:
         if (auto i = args.indexOf ("--miditest"); i >= 0)
         {
             midiTest = std::make_unique<lt::selftest::MidiOutTest> (*trackerEngine, argFile (i), [this] { quit(); });
+            return true;
+        }
+
+        if (auto i = args.indexOf ("--midiintest"); i >= 0)
+        {
+            midiInTest = std::make_unique<lt::selftest::MidiInTest> (*trackerEngine, argFile (i), [this] { quit(); });
             return true;
         }
 
