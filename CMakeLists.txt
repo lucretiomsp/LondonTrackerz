@@ -26,6 +26,7 @@ juce_add_gui_app(LondonTracker
     COMPANY_NAME "SoftComputing"
     BUNDLE_ID "com.softcomputing.londontracker"
     MICROPHONE_PERMISSION_ENABLED TRUE
+    DOCUMENT_EXTENSIONS ltproj
     NEEDS_CURL FALSE
     NEEDS_WEB_BROWSER FALSE)
 
@@ -38,7 +39,9 @@ target_sources(LondonTracker PRIVATE
     Source/SlicerSamplerPlugin.cpp
     Source/SliceEditor.cpp
     Source/PatternEditor.cpp
-    Source/MainComponent.cpp)
+    Source/MainComponent.cpp
+    Source/PluginWindow.cpp
+    Source/ProjectFile.cpp)
 
 target_include_directories(LondonTracker PRIVATE Source)
 

@@ -16,6 +16,10 @@
                                             VST3/AU instrument on tracks 1-3, offline render, checks it isn't silent
       LondonTracker --fxtest <instrument.vst3> <effect.vst3> <out.wav>
                                             instrument + insert FX: chain order, and wet render differs from dry (FX bypassed)
+      LondonTracker --projecttest <out.ltproj> [instrument.vst3 [effect.vst3]]
+                                            .ltproj save -> reset -> load round trip: state, sample audio, plugin params, render
+      LondonTracker --cctest <instrument.vst3> <out.png>
+                                            MIDI CC -> plugin parameter mappings: pattern + MIDI IN, project round trip, plugin window
 */
 
 namespace lt::selftest
@@ -418,6 +422,355 @@ inline bool runFxTest (TrackerEngine& engine, const juce::File& instrumentFile, 
 
     const bool ok = orderOk && soundOk;
     std::cout << "fxtest " << (ok ? "PASSED" : "FAILED") << std::endl;
+    return ok;
+}
+
+//==============================================================================
+/** Project save / load round trip. Builds a project that touches everything (patterns in several
+    banks, fx and note-offs, a non-default length, a stereo sample with slices shared by two tracks,
+    channel settings, BPM, the selected pattern, editor settings, and optionally an instrument and
+    insert FX with changed parameters / bypass), renders it, saves it, resets the engine, loads the file and
+    checks that the state, the audio and the render all come back. */
+inline bool runProjectTest (TrackerEngine& engine, const juce::File& projectFile,
+                            const juce::File& instrumentFile, const juce::File& fxFile)
+{
+    bool ok = true;
+
+    auto check = [&ok] (bool cond, const juce::String& what)
+    {
+        std::cout << (cond ? "  ok      " : "  FAILED  ") << what << std::endl;
+        ok = ok && cond;
+    };
+
+    MainComponent mc (engine);
+
+    // --- patterns
+    fillDemoPattern (engine.getPattern (0));
+    fillDemoPattern (engine.getPattern (17));                       // B02
+    engine.getPattern (17).setLength (64);
+    engine.getPattern (17).setStep (7, 63, makeStep (Step::noteOff, 0));
+    engine.getPattern (17).setStep (6, 40, makeStep (Step::empty, 0, {}, { Fx::controlChange, 0x07, 0x22 }));
+    engine.getPattern (127).setLength (5);                          // H16: empty but not the default length
+
+    // --- a stereo 48 kHz sample (via a 24-bit WAV, like a real file) on track 2, shared with track 5
+    {
+        const double sr = 48000.0;
+        juce::AudioBuffer<float> b (2, (int) (sr * 0.5));
+
+        for (int i = 0; i < b.getNumSamples(); ++i)
+        {
+            const double t = i / sr, env = std::exp (-t * 6.0);
+            b.setSample (0, i, (float) (0.6 * env * std::sin (juce::MathConstants<double>::twoPi * 110.0 * t)));
+            b.setSample (1, i, (float) (0.5 * env * std::sin (juce::MathConstants<double>::twoPi * 165.0 * t)));
+        }
+
+        const auto wav = projectFile.getSiblingFile (projectFile.getFileNameWithoutExtension() + "_sample.wav");
+        writeWav (b, sr, wav);
+        check (engine.loadSample (1, wav).isEmpty(), "load test sample");
+        engine.setSlices (1, { 0, 4800, 9600, 20000 });
+        engine.setSample (4, engine.getSampleBuffer (1), engine.getSampleRate (1), engine.getSampleName (1));
+        engine.setSlices (4, { 0, 12000 });
+    }
+
+    // --- channel settings
+    engine.setCrushBits (0, 12);
+    engine.setSliceKeys (1, true);
+    engine.setSliceCC (1, 21);
+    engine.setRollCC (2, 31);
+    engine.setMuted (2, true);
+    engine.setMode (3, TrackerEngine::Mode::midiOut);
+    engine.setMidiChannel (3, 10);
+    engine.setBpm (123.0);
+    engine.selectPattern (17);
+    mc.getPatternEditor().setOctave (5);
+
+    // --- plugins (optional): instrument on track 6, FX in its slot 2 (bypassed), first parameter moved
+    // (how to find the plugin again after the reload, the value it should come back with)
+    std::vector<std::pair<std::function<te::ExternalPlugin*()>, float>> movedParams;
+
+    // The first real parameter (a VST3 bypass parameter follows the FX bypass, not the saved state)
+    auto firstParam = [] (te::ExternalPlugin* p) -> juce::AudioProcessorParameter*
+    {
+        if (auto* instance = p != nullptr ? p->getAudioPluginInstance() : nullptr)
+            for (auto* param : instance->getParameters())
+                if (param != instance->getBypassParameter() && ! param->getName (64).containsIgnoreCase ("bypass"))
+                    return param;
+
+        return nullptr;
+    };
+
+    auto moveFirstParam = [&movedParams, firstParam] (std::function<te::ExternalPlugin*()> find, float value)
+    {
+        if (auto* param = firstParam (find()))
+        {
+            param->setValueNotifyingHost (value);
+            movedParams.push_back ({ find, param->getValue() });
+        }
+    };
+
+    const bool withInstrument = instrumentFile.existsAsFile() || instrumentFile.isDirectory();
+    const bool withFx = fxFile.existsAsFile() || fxFile.isDirectory();
+
+    if (withInstrument)
+    {
+        const auto desc = scanFirstPlugin (engine, instrumentFile, true);
+        check (desc && engine.loadInstrument (5, *desc).isEmpty(), "load instrument on track 6");
+        moveFirstParam ([&engine] { return engine.getInstrument (5); }, 0.37f);
+
+        if (auto* param = firstParam (engine.getInstrument (5)))   // a CC mapping (checked via the state compare)
+            check (engine.addCcMapping (*engine.getInstrument (5), param->getParameterIndex(), 0x4b).isEmpty(), "map CC 4B on the instrument");
+    }
+
+    if (withFx)
+    {
+        // Slot 2 active with a moved parameter, slot 3 bypassed. (A VST3 parameter moved while the
+        // plugin is bypassed only reaches its processor - and so its saved state - once it processes audio.)
+        const auto desc = scanFirstPlugin (engine, fxFile, false);
+        check (desc && engine.loadEffect (5, 1, *desc).isEmpty() && engine.loadEffect (5, 2, *desc).isEmpty(),
+               "load FX into track 6 slots 2 and 3");
+        moveFirstParam ([&engine] { return engine.getEffect (5, 1); }, 0.61f);
+        engine.setEffectBypassed (5, 2, true);
+    }
+
+    // Plugin state blobs aren't always byte-identical after a reload; they're checked through the parameters
+    auto comparable = [] (juce::ValueTree t)
+    {
+        std::function<void (juce::ValueTree&)> strip = [&strip] (juce::ValueTree& node)
+        {
+            node.removeProperty ("state", nullptr);
+            node.removeProperty ("hash", nullptr);   // audio is compared with a tolerance below
+
+            for (auto child : node)
+                strip (child);
+        };
+
+        strip (t);
+        return t.toXmlString();
+    };
+
+    const auto before = comparable (ProjectFile::createState (engine, false));
+    const auto originalAudio = engine.getSampleBuffer (1);
+    const auto renderBefore = projectFile.getSiblingFile (projectFile.getFileNameWithoutExtension() + "_before.wav");
+    const auto renderAfter  = projectFile.getSiblingFile (projectFile.getFileNameWithoutExtension() + "_after.wav");
+    check (engine.renderToFile (renderBefore, 4.0), "render before saving");
+
+    // --- save
+    const auto saveError = mc.writeProjectFile (projectFile);
+    check (saveError.isEmpty(), "save " + projectFile.getFullPathName() + "  (" + juce::File::descriptionOfSizeInBytes (projectFile.getSize()) + ")"
+                                  + (saveError.isNotEmpty() ? "  " + saveError : juce::String()));
+    check (! mc.hasUnsavedChanges(), "nothing unsaved right after saving");
+
+    {
+        juce::ValueTree saved;
+        check (ProjectFile::readFile (projectFile, saved).isEmpty(), "file parses as a project");
+        check (saved.getChildWithName ("Samples").getNumChildren() == 2, "sample pool: pluck + test sample stored once each ("
+                                                                           + juce::String (saved.getChildWithName ("Samples").getNumChildren()) + ")");
+        check (saved.getChildWithName ("Patterns").getNumChildren() == 3, "3 patterns stored (A01, B02, H16)");
+    }
+
+    // --- forget everything, then load
+    engine.resetToDefaults();
+    mc.getPatternEditor().setOctave (3);
+    check (engine.getPattern (0).isEmpty() && engine.getBpm() == 136.0 && engine.getInstrument (5) == nullptr, "reset to defaults");
+    check (mc.hasUnsavedChanges(), "reset counts as a change");
+
+    const auto result = mc.loadProjectFile (projectFile);
+    check (result.error.isEmpty(), "load" + (result.error.isNotEmpty() ? ": " + result.error : juce::String()));
+
+    for (const auto& w : result.warnings)
+        std::cout << "  warning " << w << std::endl;
+
+    const auto after = comparable (ProjectFile::createState (engine, false));
+    check (before == after, "state identical after the round trip");
+
+    if (before != after)
+    {
+        projectFile.getSiblingFile ("projecttest_before.xml").replaceWithText (before);
+        projectFile.getSiblingFile ("projecttest_after.xml").replaceWithText (after);
+        std::cout << "          (diff projecttest_before.xml projecttest_after.xml)" << std::endl;
+    }
+
+    check (! mc.hasUnsavedChanges(), "nothing unsaved right after loading");
+    check (mc.getPatternEditor().getOctave() == 5, "editor settings restored (octave)");
+    check (engine.getSampleBuffer (1) != nullptr && engine.getSampleBuffer (1) == engine.getSampleBuffer (4), "tracks 2 and 5 share one sample buffer");
+
+    if (auto loaded = engine.getSampleBuffer (1); loaded != nullptr && originalAudio != nullptr
+         && loaded->getNumChannels() == originalAudio->getNumChannels() && loaded->getNumSamples() == originalAudio->getNumSamples())
+    {
+        float maxDiff = 0.0f;
+
+        for (int c = 0; c < loaded->getNumChannels(); ++c)
+            for (int i = 0; i < loaded->getNumSamples(); ++i)
+                maxDiff = std::max (maxDiff, std::abs (loaded->getSample (c, i) - originalAudio->getSample (c, i)));
+
+        check (maxDiff < 1.0e-6f, "sample audio matches (max diff " + juce::String (maxDiff, 9) + ")");
+    }
+    else
+    {
+        check (false, "sample audio size matches");
+    }
+
+    for (const auto& [find, savedValue] : movedParams)
+    {
+        auto* p = find();
+        auto* param = firstParam (p);
+        const float value = param != nullptr ? param->getValue() : -1.0f;
+        check (std::abs (value - savedValue) < 1.0e-3f,
+               (p != nullptr ? p->getName() : juce::String ("plugin")) + " parameter \"" + (param != nullptr ? param->getName (64) : juce::String())
+                 + "\" restored (" + juce::String (value, 3)
+                 + ", saved " + juce::String (savedValue, 3) + ")");
+    }
+
+    // --- the render must come out the same
+    check (engine.renderToFile (renderAfter, 4.0), "render after loading");
+
+    auto relativeDiff = [] (const juce::File& fa, const juce::File& fb)
+    {
+        const auto a = readWav (fa), b = readWav (fb);
+        double diff = 0.0, energy = 0.0;
+
+        for (int c = 0; c < std::min (a.getNumChannels(), b.getNumChannels()); ++c)
+            for (int i = 0; i < std::min (a.getNumSamples(), b.getNumSamples()); ++i)
+            {
+                diff += std::pow (a.getSample (c, i) - b.getSample (c, i), 2.0);
+                energy += std::pow (a.getSample (c, i), 2.0);
+            }
+
+        return energy > 0.0 ? diff / energy : 1.0;
+    };
+
+    // Two renders of the same, unchanged project as a reference: the engine may not be bit-exact itself
+    const auto renderAgain = projectFile.getSiblingFile (projectFile.getFileNameWithoutExtension() + "_after2.wav");
+    engine.renderToFile (renderAgain, 4.0);
+    const auto baseline = relativeDiff (renderAfter, renderAgain);
+    const auto roundTrip = relativeDiff (renderBefore, renderAfter);
+
+    check (roundTrip <= baseline * 2.0 + 1.0e-6, "render identical (diff/energy " + juce::String (roundTrip, 9)
+                                                   + ", same project rendered twice " + juce::String (baseline, 9) + ")");
+
+    std::cout << "projecttest " << (ok ? "PASSED" : "FAILED") << std::endl;
+    return ok;
+}
+
+//==============================================================================
+/** MIDI CC -> plugin parameter mappings: reserved CCs refused, pattern "C xx vv" and MIDI IN
+    controllers set the mapped parameters (only on their own track), project round trip,
+    mappings dropped with their plugin, and a snapshot of the plugin window's learn strip. */
+inline bool runCcMapTest (TrackerEngine& engine, const juce::File& instrumentFile, const juce::File& png)
+{
+    bool ok = true;
+
+    auto check = [&ok] (bool cond, const juce::String& what)
+    {
+        std::cout << (cond ? "  ok      " : "  FAILED  ") << what << std::endl;
+        ok = ok && cond;
+    };
+
+    const auto desc = scanFirstPlugin (engine, instrumentFile, true);
+
+    if (! desc || engine.loadInstrument (0, *desc).isNotEmpty())
+    {
+        std::cout << "cctest FAILED: couldn't load an instrument from " << instrumentFile.getFullPathName() << std::endl;
+        return false;
+    }
+
+    MainComponent mc (engine);   // (the engine-side path is what's tested; this sets up the look-and-feel)
+    auto* plugin = engine.getInstrument (0);
+    auto* instance = plugin->getAudioPluginInstance();
+    std::vector<int> mappable;
+
+    for (auto* param : instance->getParameters())
+        if (TrackerEngine::isMappableParameter (*instance, *param) && ! param->getName (64).containsIgnoreCase ("bypass"))
+            mappable.push_back (param->getParameterIndex());
+
+    if (mappable.size() < 2)
+    {
+        std::cout << "cctest FAILED: " << plugin->getName() << " needs 2+ parameters" << std::endl;
+        return false;
+    }
+
+    auto* paramA = instance->getParameters()[mappable[0]];
+    auto* paramB = instance->getParameters()[mappable[1]];
+    std::cout << "plugin: " << plugin->getName() << "   A = \"" << paramA->getName (64) << "\"   B = \"" << paramB->getName (64) << "\"" << std::endl;
+
+    // --- reserved CCs
+    check (engine.addCcMapping (*plugin, mappable[0], engine.getRollCC (0)).isNotEmpty(), "roll CC refused");
+    check (engine.addCcMapping (*plugin, mappable[0], 121).isNotEmpty(), "CC 121 (channel mode) refused");
+
+    // --- map A -> CC 50, B -> CC 51 (then A remapped from 52 to 50: one mapping per parameter)
+    check (engine.addCcMapping (*plugin, mappable[0], 0x52).isEmpty()
+             && engine.addCcMapping (*plugin, mappable[0], 0x50).isEmpty()
+             && engine.addCcMapping (*plugin, mappable[1], 0x51).isEmpty(), "map A -> CC 50, B -> CC 51");
+
+    const auto mappings = engine.getCcMappings (*plugin);
+    check (mappings.size() == 2 && mappings[0].cc == 0x50 && mappings[0].paramIndex == mappable[0]
+             && mappings[1].cc == 0x51, "getCcMappings: 2, sorted, A remapped (" + juce::String ((int) mappings.size()) + ")");
+
+    // --- pattern: track 1 sets A to 7F then 20; track 2 sends C 50 00 later (another track: no effect)
+    auto& pattern = engine.getPattern();
+    pattern.clear();
+    pattern.setStep (0, 0, makeStep (60, 0x7f, { Fx::controlChange, 0x50, 0x7f }));
+    pattern.setStep (0, 4, makeStep (Step::empty, 0, { Fx::controlChange, 0x50, 0x20 }));
+    pattern.setStep (1, 8, makeStep (Step::empty, 0, { Fx::controlChange, 0x50, 0x00 }));
+    paramA->setValue (0.5f);
+    paramB->setValue (0.5f);
+
+    const auto wav = png.getSiblingFile (png.getFileNameWithoutExtension() + ".wav");
+    check (engine.renderToFile (wav, 1.0), "render");
+    check (std::abs (paramA->getValue() - 0x20 / 127.0f) < 0.01f, "pattern C50 20 set A (" + juce::String (paramA->getValue(), 3)
+                                                                      + ", expected " + juce::String (0x20 / 127.0f, 3) + ")");
+    check (std::abs (paramB->getValue() - 0.5f) < 0.01f, "B untouched by the pattern");
+
+    // --- MIDI IN: CC 51 = 7F reaches B on the next block; an unmapped CC does nothing
+    engine.handleLiveCC (0x51, 0x7f);
+    engine.handleLiveCC (0x33, 0x7f);
+    pattern.clear();
+    check (engine.renderToFile (wav, 0.2), "render (empty pattern)");
+    check (std::abs (paramB->getValue() - 1.0f) < 0.01f, "MIDI IN CC 51 7F set B (" + juce::String (paramB->getValue(), 3) + ")");
+
+    // --- project round trip
+    const auto state = ProjectFile::createState (engine, true);
+    const auto savedMap = state.getChildWithName ("Channels").getChild (0).getChildWithName ("Instrument").getChildWithName ("CCMap");
+    check (savedMap.getNumChildren() == 2, "project stores 2 mappings");
+
+    const auto result = ProjectFile::restoreState (engine, state);
+    plugin = engine.getInstrument (0);
+
+    for (const auto& w : result.warnings)
+        std::cout << "  warning " << w << std::endl;
+
+    const auto restored = plugin != nullptr ? engine.getCcMappings (*plugin) : std::vector<TrackerEngine::CcMapping>();
+    check (restored.size() == 2 && restored[0].cc == 0x50 && restored[0].paramIndex == mappable[0]
+             && restored[1].cc == 0x51 && restored[1].paramIndex == mappable[1], "mappings restored after load");
+
+    // --- the restored mapping works (the restored plugin is a new instance)
+    if (plugin != nullptr)
+    {
+        auto* restoredA = plugin->getAudioPluginInstance()->getParameters()[mappable[0]];
+        engine.handleLiveCC (0x50, 0x00);
+        engine.renderToFile (wav, 0.2);
+        check (restoredA->getValue() < 0.01f, "restored mapping: MIDI IN CC 50 00 set A (" + juce::String (restoredA->getValue(), 3) + ")");
+
+        // --- plugin window: learn strip on top of the editor
+        engine.showInstrumentEditor (0);
+
+        if (auto* w = plugin->windowState->pluginWindow.get())
+        {
+            writePng (*w, png);
+            check (w->getHeight() > 28, "plugin window " + juce::String (w->getWidth()) + "x" + juce::String (w->getHeight()) + ": " + png.getFullPathName());
+            plugin->windowState->closeWindowExplicitly();
+        }
+        else
+        {
+            check (false, "plugin window opened");
+        }
+    }
+
+    // --- mappings go with their plugin
+    engine.loadInstrument (0, *desc);
+    check (engine.getCcMappings (*engine.getInstrument (0)).empty(), "a replaced instrument has no mappings");
+
+    std::cout << "cctest " << (ok ? "PASSED" : "FAILED") << std::endl;
     return ok;
 }
 

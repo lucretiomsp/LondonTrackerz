@@ -40,6 +40,19 @@ void TrackerSequencerPlugin::applyToBuffer (const te::PluginRenderContext& fc)
     // 1. Live packets from the UI (note audition) go out at the start of the block
     liveFifo.popAll ([this, offset] (const midi2::ump::PacketX2& p) { emit (p, offset); });
 
+    // ...and MIDI IN controllers set the plugin parameters mapped to them
+    if (const auto numCCs = liveCCFifo.getNumReady(); numCCs > 0)
+    {
+        const auto scope = liveCCFifo.read (numCCs);
+
+        for (auto i : { std::make_pair (scope.startIndex1, scope.blockSize1), std::make_pair (scope.startIndex2, scope.blockSize2) })
+            for (int k = 0; k < i.second; ++k)
+            {
+                const auto word = liveCCs[(size_t) (i.first + k)];
+                applyMappedCC (word >> 8, word & 0x7f);
+            }
+    }
+
     // 2. Pattern playback
     auto* bank = patternBank.load (std::memory_order_acquire);
     const bool playing = fc.isPlaying && bank != nullptr;
@@ -266,7 +279,8 @@ void TrackerSequencerPlugin::perform (const Event& e, double time)
             break;
 
         case Event::cc:
-            emit (midi2::controlChange (group, channel, e.a, midi2::value7To32 (e.b)), time);
+            if (! applyMappedCC (e.a, e.b))   // a mapped CC drives plugin parameters instead
+                emit (midi2::controlChange (group, channel, e.a, midi2::value7To32 (e.b)), time);
             break;
 
         case Event::perNoteCC:
@@ -292,6 +306,13 @@ void TrackerSequencerPlugin::perform (const Event& e, double time)
             emit (midi2::programChange (group, channel, e.b), time);
             break;
     }
+}
+
+bool TrackerSequencerPlugin::applyMappedCC (int cc, int value)
+{
+    // The message thread only holds the lock for a pointer swap
+    const juce::SpinLock::ScopedLockType sl (ccMapLock);
+    return ccMap != nullptr && ccMap->apply (cc, value);
 }
 
 void TrackerSequencerPlugin::releaseActiveNote (double time)

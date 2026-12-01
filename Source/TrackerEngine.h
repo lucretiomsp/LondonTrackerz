@@ -95,6 +95,9 @@ public:
 
     /** Loads an audio file into a channel's slicer (one slice = whole sample). Returns an error or {}. */
     juce::String loadSample (int channel, const juce::File&);
+
+    /** Puts already-decoded audio (1 or 2 channels) into a channel's slicer (one slice = whole sample). */
+    void setSample (int channel, SlicerSamplerPlugin::SampleBuffer, double sampleRate, const juce::String& name);
     juce::String getSampleName (int channel) const                      { return channels[(size_t) channel].sampleName; }
     SlicerSamplerPlugin::SampleBuffer getSampleBuffer (int channel) const { return channels[(size_t) channel].sample; }
     double getSampleRate (int channel) const                            { return channels[(size_t) channel].sampleRate; }
@@ -159,6 +162,39 @@ public:
     /** Opens the plugin manager / scanner window. */
     void showPluginList();
 
+    /** The channel an instrument / insert FX plugin belongs to, or -1. */
+    int getChannelOf (const te::Plugin&) const;
+
+    //==============================================================================
+    // MIDI CC -> plugin parameter mappings (MIDI learn). Each mapping belongs to one plugin
+    // on one channel. The CC comes from MIDI IN (any input channel) or from that channel's
+    // pattern ("C xx vv"); a pattern CC that is mapped on its channel isn't sent on as MIDI.
+    // 0..127 covers the parameter's whole range. Not active in MIDI OUT mode.
+    struct CcMapping
+    {
+        int cc = 0;
+        int paramIndex = 0;
+        juce::String paramName;
+    };
+
+    /** The plugin's mappings, sorted by CC. */
+    std::vector<CcMapping> getCcMappings (const te::Plugin&) const;
+
+    /** Maps the parameter to `cc` (replacing any mapping that parameter already had; one CC can
+        drive several parameters). Returns an error (e.g. the CC is reserved on that channel) or {}. */
+    juce::String addCcMapping (te::ExternalPlugin&, int paramIndex, int cc);
+    void removeCcMapping (te::ExternalPlugin&, int paramIndex);
+    void clearCcMappings (te::Plugin&);
+
+    /** True for parameters that make sense to map (not the bypass, not JUCE's "MIDI CC n|m" proxies). */
+    static bool isMappableParameter (juce::AudioPluginInstance&, juce::AudioProcessorParameter&);
+
+    /** A controller arrived from MIDI IN. Any thread (called on the MIDI input thread). */
+    void handleLiveCC (int cc, int value) noexcept;
+
+    /** Message thread: also given every MIDI IN controller, for the plugin window doing MIDI learn. */
+    std::function<void (int cc)> onLearnCC;
+
     /** Called (on the message thread) when a loaded plugin reports an error after loading:
         a Cmajor patch that fails to compile, at first or after its files are edited. */
     std::function<void (const juce::String&)> onPluginError;
@@ -168,7 +204,14 @@ public:
     struct MidiPort { juce::String id, name; };
     juce::Array<MidiPort> getMidiOutputPorts() const;
     void setMidiOutputPort (const juce::String& deviceId);   // empty = none
+    juce::String getMidiOutputPortId() const                        { return midiOutputId; }
     juce::String getMidiOutputPortName() const;
+
+    //==============================================================================
+    /** New project: stops, clears every pattern, removes all plugins and puts every channel
+        back to its defaults (sampler with the built-in pluck, MIDI channel n, 136 BPM, A01).
+        The MIDI output port is kept (it belongs to the machine, not the song). */
+    void resetToDefaults();
 
     //==============================================================================
     /** Offline-renders `seconds` of the pattern (all sampler channels) to a WAV file. */
@@ -185,6 +228,7 @@ private:
         te::ExternalPlugin::Ptr instrument;
         std::array<te::ExternalPlugin::Ptr, maxEffects> effects;
         std::array<bool, maxEffects> effectBypassed {};
+        std::vector<CcMap::Target> ccTargets;   // the channel's CC mappings (the sequencer gets a copy)
 
         Mode mode = Mode::sampler;
         int midiChannel = 1;
@@ -211,9 +255,12 @@ private:
     Channel& ch (int i)                             { return channels[(size_t) juce::jlimit (0, numChannels - 1, i)]; }
     void updateOutputRouting();
     void updatePluginEnablement (Channel&);
+    void updateCcMap (Channel&);
+    void forgetCcMappings (Channel&, te::Plugin*);   // before a plugin leaves the channel
     juce::Array<juce::PluginDescription> getAvailablePlugins (bool instruments) const;
     te::ExternalPlugin::Ptr createExternalPlugin (const juce::PluginDescription&, juce::String& error);
     juce::File createDefaultSample();
+    void loadDefaultSamples();   // the built-in pluck on every channel (one shared buffer)
 
     JUCE_DECLARE_NON_COPYABLE (TrackerEngine)
 };

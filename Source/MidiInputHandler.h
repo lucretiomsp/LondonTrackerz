@@ -7,8 +7,10 @@ namespace lt
 
 //==============================================================================
 /**
-    MIDI keyboard input for note entry. Opens one or all of the system's MIDI inputs
-    with plain juce::MidiInput and hands note on / off to the message thread.
+    MIDI keyboard / controller input. Opens one or all of the system's MIDI inputs with plain
+    juce::MidiInput and hands note on / off (note entry) to the message thread. Controllers
+    (CC 0-119, any channel) go to onControllerRealtime on the MIDI thread (plugin parameter
+    mappings) and to onController on the message thread (MIDI learn).
 
     Selection:  "" = all inputs (the default),  "-" = none,  otherwise a device identifier.
     It is remembered in the given properties file.
@@ -32,6 +34,12 @@ public:
     /** Message thread: note on (velocity 1-127) and note off. */
     std::function<void (int note, int velocity)> onNoteOn;
     std::function<void (int note)> onNoteOff;
+
+    /** MIDI input thread: controller cc (0-119) = value (0-127). Set before refresh(). */
+    std::function<void (int cc, int value)> onControllerRealtime;
+
+    /** Message thread: the same controllers. */
+    std::function<void (int cc, int value)> onController;
 
     /** Name of the MIDI OUT port: an input with this name is skipped in "all inputs" mode. */
     void setExcludedName (const juce::String& name)
@@ -115,6 +123,24 @@ private:
     // MIDI thread
     void handleIncomingMidiMessage (juce::MidiInput*, const juce::MidiMessage& m) override
     {
+        if (m.isController() && m.getControllerNumber() < 120)   // (120+ are channel mode messages)
+        {
+            const int cc = m.getControllerNumber(), value = m.getControllerValue();
+
+            if (onControllerRealtime)
+                onControllerRealtime (cc, value);
+
+            std::weak_ptr<MidiInputHandler*> weak = alive;
+
+            juce::MessageManager::callAsync ([weak, cc, value]
+            {
+                if (auto p = weak.lock(); p != nullptr && (*p)->onController)
+                    (*p)->onController (cc, value);
+            });
+
+            return;
+        }
+
         if (! (m.isNoteOn() || m.isNoteOff()))   // isNoteOn() is false for velocity 0 - that's a note off
             return;
 

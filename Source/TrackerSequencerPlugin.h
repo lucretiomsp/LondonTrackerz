@@ -10,6 +10,64 @@ namespace te = tracktion::engine;
 
 //==============================================================================
 /**
+    One track's CC -> plugin parameter mappings, as the audio thread sees them.
+    Immutable once built (on the message thread); the sequencer swaps whole maps.
+    The plugins are held so they outlive any map that refers to them.
+*/
+class CcMap  : public juce::ReferenceCountedObject
+{
+public:
+    using Ptr = juce::ReferenceCountedObjectPtr<CcMap>;
+
+    struct Target
+    {
+        int cc = 0;
+        te::ExternalPlugin::Ptr plugin;
+        int paramIndex = 0;
+    };
+
+    explicit CcMap (std::vector<Target> t)  : targets (std::move (t))
+    {
+        for (auto& target : targets)
+            mapped[(size_t) (target.cc & 0x7f)] = true;
+    }
+
+    bool isMapped (int cc) const noexcept        { return juce::isPositiveAndBelow (cc, 128) && mapped[(size_t) cc]; }
+
+    /** Sets every parameter mapped to `cc` (value 0..127 -> the whole parameter range).
+        Returns false (and does nothing) for an unmapped CC. Any thread. */
+    bool apply (int cc, int value) const
+    {
+        if (! isMapped (cc))
+            return false;
+
+        const auto normalised = (float) juce::jlimit (0, 127, value) / 127.0f;
+
+        for (auto& t : targets)
+        {
+            if (t.cc != cc)
+                continue;
+
+            // By index each time: a plugin may rebuild its parameter list (e.g. a recompiled Cmajor patch)
+            if (auto* instance = t.plugin->getAudioPluginInstance())
+            {
+                const auto& params = instance->getParameters();
+
+                if (juce::isPositiveAndBelow (t.paramIndex, params.size()))
+                    params.getUnchecked (t.paramIndex)->setValue (normalised);
+            }
+        }
+
+        return true;
+    }
+
+private:
+    std::vector<Target> targets;
+    std::array<bool, 128> mapped {};
+};
+
+//==============================================================================
+/**
     A Tracktion plugin that plays a tracker Pattern.
 
     It sits at the top of a track's plugin chain and generates MIDI 2.0 packets
@@ -70,6 +128,27 @@ public:
     /** Queue a MIDI 2.0 packet from the message thread (e.g. note audition). */
     bool sendLivePacket (const midi2::ump::PacketX2& p) noexcept   { return liveFifo.push (p); }
 
+    /** CC -> plugin parameter mappings of this track (message thread). A pattern "C xx vv" whose
+        CC is mapped sets the parameters instead of being sent on as MIDI. */
+    void setCcMap (CcMap::Ptr newMap)
+    {
+        {
+            const juce::SpinLock::ScopedLockType sl (ccMapLock);
+            std::swap (ccMap, newMap);
+        }
+        // the previous map is released here, on the message thread
+    }
+
+    /** A controller from MIDI IN (single producer: the MIDI input thread). Applied at the start
+        of the next block if this track maps it, dropped otherwise. */
+    void pushLiveCC (int cc, int value) noexcept
+    {
+        const auto scope = liveCCFifo.write (1);
+
+        if (scope.blockSize1 > 0)
+            liveCCs[(size_t) scope.startIndex1] = (uint16_t) (((cc & 0x7f) << 8) | (value & 0x7f));
+    }
+
     uint8_t getGroup() const noexcept               { return umpGroup.load(); }
     uint8_t getChannel() const noexcept             { return umpChannel.load(); }
 
@@ -127,6 +206,13 @@ private:
 
     midi2::PacketFifo liveFifo;
     midi2::Midi1Bridge midi1Bridge;
+
+    juce::SpinLock ccMapLock;      // held only to swap the map, or while the audio thread applies a CC
+    CcMap::Ptr ccMap;
+    juce::AbstractFifo liveCCFifo { 256 };
+    std::array<uint16_t, 256> liveCCs {};
+
+    bool applyMappedCC (int cc, int value);
     te::MPESourceID midiSourceID = te::createUniqueMPESourceID();
 
     // Audio-thread state

@@ -70,6 +70,10 @@ MainComponent::MainComponent (TrackerEngine& e)
     // --- MIDI keyboard: notes go to the cursor's track (only written while the pattern view is up)
     midiInput.onNoteOn  = [this] (int note, int velocity) { patternEditor.midiNoteOn (note, velocity, patternEditor.isVisible()); };
     midiInput.onNoteOff = [this] (int note) { patternEditor.midiNoteOff (note); };
+
+    // Controllers drive mapped plugin parameters (and feed MIDI learn in the plugin windows)
+    midiInput.onControllerRealtime = [&e = engine] (int cc, int value) { e.handleLiveCC (cc, value); };
+    midiInput.onController = [this] (int cc, int) { if (engine.onLearnCC) engine.onLearnCC (cc); };
     midiInput.setExcludedName (engine.getMidiOutputPortName());
     midiInput.refresh();
 
@@ -78,6 +82,7 @@ MainComponent::MainComponent (TrackerEngine& e)
 
     setSize (1400, 760);
     syncFromEditor();
+    markSaved();   // a fresh session counts as "nothing to save"
     startTimerHz (15);
 
     juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<PatternEditor> (&patternEditor)]
@@ -111,7 +116,8 @@ void MainComponent::paint (juce::Graphics& g)
     g.setColour (Palette::panelText);
     g.drawText ("LONDONTRACKER", titleArea.reduced (10, 0), juce::Justification::centredLeft);
     g.setFont (trackerFont (13.0f));
-    g.drawFittedText ("v0.2  -  8 CHANNELS  -  TRACKTION ENGINE  -  MIDI 2.0", versionArea, juce::Justification::centredRight, 1, 1.0f);
+    g.drawFittedText (getProjectName().toUpperCase() + "     v0.2  -  8 CHANNELS  -  TRACKTION ENGINE  -  MIDI 2.0",
+                      versionArea, juce::Justification::centredRight, 1, 1.0f);
 
     // Footer: key help
     drawPanel (g, footerArea);
@@ -224,7 +230,7 @@ void MainComponent::timerCallback()
     if (row >= 0)
     {
         const auto queued = engine.getQueuedPattern();
-        statusBox.setText ("PLAYING  " + name + "  " + juce::String (row).paddedLeft ('0', 3) + "/" + juce::String (length).paddedLeft ('0', 3)
+        statusBox.setText ("PLAYING  " + name + "  " + juce::String (row + 1).paddedLeft ('0', 3) + "/" + juce::String (length).paddedLeft ('0', 3)
                            + (queued >= 0 ? "  > " + PatternBank::getName (queued) : juce::String()));
         statusBox.setTextColour (juce::Colour (0xff66ff66));
     }
@@ -347,14 +353,288 @@ void MainComponent::showHelp()
 
 bool MainComponent::keyPressed (const juce::KeyPress& key)
 {
-    // Cmd+/ (or Cmd+?) - unhandled keys bubble up here from the pattern / slice editors
-    if (key.getModifiers().isCommandDown() && (key.getKeyCode() == '/' || key.getTextCharacter() == '?'))
+    // Unhandled keys bubble up here from the pattern / slice editors
+    const auto mods = key.getModifiers();
+
+    if (! mods.isCommandDown())
+        return false;
+
+    // Cmd+/ (or Cmd+?)
+    if (key.getKeyCode() == '/' || key.getTextCharacter() == '?')
     {
         showHelp();
         return true;
     }
 
+    // Project: Cmd+N new, Cmd+O open, Cmd+S save, Cmd+Shift+S save as
+    switch (key.getKeyCode())
+    {
+        case 'N':  newProject();  return true;
+        case 'O':  openProject(); return true;
+        case 'S':  if (mods.isShiftDown()) saveProjectAs(); else saveProject();  return true;
+        default:   break;
+    }
+
     return false;
+}
+
+//==============================================================================
+juce::PopupMenu MainComponent::getMenuForIndex (int, const juce::String&)
+{
+    // (the shortcuts Cmd+N / O / S / Shift+S are handled in keyPressed(): macOS menu items
+    //  only show key equivalents when driven by an ApplicationCommandManager)
+    juce::PopupMenu m;
+    m.addItem (1, "New Project");
+    m.addItem (2, "Open Project...");
+    m.addSeparator();
+    m.addItem (3, "Save Project");
+    m.addItem (4, "Save Project As...");
+    return m;
+}
+
+void MainComponent::menuItemSelected (int itemID, int)
+{
+    switch (itemID)
+    {
+        case 1:  newProject();    break;
+        case 2:  openProject();   break;
+        case 3:  saveProject();   break;
+        case 4:  saveProjectAs(); break;
+        default: break;
+    }
+}
+
+//==============================================================================
+juce::String MainComponent::getProjectName() const
+{
+    return projectFile == juce::File() ? juce::String ("Untitled") : projectFile.getFileNameWithoutExtension();
+}
+
+juce::String MainComponent::computeFingerprint()
+{
+    auto state = ProjectFile::createState (engine, false);
+    state.removeProperty ("pattern", nullptr);   // just looking at another pattern isn't a change
+    return state.toXmlString();
+}
+
+void MainComponent::markSaved()
+{
+    savedFingerprint = computeFingerprint();
+}
+
+bool MainComponent::hasUnsavedChanges()
+{
+    return computeFingerprint() != savedFingerprint;
+}
+
+void MainComponent::updateWindowTitle()
+{
+    if (auto* window = findParentComponentOfClass<juce::DocumentWindow>())
+    {
+        window->setName (getProjectName() + " - LondonTracker");
+
+        if (auto* peer = window->getPeer())
+            peer->setRepresentedFile (projectFile);   // macOS: title bar proxy icon
+    }
+
+    repaint (titleArea);
+}
+
+void MainComponent::showAlert (const juce::String& title, const juce::String& message)
+{
+    const auto options = juce::MessageBoxOptions().withIconType (juce::MessageBoxIconType::WarningIcon)
+                                                  .withTitle (title)
+                                                  .withMessage (message)
+                                                  .withButton ("OK", 0)
+                                                  .withAssociatedComponent (this);
+
+    juce::NativeMessageBox::showForOptionsAsync (options, [this] (int) { restorePatternFocus(); });
+}
+
+juce::ValueTree MainComponent::createEditorState() const
+{
+    juce::ValueTree t (ProjectFile::editorType);
+    t.setProperty ("octave", patternEditor.getOctave(), nullptr);
+    t.setProperty ("editStep", patternEditor.getEditStep(), nullptr);
+    t.setProperty ("velocity", patternEditor.getDefaultVelocity(), nullptr);
+    t.setProperty ("midiVelocity", patternEditor.isUsingMidiVelocity(), nullptr);
+    t.setProperty ("track", patternEditor.getCursorTrack(), nullptr);
+    return t;
+}
+
+void MainComponent::restoreEditorState (const juce::ValueTree& t)
+{
+    if (! t.isValid())
+        return;
+
+    patternEditor.setOctave (t.getProperty ("octave", patternEditor.getOctave()));
+    patternEditor.setEditStep (t.getProperty ("editStep", patternEditor.getEditStep()));
+    patternEditor.setDefaultVelocity (t.getProperty ("velocity", patternEditor.getDefaultVelocity()));
+    patternEditor.setUsingMidiVelocity (t.getProperty ("midiVelocity", patternEditor.isUsingMidiVelocity()));
+    patternEditor.setCursorTrack (juce::jlimit (0, TrackerEngine::numChannels - 1, (int) t.getProperty ("track", 0)));
+    stepBox.setValue (patternEditor.getEditStep(), juce::dontSendNotification);
+}
+
+ProjectFile::LoadResult MainComponent::loadProjectFile (const juce::File& file)
+{
+    juce::ValueTree state;
+    ProjectFile::LoadResult result;
+    result.error = ProjectFile::readFile (file, state);
+
+    if (result.error.isEmpty())
+        result = ProjectFile::restoreState (engine, state);
+
+    if (result.error.isNotEmpty())
+        return result;
+
+    restoreEditorState (state.getChildWithName (ProjectFile::editorType));
+    projectFile = file;
+    markSaved();
+    updateWindowTitle();
+    syncFromEditor();
+    return result;
+}
+
+juce::String MainComponent::writeProjectFile (const juce::File& file)
+{
+    auto state = ProjectFile::createState (engine);
+    state.appendChild (createEditorState(), nullptr);
+
+    if (auto error = ProjectFile::writeFile (state, file); error.isNotEmpty())
+        return error;
+
+    projectFile = file;
+    markSaved();
+    updateWindowTitle();
+    return {};
+}
+
+void MainComponent::askToSaveChanges (std::function<void()> then)
+{
+    if (! hasUnsavedChanges())
+    {
+        then();
+        return;
+    }
+
+    if (saveChangesDialogOpen)
+        return;
+
+    saveChangesDialogOpen = true;
+
+    const auto options = juce::MessageBoxOptions().withIconType (juce::MessageBoxIconType::QuestionIcon)
+                                                  .withTitle ("Save changes?")
+                                                  .withMessage ("Do you want to save the changes to \"" + getProjectName() + "\"?")
+                                                  .withButton ("Save", 1)
+                                                  .withButton ("Don't Save", 2)
+                                                  .withButton ("Cancel", 0)
+                                                  .withAssociatedComponent (this);
+
+    juce::NativeMessageBox::showForOptionsAsync (options, [this, then] (int result)
+    {
+        saveChangesDialogOpen = false;
+        restorePatternFocus();
+
+        if (result == 1)
+            saveProject ([then] (bool saved) { if (saved) then(); });
+        else if (result == 2)
+            then();
+    });
+}
+
+void MainComponent::newProject()
+{
+    askToSaveChanges ([this]
+    {
+        engine.resetToDefaults();
+        projectFile = juce::File();
+        markSaved();
+        updateWindowTitle();
+        syncFromEditor();
+    });
+}
+
+void MainComponent::openProject()
+{
+    askToSaveChanges ([this]
+    {
+        const auto start = projectFile.existsAsFile() ? projectFile
+                                                      : juce::File::getSpecialLocation (juce::File::userDocumentsDirectory);
+        chooser = std::make_shared<juce::FileChooser> ("Open a LondonTracker project...", start, ProjectFile::fileWildcard);
+        chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                              [this] (const juce::FileChooser& fc)
+                              {
+                                  restorePatternFocus();
+
+                                  if (fc.getResult().existsAsFile())
+                                  {
+                                      // (already asked: load it directly)
+                                      const auto file = fc.getResult();
+                                      const auto result = loadProjectFile (file);
+
+                                      if (result.error.isNotEmpty())
+                                          showAlert ("Couldn't open the project", result.error);
+                                      else if (! result.warnings.isEmpty())
+                                          showAlert ("Project opened with problems", result.warnings.joinIntoString ("\n"));
+                                  }
+                              });
+    });
+}
+
+void MainComponent::openProjectFile (const juce::File& file)
+{
+    askToSaveChanges ([this, file]
+    {
+        const auto result = loadProjectFile (file);
+
+        if (result.error.isNotEmpty())
+            showAlert ("Couldn't open the project", result.error);
+        else if (! result.warnings.isEmpty())
+            showAlert ("Project opened with problems", result.warnings.joinIntoString ("\n"));
+    });
+}
+
+void MainComponent::saveProject (std::function<void (bool)> onDone)
+{
+    if (projectFile == juce::File())
+        return saveProjectAs (std::move (onDone));
+
+    const auto error = writeProjectFile (projectFile);
+
+    if (error.isNotEmpty())
+        showAlert ("Couldn't save the project", error);
+
+    if (onDone != nullptr)
+        onDone (error.isEmpty());
+}
+
+void MainComponent::saveProjectAs (std::function<void (bool)> onDone)
+{
+    const auto start = projectFile != juce::File()
+                         ? projectFile
+                         : juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("Untitled.ltproj");
+
+    chooser = std::make_shared<juce::FileChooser> ("Save the project as...", start, ProjectFile::fileWildcard);
+    chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
+                            | juce::FileBrowserComponent::warnAboutOverwriting,
+                          [this, onDone] (const juce::FileChooser& fc)
+                          {
+                              restorePatternFocus();
+                              bool saved = false;
+
+                              if (auto file = fc.getResult(); file != juce::File())
+                              {
+                                  const auto error = writeProjectFile (file.withFileExtension (ProjectFile::fileExtension));
+
+                                  if (error.isNotEmpty())
+                                      showAlert ("Couldn't save the project", error);
+
+                                  saved = error.isEmpty();
+                              }
+
+                              if (onDone != nullptr)
+                                  onDone (saved);
+                          });
 }
 
 void MainComponent::restorePatternFocus()
@@ -570,7 +850,8 @@ bool MainComponent::isInterestedInFileDrag (const juce::StringArray& files)
     const auto& fm = engine.getEngine().getAudioFileFormatManager().readFormatManager;
 
     for (auto& f : files)
-        if (fm.findFormatForFileExtension (juce::File (f).getFileExtension()) != nullptr)
+        if (juce::File (f).hasFileExtension (ProjectFile::fileExtension)
+             || fm.findFormatForFileExtension (juce::File (f).getFileExtension()) != nullptr)
             return true;
 
     return false;
@@ -578,9 +859,16 @@ bool MainComponent::isInterestedInFileDrag (const juce::StringArray& files)
 
 void MainComponent::filesDropped (const juce::StringArray& files, int, int)
 {
-    // Dropped files go into the current track
-    if (! files.isEmpty())
-        loadSampleFile (currentTrack(), juce::File (files[0]));
+    if (files.isEmpty())
+        return;
+
+    // A project opens; an audio file goes into the current track
+    const juce::File file (files[0]);
+
+    if (file.hasFileExtension (ProjectFile::fileExtension))
+        openProjectFile (file);
+    else
+        loadSampleFile (currentTrack(), file);
 }
 
 } // namespace lt

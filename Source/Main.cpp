@@ -13,7 +13,8 @@ public:
     {
         const auto cl = getCommandLineParameters();
         return isPluginScanProcess (cl) || cl.contains ("--snapshot") || cl.contains ("--helpsnapshot")
-                || cl.contains ("--plugintest") || cl.contains ("--fxtest");
+                || cl.contains ("--plugintest") || cl.contains ("--fxtest") || cl.contains ("--projecttest")
+                || cl.contains ("--cctest");
     }
 
     static bool isPluginScanProcess (const juce::String& commandLine)
@@ -32,6 +33,13 @@ public:
             return;
 
         mainWindow = std::make_unique<MainWindow> (getApplicationName(), *trackerEngine);
+        openProjectsIn (commandLine);   // LondonTracker song.ltproj
+    }
+
+    /** macOS sends documents opened from the Finder (double-click, dropped on the Dock icon) here too. */
+    void anotherInstanceStarted (const juce::String& commandLine) override
+    {
+        openProjectsIn (commandLine);
     }
 
     void shutdown() override
@@ -43,7 +51,14 @@ public:
         trackerEngine = nullptr;
     }
 
-    void systemRequestedQuit() override                    { quit(); }
+    void systemRequestedQuit() override
+    {
+        // Offer to save first (Cancel keeps the app running)
+        if (auto* mc = mainWindow != nullptr ? mainWindow->getMainComponent() : nullptr)
+            mc->askToSaveChanges ([] { quit(); });
+        else
+            quit();
+    }
 
     //==============================================================================
     class MainWindow  : public juce::DocumentWindow
@@ -58,7 +73,20 @@ public:
             setResizeLimits (900, 480, 4000, 3000);
             centreWithSize (getWidth(), getHeight());
             setVisible (true);
+
+           #if JUCE_MAC
+            juce::MenuBarModel::setMacMainMenu (getMainComponent());   // File: New / Open / Save / Save As
+           #endif
         }
+
+        ~MainWindow() override
+        {
+           #if JUCE_MAC
+            juce::MenuBarModel::setMacMainMenu (nullptr);
+           #endif
+        }
+
+        lt::MainComponent* getMainComponent()   { return dynamic_cast<lt::MainComponent*> (getContentComponent()); }
 
         void closeButtonPressed() override
         {
@@ -75,6 +103,26 @@ private:
     std::unique_ptr<lt::selftest::MidiOutTest> midiTest;
     std::unique_ptr<lt::selftest::MidiInTest> midiInTest;
     std::unique_ptr<lt::selftest::PatternBankTest> bankTest;
+
+    /** Opens the first .ltproj named on a command line (asks to save changes first). */
+    void openProjectsIn (const juce::String& commandLine)
+    {
+        auto* mc = mainWindow != nullptr ? mainWindow->getMainComponent() : nullptr;
+
+        if (mc == nullptr)
+            return;
+
+        for (const auto& token : juce::StringArray::fromTokens (commandLine, true))
+        {
+            const auto file = juce::File::getCurrentWorkingDirectory().getChildFile (token.unquoted());
+
+            if (file.hasFileExtension (lt::ProjectFile::fileExtension) && file.existsAsFile())
+            {
+                mc->openProjectFile (file);
+                return;
+            }
+        }
+    }
 
     /** Handles the --render / --snapshot / --slicetest / --plugintest / --miditest options (see SelfTests.h). */
     bool runSelfTest (const juce::StringArray& args)
@@ -145,6 +193,24 @@ private:
         if (auto i = args.indexOf ("--fxtest"); i >= 0)
         {
             const bool ok = lt::selftest::runFxTest (*trackerEngine, argFile (i), argFile (i + 1), argFile (i + 2));
+            setApplicationReturnValue (ok ? 0 : 1);
+            quit();
+            return true;
+        }
+
+        if (auto i = args.indexOf ("--projecttest"); i >= 0)
+        {
+            // optional instrument / effect plugin files after the project file
+            auto optionalFile = [&] (int k) { return args[k].isNotEmpty() && ! args[k].startsWith ("--") ? argFile (k - 1) : juce::File(); };
+            const bool ok = lt::selftest::runProjectTest (*trackerEngine, argFile (i), optionalFile (i + 2), optionalFile (i + 3));
+            setApplicationReturnValue (ok ? 0 : 1);
+            quit();
+            return true;
+        }
+
+        if (auto i = args.indexOf ("--cctest"); i >= 0)
+        {
+            const bool ok = lt::selftest::runCcMapTest (*trackerEngine, argFile (i), argFile (i + 1));
             setApplicationReturnValue (ok ? 0 : 1);
             quit();
             return true;

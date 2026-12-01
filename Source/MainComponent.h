@@ -7,12 +7,14 @@
 #include "HelpWindow.h"
 #include "PatternBankBar.h"
 #include "MidiInputHandler.h"
+#include "ProjectFile.h"
 
 namespace lt
 {
 
 class MainComponent  : public juce::Component,
                        public juce::FileDragAndDropTarget,
+                       public juce::MenuBarModel,
                        private juce::Timer,
                        private juce::ChangeListener
 {
@@ -22,6 +24,32 @@ public:
 
     void paint (juce::Graphics&) override;
     void resized() override;
+    void parentHierarchyChanged() override          { updateWindowTitle(); }
+
+    //==============================================================================
+    // Project (.ltproj) - see ProjectFile.h
+    void newProject();                              ///< asks to save changes first
+    void openProject();                             ///< file browser, asks to save changes first
+    void openProjectFile (const juce::File&);       ///< asks to save changes first
+    /** Saves to the current file (or asks for one); onDone (true) once it's written. */
+    void saveProject (std::function<void (bool saved)> onDone = {});
+    void saveProjectAs (std::function<void (bool saved)> onDone = {});
+
+    /** Runs `then` right away if nothing changed since the last save/load, else asks
+        Save / Don't Save / Cancel first (Cancel: `then` never runs). */
+    void askToSaveChanges (std::function<void()> then);
+    bool hasUnsavedChanges();
+
+    const juce::File& getProjectFile() const noexcept   { return projectFile; }
+
+    /** Load / save without asking anything (also used by the self-tests). */
+    ProjectFile::LoadResult loadProjectFile (const juce::File&);
+    juce::String writeProjectFile (const juce::File&);   ///< returns an error or {}
+
+    // MenuBarModel (the macOS menu bar)
+    juce::StringArray getMenuBarNames() override    { return { "File" }; }
+    juce::PopupMenu getMenuForIndex (int, const juce::String&) override;
+    void menuItemSelected (int, int) override;
 
     /** Swap the pattern view for the SLICE screen (and back). */
     void showSliceScreen (bool);
@@ -62,6 +90,18 @@ private:
     MidiInputHandler midiInput;   // after the editors: its callbacks use them
 
     juce::Rectangle<int> titleArea, footerArea, versionArea;
+
+    juce::File projectFile;          // empty = never saved ("Untitled")
+    juce::String savedFingerprint;   // project state (without audio data) at the last save / load / new
+    bool saveChangesDialogOpen = false;
+
+    juce::String getProjectName() const;
+    juce::String computeFingerprint();
+    void showAlert (const juce::String& title, const juce::String& message);
+    void markSaved();
+    void updateWindowTitle();
+    juce::ValueTree createEditorState() const;
+    void restoreEditorState (const juce::ValueTree&);
 
     int currentTrack() const                        { return patternEditor.getCursorTrack(); }
 

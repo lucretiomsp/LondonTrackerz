@@ -10,6 +10,9 @@ TrackerEngine::TrackerEngine()
     engine.getPluginManager().createBuiltInType<TrackerSequencerPlugin>();
     engine.getPluginManager().createBuiltInType<SlicerSamplerPlugin>();
 
+    if (auto* ui = dynamic_cast<PluginUIBehaviour*> (&engine.getUIBehaviour()))
+        ui->tracker = this;   // plugin windows: MIDI learn
+
     // Cmajor patches: load the JIT runtime and pick up the patches in the default folders
     if (cmajor::initialise())
         cmajor::scanDefaultLocations (engine.getPluginManager());
@@ -20,7 +23,6 @@ TrackerEngine::TrackerEngine()
 
     const auto tracks = te::getAudioTracks (*edit);
     jassert (tracks.size() >= numChannels);
-    const auto defaultSample = createDefaultSample();
 
     for (int i = 0; i < numChannels; ++i)
     {
@@ -47,10 +49,9 @@ TrackerEngine::TrackerEngine()
         c.sequencer->setPatternBank (&patterns);
         c.sequencer->setTrackIndex (i);
         c.sequencer->setDestination (0, (uint8_t) (c.midiChannel - 1));
-
-        loadSample (i, defaultSample);
     }
 
+    loadDefaultSamples();
     setBpm (136.0);   // LondonTracker default tempo
     updateOutputRouting();
     edit->getTransport().ensureContextAllocated();
@@ -62,12 +63,18 @@ TrackerEngine::TrackerEngine()
 TrackerEngine::~TrackerEngine()
 {
     stopTimer();
+    onLearnCC = nullptr;
     edit->getTransport().stop (false, true);
 
     for (auto& c : channels)
     {
+        c.ccTargets.clear();
+
         if (c.sequencer != nullptr)
+        {
             c.sequencer->setPatternBank (nullptr);
+            c.sequencer->setCcMap (nullptr);
+        }
 
         if (c.instrument != nullptr)
             c.instrument->hideWindowForShutdown();
@@ -167,6 +174,7 @@ void TrackerEngine::setMode (int channel, Mode m)
     ch (channel).sequencer->setDeferOnAllNotesOff (m == Mode::midiOut);
 
     updatePluginEnablement (ch (channel));
+    updateCcMap (ch (channel));
     updateOutputRouting();
     sendChangeMessage();
 }
@@ -340,6 +348,7 @@ void TrackerEngine::removeInstrument (int channel)
     if (c.instrument == nullptr)
         return;
 
+    forgetCcMappings (c, c.instrument.get());
     c.instrument->hideWindowForShutdown();
     c.instrument->deleteFromParent();
     c.instrument = nullptr;
@@ -389,6 +398,7 @@ juce::String TrackerEngine::loadEffect (int channel, int slot, const juce::Plugi
 
     if (c.effects[(size_t) slot] != nullptr)
     {
+        forgetCcMappings (c, c.effects[(size_t) slot].get());
         c.effects[(size_t) slot]->hideWindowForShutdown();
         c.effects[(size_t) slot]->deleteFromParent();
     }
@@ -423,6 +433,7 @@ void TrackerEngine::removeEffect (int channel, int slot)
     if (fx == nullptr)
         return;
 
+    forgetCcMappings (ch (channel), fx.get());
     fx->hideWindowForShutdown();
     fx->deleteFromParent();
     fx = nullptr;
@@ -467,6 +478,132 @@ void TrackerEngine::setEffectBypassed (int channel, int slot, bool shouldBypass)
 void TrackerEngine::showEffectEditor (int channel, int slot)
 {
     showPluginEditor (getEffect (channel, slot));
+}
+
+//==============================================================================
+int TrackerEngine::getChannelOf (const te::Plugin& p) const
+{
+    for (int i = 0; i < numChannels; ++i)
+    {
+        const auto& c = channels[(size_t) i];
+
+        if (c.instrument.get() == &p)
+            return i;
+
+        for (auto& fx : c.effects)
+            if (fx.get() == &p)
+                return i;
+    }
+
+    return -1;
+}
+
+bool TrackerEngine::isMappableParameter (juce::AudioPluginInstance& instance, juce::AudioProcessorParameter& param)
+{
+    const auto name = param.getName (64);
+    return &param != instance.getBypassParameter() && ! (name.startsWith ("MIDI CC ") && name.containsChar ('|'));
+}
+
+std::vector<TrackerEngine::CcMapping> TrackerEngine::getCcMappings (const te::Plugin& p) const
+{
+    std::vector<CcMapping> result;
+    const int channel = getChannelOf (p);
+
+    if (channel < 0)
+        return result;
+
+    for (auto& t : channels[(size_t) channel].ccTargets)
+    {
+        if (t.plugin.get() != &p)
+            continue;
+
+        CcMapping m { t.cc, t.paramIndex, {} };
+
+        if (auto* instance = t.plugin->getAudioPluginInstance())
+            if (auto* param = instance->getParameters()[t.paramIndex])
+                m.paramName = param->getName (64);
+
+        result.push_back (m);
+    }
+
+    std::stable_sort (result.begin(), result.end(), [] (auto& a, auto& b) { return a.cc < b.cc; });
+    return result;
+}
+
+juce::String TrackerEngine::addCcMapping (te::ExternalPlugin& p, int paramIndex, int cc)
+{
+    const int channel = getChannelOf (p);
+    auto* instance = p.getAudioPluginInstance();
+
+    if (channel < 0 || instance == nullptr)
+        return "Plugin not on a track";
+
+    auto* param = instance->getParameters()[paramIndex];
+
+    if (param == nullptr || ! isMappableParameter (*instance, *param))
+        return "This parameter can't be mapped";
+
+    auto& c = ch (channel);
+
+    if (! juce::isPositiveAndBelow (cc, 120))
+        return "CC " + hex2 (cc) + " is a channel mode message (use 00-77)";
+
+    if (cc == getRollCC (channel))
+        return "CC " + hex2 (cc) + " is this track's roll CC";
+
+    if (cc == c.sliceCC && c.mode == Mode::sampler)
+        return "CC " + hex2 (cc) + " is this track's slice CC";
+
+    std::erase_if (c.ccTargets, [&] (auto& t) { return t.plugin.get() == &p && t.paramIndex == paramIndex; });
+    c.ccTargets.push_back ({ cc, te::ExternalPlugin::Ptr (&p), paramIndex });
+    updateCcMap (c);
+    sendChangeMessage();
+    return {};
+}
+
+void TrackerEngine::removeCcMapping (te::ExternalPlugin& p, int paramIndex)
+{
+    if (const int channel = getChannelOf (p); channel >= 0)
+    {
+        auto& c = ch (channel);
+        std::erase_if (c.ccTargets, [&] (auto& t) { return t.plugin.get() == &p && t.paramIndex == paramIndex; });
+        updateCcMap (c);
+        sendChangeMessage();
+    }
+}
+
+void TrackerEngine::clearCcMappings (te::Plugin& p)
+{
+    if (const int channel = getChannelOf (p); channel >= 0)
+    {
+        forgetCcMappings (ch (channel), &p);
+        sendChangeMessage();
+    }
+}
+
+void TrackerEngine::forgetCcMappings (Channel& c, te::Plugin* p)
+{
+    const auto numBefore = c.ccTargets.size();
+    std::erase_if (c.ccTargets, [p] (auto& t) { return t.plugin.get() == p; });
+
+    if (c.ccTargets.size() != numBefore)
+        updateCcMap (c);   // the sequencer lets go of the plugin before it's deleted
+}
+
+void TrackerEngine::updateCcMap (Channel& c)
+{
+    // In MIDI OUT mode the CCs go out to the port untouched
+    if (c.mode == Mode::midiOut || c.ccTargets.empty())
+        c.sequencer->setCcMap (nullptr);
+    else
+        c.sequencer->setCcMap (new CcMap (c.ccTargets));
+}
+
+void TrackerEngine::handleLiveCC (int cc, int value) noexcept
+{
+    for (auto& c : channels)
+        if (auto* seq = c.sequencer.get())
+            seq->pushLiveCC (cc, value);
 }
 
 void TrackerEngine::timerCallback()
@@ -538,15 +675,66 @@ juce::String TrackerEngine::loadSample (int channel, const juce::File& file)
     auto buffer = std::make_shared<juce::AudioBuffer<float>> (numChannelsInFile, numSamples);
     reader->read (buffer.get(), 0, numSamples, 0, true, numChannelsInFile > 1);
 
+    setSample (channel, buffer, reader->sampleRate, file.getFileNameWithoutExtension());
+    return {};
+}
+
+void TrackerEngine::setSample (int channel, SlicerSamplerPlugin::SampleBuffer buffer, double sampleRate, const juce::String& name)
+{
     auto& c = ch (channel);
-    c.sample = buffer;
-    c.sampleRate = reader->sampleRate;
-    c.sampleName = file.getFileNameWithoutExtension();
+    c.sample = std::move (buffer);
+    c.sampleRate = sampleRate;
+    c.sampleName = name;
     c.slices = { 0 };
 
-    c.slicer->setSample (c.sample, c.sampleRate);
+    c.slicer->setSample (c.sample, c.sampleRate);   // (resets the slicer's slices too)
     sendChangeMessage();
-    return {};
+}
+
+void TrackerEngine::loadDefaultSamples()
+{
+    if (loadSample (0, createDefaultSample()).isNotEmpty())
+        return;
+
+    for (int i = 1; i < numChannels; ++i)
+        setSample (i, channels[0].sample, channels[0].sampleRate, channels[0].sampleName);
+}
+
+//==============================================================================
+void TrackerEngine::resetToDefaults()
+{
+    stop();
+
+    for (int i = 0; i < PatternBank::numPatterns; ++i)
+    {
+        auto& p = patterns.get (i);
+        p.clear();
+        p.setLength (Pattern::defaultLength);
+    }
+
+    patterns.setRequested (0);
+    patterns.resetLatch();
+
+    for (int i = 0; i < numChannels; ++i)
+    {
+        for (int slot = 0; slot < maxEffects; ++slot)
+            removeEffect (i, slot);
+
+        removeInstrument (i);
+
+        auto& c = channels[(size_t) i];
+        c.track->setMute (false);
+        c.sliceKeys = false;
+        setMidiChannel (i, i + 1);
+        setSliceCC (i, SlicerSamplerPlugin::sliceSelectCC);
+        setRollCC (i, TrackerSequencerPlugin::defaultRollCC);
+        setCrushBits (i, 0);
+        setMode (i, Mode::sampler);
+    }
+
+    loadDefaultSamples();
+    setBpm (136.0);
+    sendChangeMessage();
 }
 
 void TrackerEngine::setSlices (int channel, std::vector<int> newSlices)

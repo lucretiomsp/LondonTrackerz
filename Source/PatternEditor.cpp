@@ -479,7 +479,7 @@ void PatternEditor::paint (juce::Graphics& g)
         }
 
         g.setColour (row % rowsPerBeat == 0 ? Palette::rowNumberBar : Palette::rowNumber);
-        g.drawText (juce::String (row).paddedLeft ('0', 3),
+        g.drawText (juce::String (row + 1).paddedLeft ('0', 3),   // rows are shown 1-based
                     tableX + juce::roundToInt (charWidth), y, rowNumberWidth, rowHeight, juce::Justification::centredLeft, false);
 
         // Cursor
@@ -1013,7 +1013,7 @@ void PatternEditor::showContextMenu()
     const auto rows = getSelectedRows();
     const auto tracks = getSelectedTracks();
     const int count = rows.getLength() * tracks.getLength();
-    const auto what = count == 1 ? "Step " + juce::String (rows.getStart()).paddedLeft ('0', 3)
+    const auto what = count == 1 ? "Step " + juce::String (rows.getStart() + 1).paddedLeft ('0', 3)
                                        + "  track " + juce::String (tracks.getStart() + 1)
                                  : juce::String (rows.getLength()) + " rows x " + juce::String (tracks.getLength()) + " tracks";
     const bool canPaste = juce::SystemClipboard::getTextFromClipboard().startsWith (clipboardHeaderPrefix);
