@@ -1,6 +1,7 @@
 #pragma once
 
 #include "MainComponent.h"
+#include "CmajorSupport.h"
 
 /*  Headless self-tests, run from the command line:
 
@@ -18,12 +19,16 @@
                                             instrument + insert FX: chain order, and wet render differs from dry (FX bypassed)
       LondonTracker --projecttest <out.ltproj> [instrument.vst3 [effect.vst3]]
                                             .ltproj save -> reset -> load round trip: state, sample audio, plugin params, render
+      LondonTracker --projectload <in.ltproj> <out.wav>
+                                            loads an existing project: all plugins back, Cmajor patches found (e.g. bundled
+                                            ones saved by an app copy elsewhere), render not silent
       LondonTracker --cctest <instrument.vst3> <out.png>
                                             MIDI CC -> plugin parameter mappings: pattern + MIDI IN, project round trip, plugin window
       LondonTracker --mutesolotest <out.png>
                                             track mute / solo: header M / S clicks, render honours solo, project round trip
       LondonTracker --scopetest <out.png>   header scopes: a short render feeds the scope taps, then a UI snapshot;
                                             the playing tracks' scopes show a trace, the empty ones stay flat
+      LondonTracker --undotest <out.txt>    10-level undo / redo of pattern edits
       LondonTracker --rangetest <out.png>
                                             sample start / end points: clamping, renders, S / E marker drag, project round trip
 */
@@ -105,6 +110,98 @@ inline bool runScopeTest (TrackerEngine& engine, const juce::File& png)
         std::cout << " " << (editor.isScopeSilent (t) ? "-" : "#");
 
     std::cout << std::endl << (ok ? "SCOPE TEST PASSED " : "SCOPE TEST FAILED ") << png.getFullPathName() << std::endl;
+    return ok;
+}
+
+//==============================================================================
+/** Undo / redo of pattern edits: typed notes, the 10-level limit, redo, a new edit dropping the
+    redo steps, navigation not recorded, merged LENGTH changes, an edit of another bank pattern. */
+inline bool runUndoTest (TrackerEngine& engine, const juce::File& txt)
+{
+    engine.resetToDefaults();
+    MainComponent mc (engine);
+    auto& editor = mc.getPatternEditor();
+    editor.setEditMode (true);
+    editor.setEditStep (1);
+
+    juce::String log;
+    bool ok = true;
+
+    auto check = [&] (bool condition, const juce::String& what)
+    {
+        log << (condition ? "  ok      " : "  FAILED  ") << what << "\n";
+        ok = ok && condition;
+    };
+
+    auto press = [&] (int code, juce::ModifierKeys mods = {}, juce::juce_wchar ch = 0)
+    {
+        editor.keyPressed (juce::KeyPress (code, mods, ch));
+    };
+
+    auto typeNote = [&] { press ('a', {}, 'a'); editor.releaseNoteKey (true); };   // C-3 at the cursor, cursor down
+    auto cmd = juce::ModifierKeys (juce::ModifierKeys::commandModifier);
+    auto cmdShift = juce::ModifierKeys (juce::ModifierKeys::commandModifier | juce::ModifierKeys::shiftModifier);
+    auto& p = engine.getPattern();
+    auto notesWritten = [&] { int n = 0; for (int r = 0; r < Pattern::maxLength; ++r) n += p.getStep (0, r).isNote() ? 1 : 0; return n; };
+
+    // 12 typed notes on rows 0..11: only the last 10 can be undone
+    for (int i = 0; i < 12; ++i)
+        typeNote();
+
+    check (notesWritten() == 12 && editor.getCursorRow() == 12, "12 notes typed, cursor on row 13");
+    check (editor.getNumUndoLevels() == PatternEditor::maxUndoLevels, "undo history capped at 10 (has " + juce::String (editor.getNumUndoLevels()) + ")");
+
+    press (juce::KeyPress::downKey);
+    press (juce::KeyPress::upKey);
+    check (editor.getNumUndoLevels() == 10, "navigation isn't recorded");
+
+    for (int i = 0; i < 12; ++i)   // 2 more than there are
+        press ('Z', cmd);
+
+    check (notesWritten() == 2 && ! editor.canUndo(), "10 undos leave the first 2 notes (" + juce::String (notesWritten()) + " left)");
+    check (editor.getCursorRow() == 2, "cursor back where the 3rd note went (row " + juce::String (editor.getCursorRow() + 1) + ")");
+
+    press ('Z', cmdShift);
+    press ('Y', cmd);
+    check (notesWritten() == 4 && editor.canRedo(), "Cmd+Shift+Z and Cmd+Y redo (" + juce::String (notesWritten()) + " notes)");
+
+    typeNote();
+    check (! editor.canRedo() && notesWritten() == 5, "a new edit drops the redo steps");
+    press ('Z', cmd);
+    check (notesWritten() == 4, "undo the new edit");
+
+    // Delete row (Shift+Backspace) then undo restores the rows
+    const auto before = p.getSnapshot();
+    editor.keyPressed (juce::KeyPress (juce::KeyPress::homeKey));
+    press (juce::KeyPress::backspaceKey, juce::ModifierKeys (juce::ModifierKeys::shiftModifier));
+    check (p.getSnapshot() != before, "Shift+BKSP deleted a row");
+    press ('Z', cmd);
+    check (p.getSnapshot() == before, "undo brings the row back");
+
+    // LENGTH: a quick series of changes merges into one step
+    const int levels = editor.getNumUndoLevels();
+
+    for (int len : { 33, 34, 35, 36 })
+        editor.performUndoable ([&p, len] { p.setLength (len); }, engine.getCurrentPattern(), 1);
+
+    check (editor.getNumUndoLevels() == juce::jmin (10, levels + 1), "4 LENGTH changes = one undo step");
+    press ('Z', cmd);
+    check (p.getLength() == Pattern::defaultLength, "undo LENGTH -> " + juce::String (p.getLength()));
+
+    // Edit of another bank pattern (as the PATT menu does): undo selects it and restores it
+    auto& other = engine.getPattern (5);
+    editor.performUndoable ([&other] { other.setStep (3, 7, makeStep (50, 0x40)); }, 5);
+    check (engine.getCurrentPattern() == 0, "edited A06 while A01 is shown");
+    press ('Z', cmd);
+    check (other.isEmpty() && engine.getCurrentPattern() == 5, "undo empties A06 again and shows it");
+
+    // A new project forgets the history
+    editor.clearUndoHistory();
+    check (! editor.canUndo() && ! editor.canRedo(), "clearUndoHistory");
+
+    log << (ok ? "UNDO TEST PASSED" : "UNDO TEST FAILED") << "\n";
+    std::cout << log;
+    txt.replaceWithText (log);
     return ok;
 }
 
@@ -681,6 +778,77 @@ inline bool runProjectTest (TrackerEngine& engine, const juce::File& projectFile
                                                    + ", same project rendered twice " + juce::String (baseline, 9) + ")");
 
     std::cout << "projecttest " << (ok ? "PASSED" : "FAILED") << std::endl;
+    return ok;
+}
+
+/** Loads an existing project (e.g. one saved by an app copy at another path, with patches bundled
+    there): every saved plugin comes back, Cmajor patches point at manifests that exist, and the
+    render isn't silent. */
+inline bool runProjectLoadTest (TrackerEngine& engine, const juce::File& projectFile, const juce::File& outWav)
+{
+    bool ok = true;
+
+    auto check = [&ok] (bool cond, const juce::String& what)
+    {
+        std::cout << (cond ? "  ok      " : "  FAILED  ") << what << std::endl;
+        ok = ok && cond;
+    };
+
+    MainComponent mc (engine);
+    const auto result = mc.loadProjectFile (projectFile);
+    check (result.error.isEmpty(), "load " + projectFile.getFullPathName() + (result.error.isNotEmpty() ? ": " + result.error : juce::String()));
+
+    for (const auto& w : result.warnings)
+        std::cout << "  warning " << w << std::endl;
+
+    check (result.warnings.isEmpty(), "no warnings");
+
+    juce::ValueTree saved;
+    ProjectFile::readFile (projectFile, saved);
+
+    std::function<int (const juce::ValueTree&)> countSaved = [&countSaved] (const juce::ValueTree& t)
+    {
+        int n = t.hasType ("PLUGIN") ? 1 : 0;
+
+        for (const auto& child : t)
+            n += countSaved (child);
+
+        return n;
+    };
+
+    int loaded = 0;
+
+    for (int ch = 0; ch < TrackerEngine::numChannels; ++ch)
+    {
+        std::vector<te::ExternalPlugin*> plugins { engine.getInstrument (ch) };
+
+        for (int slot = 0; slot < TrackerEngine::maxEffects; ++slot)
+            plugins.push_back (engine.getEffect (ch, slot));
+
+        for (auto* p : plugins)
+        {
+            if (p == nullptr)
+                continue;
+
+            ++loaded;
+
+            if (cmajor::isPatch (p->desc))
+            {
+                const auto patch = cmajor::getPatchFile (p->desc);
+                check (patch.existsAsFile() && cmajor::waitUntilPlayable (*p),
+                       "track " + juce::String (ch + 1) + ": " + p->getName() + " plays from " + patch.getFullPathName());
+            }
+        }
+    }
+
+    check (loaded == countSaved (saved), juce::String (loaded) + " of " + juce::String (countSaved (saved)) + " saved plugins loaded");
+
+    check (engine.renderToFile (outWav, 4.0), "render " + outWav.getFullPathName());
+    const auto audio = readWav (outWav);
+    check (audio.getNumSamples() > 0 && audio.getMagnitude (0, audio.getNumSamples()) > 0.001f,
+           "render not silent (peak " + juce::String (audio.getMagnitude (0, audio.getNumSamples()), 4) + ")");
+
+    std::cout << "projectload " << (ok ? "PASSED" : "FAILED") << std::endl;
     return ok;
 }
 

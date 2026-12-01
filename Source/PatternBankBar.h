@@ -10,7 +10,8 @@ namespace lt
 /**
     A compact strip of little buttons:   BANK [A][B]..[H]   PATTERN [1][2]..[16]
 
-    A bank button shows that bank's 16 patterns; a pattern button selects the pattern.
+    A bank button shows that bank's 16 patterns; a pattern button selects the pattern,
+    right-click (or Ctrl-click) opens Copy / Cut / Paste / Delete for that pattern.
     While playing, the change is queued (the button blinks) and happens at the end of the
     playing pattern. The playing pattern is green; patterns with content have dark text,
     empty ones grey.
@@ -91,13 +92,68 @@ public:
         for (int p = 0; p < PatternBank::patternsPerBank; ++p)
             if (patternCell (p).contains (pos))
             {
-                engine.selectPattern (viewBank * PatternBank::patternsPerBank + p);
+                const int index = viewBank * PatternBank::patternsPerBank + p;
+
+                if (e.mods.isPopupMenu())
+                    showPatternMenu (index, p);
+                else
+                    engine.selectPattern (index);
+
                 repaint();
                 return;
             }
     }
 
+    //==============================================================================
+    /** Whole-pattern clipboard (system clipboard, so it works across projects/instances). */
+    void copyPattern (int index)
+    {
+        juce::SystemClipboard::copyTextToClipboard (engine.getPattern (index).toClipboardText());
+    }
+
+    /** Overwrites pattern `index` (steps + length) with the clipboard's pattern, if it holds one. */
+    void pastePattern (int index)
+    {
+        engine.getPattern (index).pasteFromClipboardText (juce::SystemClipboard::getTextFromClipboard());
+        repaint();
+    }
+
+    /** Empties the pattern and gives it the default length again. */
+    void deletePattern (int index)
+    {
+        auto& pattern = engine.getPattern (index);
+        pattern.clear();
+        pattern.setLength (Pattern::defaultLength);
+        repaint();
+    }
+
+    /** Runs a menu edit of pattern `index` (Cut / Paste / Delete), so it can be made undoable.
+        Not set: the edit just runs. */
+    std::function<void (int index, const std::function<void()>& edit)> performEdit;
+
 private:
+    void showPatternMenu (int index, int cell)
+    {
+        const bool empty = engine.getPattern (index).isEmpty();
+        const bool canPaste = Pattern::isPatternClipboardText (juce::SystemClipboard::getTextFromClipboard());
+
+        juce::PopupMenu m;
+        m.addSectionHeader ("Pattern " + PatternBank::getName (index));
+        auto edit = [this, index] (std::function<void()> f)
+        {
+            if (performEdit != nullptr)  performEdit (index, f);
+            else                         f();
+        };
+
+        m.addItem ("Copy",   [this, index] { copyPattern (index); });
+        m.addItem ("Cut",    ! empty, false, [this, index, edit] { copyPattern (index); edit ([this, index] { deletePattern (index); }); });
+        m.addItem ("Paste",  canPaste, false, [this, index, edit] { edit ([this, index] { pastePattern (index); }); });
+        m.addSeparator();
+        m.addItem ("Delete", [this, index, edit] { edit ([this, index] { deletePattern (index); }); });
+
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea (localAreaToGlobal (patternCell (cell))));
+    }
+
     TrackerEngine& engine;
     int viewBank = 0;
     int lastCurrent = -1;

@@ -1014,18 +1014,6 @@ bool TrackerEngine::renderToFile (const juce::File& file, double seconds)
                                        tracksToDo, true, false, {}, false);
 }
 
-void TrackerEngine::showAudioSettings()
-{
-    juce::DialogWindow::LaunchOptions o;
-    o.dialogTitle = "Audio / MIDI Settings";
-    o.dialogBackgroundColour = juce::Colour (0xff888888);
-    o.content.setOwned (new juce::AudioDeviceSelectorComponent (engine.getDeviceManager().deviceManager,
-                                                                0, 256, 1, 256, true, true, true, false));
-    o.content->setSize (500, 550);
-    o.resizable = true;
-    o.launchAsync();
-}
-
 //==============================================================================
 /** Synthesises a small chip-style pluck tuned to C-3 (MIDI 60) so there's something to play right away. */
 juce::File TrackerEngine::createDefaultSample()

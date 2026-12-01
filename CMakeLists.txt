@@ -133,6 +133,23 @@ if (LT_ENABLE_CMAJOR AND EXISTS "${CMAJOR_DIR}/include/cmajor/helpers/cmaj_JUCEP
         else()
             message(STATUS "Cmajor runtime not bundled (set CMAJOR_PERFORMER_DYLIB) - an installed one is used if found")
         endif()
+
+        # Bundled patches: every patch folder in cmajorPatches/ ships in
+        # Contents/Resources/CmajorPatches (plain data, sealed by the app's signature) and is
+        # scanned at startup - see CmajorSupport.h. A target of its own that runs on every build
+        # (after the app), so editing a patch re-syncs it without relinking; rsync --delete
+        # drops removed patches, .DS_Store is left out.
+        set(LT_CMAJOR_PATCHES_DIR "${CMAKE_CURRENT_SOURCE_DIR}/cmajorPatches")
+        if (EXISTS "${LT_CMAJOR_PATCHES_DIR}")
+            message(STATUS "Bundling Cmajor patches from ${LT_CMAJOR_PATCHES_DIR}")
+            add_custom_target(LondonTrackerCmajorPatches ALL
+                COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_BUNDLE_CONTENT_DIR:LondonTracker>/Resources/CmajorPatches"
+                COMMAND rsync -a --delete --exclude .DS_Store "${LT_CMAJOR_PATCHES_DIR}/"
+                        "$<TARGET_BUNDLE_CONTENT_DIR:LondonTracker>/Resources/CmajorPatches/"
+                COMMENT "Syncing bundled Cmajor patches"
+                VERBATIM)
+            add_dependencies(LondonTrackerCmajorPatches LondonTracker)
+        endif()
     endif()
 else()
     message(STATUS "Cmajor support OFF")

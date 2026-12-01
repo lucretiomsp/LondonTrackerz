@@ -191,6 +191,105 @@ public:
         return true;
     }
 
+    //==============================================================================
+    /** Whole-pattern clipboard text: a header line with the length, then one line per row
+        with one packed step (16 hex digits) per track, separated by spaces. */
+    static inline const juce::String clipboardHeaderPrefix = "LONDONTRACKER-PATTERN";
+
+    juce::String toClipboardText() const
+    {
+        const int len = getLength();
+        juce::String text = clipboardHeaderPrefix + " 1 " + juce::String (len) + "\n";
+
+        for (int r = 0; r < len; ++r)
+        {
+            juce::StringArray cells;
+
+            for (int t = 0; t < numTracks; ++t)
+                cells.add (juce::String::toHexString ((juce::int64) getStep (t, r).pack()).paddedLeft ('0', 16));
+
+            text << cells.joinIntoString (" ") << "\n";
+        }
+
+        return text;
+    }
+
+    static bool isPatternClipboardText (const juce::String& text)
+    {
+        return text.trimStart().startsWith (clipboardHeaderPrefix);
+    }
+
+    /** Replaces the whole pattern (steps and length). Returns false if the text isn't a pattern. */
+    bool pasteFromClipboardText (const juce::String& text)
+    {
+        auto lines = juce::StringArray::fromLines (text.trim());
+
+        if (lines.isEmpty() || ! lines[0].trim().startsWith (clipboardHeaderPrefix))
+            return false;
+
+        auto header = juce::StringArray::fromTokens (lines[0].trim(), " ", {});
+        header.removeEmptyStrings();
+        const int newLength = header.size() >= 3 ? header[2].getIntValue() : lines.size() - 1;
+
+        for (auto& track : steps)
+            for (auto& s : track)
+                s.store (Step{}.pack(), std::memory_order_release);
+
+        for (int r = 0; r + 1 < lines.size() && r < maxLength; ++r)
+        {
+            auto cells = juce::StringArray::fromTokens (lines[r + 1].trim(), " ", {});
+            cells.removeEmptyStrings();
+
+            for (int t = 0; t < cells.size() && t < numTracks; ++t)
+                if (cells[t].containsOnly ("0123456789abcdefABCDEF"))
+                    steps[(size_t) t][(size_t) r].store (Step::unpack ((uint64_t) cells[t].getHexValue64()).pack(),
+                                                         std::memory_order_release);
+        }
+
+        length.store (juce::jlimit (1, maxLength, newLength), std::memory_order_release);
+        sendChangeMessage();
+        return true;
+    }
+
+    //==============================================================================
+    /** A copy of the whole pattern (steps + length), for undo. Message thread. */
+    struct Snapshot
+    {
+        std::vector<uint64_t> steps;   // numTracks * maxLength packed steps, track-major
+        int length = defaultLength;
+
+        bool operator== (const Snapshot& other) const   { return length == other.length && steps == other.steps; }
+        bool operator!= (const Snapshot& other) const   { return ! operator== (other); }
+    };
+
+    Snapshot getSnapshot() const
+    {
+        Snapshot s;
+        s.length = getLength();
+        s.steps.reserve ((size_t) (numTracks * maxLength));
+
+        for (auto& track : steps)
+            for (auto& step : track)
+                s.steps.push_back (step.load (std::memory_order_acquire));
+
+        return s;
+    }
+
+    void restore (const Snapshot& s)
+    {
+        if (s.steps.size() != (size_t) (numTracks * maxLength))
+            return;
+
+        size_t i = 0;
+
+        for (auto& track : steps)
+            for (auto& step : track)
+                step.store (s.steps[i++], std::memory_order_release);
+
+        length.store (juce::jlimit (1, maxLength, s.length), std::memory_order_release);
+        sendChangeMessage();
+    }
+
 private:
     std::array<std::array<std::atomic<uint64_t>, maxLength>, numTracks> steps;
     std::atomic<int> length { defaultLength };

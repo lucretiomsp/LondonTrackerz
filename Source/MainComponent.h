@@ -8,6 +8,7 @@
 #include "PatternBankBar.h"
 #include "MidiInputHandler.h"
 #include "ProjectFile.h"
+#include "AudioMidiSettings.h"
 
 namespace lt
 {
@@ -71,7 +72,7 @@ private:
     juce::TextButton playButton { "PLAY" }, playRowButton { "PLAY ROW" }, stopButton { "STOP" },
                      editButton { "EDIT" }, clearButton { "CLEAR" },
                      loadButton { "LOAD SAMPLE" }, sliceButton { "SLICE" }, audioButton { "AUDIO/MIDI" },
-                     trackButton { "TRACK" }, midiOutButton { "MIDI OUT" }, midiInButton { "MIDI IN" }, instrumentButton { "INSTR" },
+                     trackButton { "TRACK" }, instrumentButton { "INSTR" },
                      fxButton { "FX" }, helpButton { "HELP" };
 
     ValueBox bpmBox      { "BPM",      20, 999, 136, 1, 10 };
@@ -94,6 +95,7 @@ private:
     juce::File projectFile;          // empty = never saved ("Untitled")
     juce::String savedFingerprint;   // project state (without audio data) at the last save / load / new
     bool saveChangesDialogOpen = false;
+    static constexpr int lengthUndoId = 1;   // PatternEditor::performUndoable mergeId of LENGTH box changes
 
     juce::String getProjectName() const;
     juce::String computeFingerprint();
@@ -111,8 +113,7 @@ private:
     void loadSampleFile (int track, const juce::File&);
     void browseForSample (int track);
     void showTrackMenu (int track);
-    void showMidiOutMenu();
-    void showMidiInMenu();
+    void showAudioSettings();   ///< AUDIO/MIDI dialog: MIDI OUT port, MIDI IN, audio device
     void showInstrumentMenu (int track);
     void addInstrumentItems (juce::PopupMenu&, int track);
     void loadInstrument (int track, const juce::PluginDescription&);

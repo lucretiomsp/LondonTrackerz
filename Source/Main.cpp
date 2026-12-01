@@ -15,7 +15,7 @@ public:
         return isPluginScanProcess (cl) || cl.contains ("--snapshot") || cl.contains ("--helpsnapshot")
                 || cl.contains ("--plugintest") || cl.contains ("--fxtest") || cl.contains ("--projecttest")
                 || cl.contains ("--cctest") || cl.contains ("--mutesolotest") || cl.contains ("--rangetest")
-                || cl.contains ("--scopetest");
+                || cl.contains ("--scopetest") || cl.contains ("--projectload") || cl.contains ("--undotest");
     }
 
     static bool isPluginScanProcess (const juce::String& commandLine)
@@ -209,6 +209,14 @@ private:
             return true;
         }
 
+        if (auto i = args.indexOf ("--projectload"); i >= 0)
+        {
+            const bool ok = lt::selftest::runProjectLoadTest (*trackerEngine, argFile (i), argFile (i + 1));
+            setApplicationReturnValue (ok ? 0 : 1);
+            quit();
+            return true;
+        }
+
         if (auto i = args.indexOf ("--cctest"); i >= 0)
         {
             const bool ok = lt::selftest::runCcMapTest (*trackerEngine, argFile (i), argFile (i + 1));
@@ -228,6 +236,14 @@ private:
         if (auto i = args.indexOf ("--mutesolotest"); i >= 0)
         {
             const bool ok = lt::selftest::runMuteSoloTest (*trackerEngine, argFile (i));
+            setApplicationReturnValue (ok ? 0 : 1);
+            quit();
+            return true;
+        }
+
+        if (auto i = args.indexOf ("--undotest"); i >= 0)
+        {
+            const bool ok = lt::selftest::runUndoTest (*trackerEngine, argFile (i));
             setApplicationReturnValue (ok ? 0 : 1);
             quit();
             return true;

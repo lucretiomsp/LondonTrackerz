@@ -15,8 +15,14 @@ namespace te = tracktion::engine;
         3. /usr/local/lib, /opt/homebrew/lib
     Without it the app runs as before, just without Cmajor patches.
 
-    Patches are picked up from ~/Library/Audio/Plug-Ins/Cmajor and /Library/Audio/Plug-Ins/Cmajor
-    (searched recursively, scanned at startup); other folders can be added in the plugin list.
+    Patches are picked up from ~/Library/Audio/Plug-Ins/Cmajor, /Library/Audio/Plug-Ins/Cmajor and
+    the ones bundled in LondonTracker.app/Contents/Resources/CmajorPatches (copied from the repo's
+    cmajorPatches/ folder by the build) - searched recursively, scanned at startup; other folders
+    can be added in the plugin list.
+
+    A patch is identified by its manifest's absolute path (in the PluginDescription and in its
+    state blob), so a project saved with the app elsewhere finds it again by name, and
+    relocateState() points the saved state at the patch actually loaded.
 */
 namespace lt::cmajor
 {
@@ -31,6 +37,17 @@ namespace lt::cmajor
     juce::File getRuntimeFile();        // the dylib that was loaded, or {}
 
     bool isPatch (const juce::PluginDescription&);
+
+    /** Contents/Resources/CmajorPatches in the running app (may not exist). */
+    juce::File getBundledPatchesFolder();
+
+    /** The .cmajorpatch manifest a patch description refers to, or {} if it isn't one. */
+    juce::File getPatchFile (const juce::PluginDescription&);
+
+    /** A patch's state blob carries its manifest path, and restoring it reloads the patch from
+        there. Rewrites that path to the patch `loaded` refers to (for state saved with the patch
+        at another location). Returns true if the blob was changed. */
+    bool relocateState (juce::MemoryBlock& state, const juce::PluginDescription& loaded);
 
     /** Patches JIT-compile in the background after loading, and are silent until that's done.
         True if the plugin isn't a Cmajor patch, or its patch is built and ready to play. */

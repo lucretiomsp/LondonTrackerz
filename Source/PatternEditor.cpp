@@ -1,4 +1,5 @@
 #include "PatternEditor.h"
+#include "FillExpression.h"
 
 namespace lt
 {
@@ -97,6 +98,111 @@ void PatternEditor::togglePlay (bool fromCursor)
         onStateChange();
 }
 
+//==============================================================================
+int PatternEditor::getEditedPatternIndex() const
+{
+    // `pattern` follows the engine's current pattern from the timer, so it can lag a tick behind
+    for (int i = 0; i < PatternBank::numPatterns; ++i)
+        if (&engine.getPattern (i) == pattern)
+            return i;
+
+    return engine.getCurrentPattern();
+}
+
+PatternEditor::UndoState PatternEditor::captureState (int patternIndex) const
+{
+    UndoState s;
+    s.patternIndex = patternIndex;
+    s.data = engine.getPattern (patternIndex).getSnapshot();
+    s.cursorRow = cursorRow;
+    s.cursorTrack = cursorTrack;
+    s.cursorColumn = cursorColumn;
+    return s;
+}
+
+void PatternEditor::performUndoable (const std::function<void()>& edit, int patternIndex, int mergeId)
+{
+    if (patternIndex < 0)
+        patternIndex = getEditedPatternIndex();
+
+    auto before = captureState (patternIndex);
+    before.mergeId = mergeId;
+    before.time = juce::Time::getMillisecondCounter();
+
+    edit();
+
+    if (engine.getPattern (patternIndex).getSnapshot() == before.data)
+        return;   // navigation, auditioning... nothing to undo
+
+    redoStack.clear();
+
+    if (mergeId != 0 && ! undoStack.empty())
+    {
+        auto& last = undoStack.back();
+
+        if (last.mergeId == mergeId && last.patternIndex == patternIndex && before.time - last.time < 1000)
+        {
+            last.time = before.time;   // same gesture: keep the state from before it started
+            return;
+        }
+    }
+
+    undoStack.push_back (std::move (before));
+
+    while ((int) undoStack.size() > maxUndoLevels)
+        undoStack.pop_front();
+}
+
+PatternEditor::UndoState PatternEditor::applyState (const UndoState& state)
+{
+    auto replaced = captureState (state.patternIndex);
+    auto& target = engine.getPattern (state.patternIndex);
+    target.restore (state.data);
+
+    // Show the pattern that changed (stopped: switches at once; playing: it'd only be queued)
+    if (state.patternIndex != engine.getCurrentPattern() && ! engine.isPlaying())
+        engine.selectPattern (state.patternIndex);
+
+    stopAudition();
+    clearSelection();
+    cursorRow = juce::jlimit (0, target.getLength() - 1, state.cursorRow);
+    cursorColumn = juce::jlimit (0, (int) getColumns().size() - 1, state.cursorColumn);
+    setCursorTrack (state.cursorTrack);
+    repaint();
+
+    if (onStateChange)
+        onStateChange();   // LENGTH box, pattern name
+
+    return replaced;
+}
+
+void PatternEditor::undo()
+{
+    if (undoStack.empty())
+        return;
+
+    const auto state = std::move (undoStack.back());
+    undoStack.pop_back();
+    redoStack.push_back (applyState (state));
+}
+
+void PatternEditor::redo()
+{
+    if (redoStack.empty())
+        return;
+
+    const auto state = std::move (redoStack.back());
+    redoStack.pop_back();
+    undoStack.push_back (applyState (state));
+}
+
+void PatternEditor::clearUndoHistory()
+{
+    undoStack.clear();
+    redoStack.clear();
+}
+
+//==============================================================================
 int PatternEditor::getCentreRow() const
 {
     const auto playing = engine.getPlayingRow();
@@ -838,9 +944,12 @@ void PatternEditor::midiNoteOn (int note, int velocity, bool writeToPattern)
     if (! (editMode && writeToPattern))
         return;
 
-    s.velocity = vel;
-    setCursorStep (s);
-    advance();
+    performUndoable ([&]
+    {
+        s.velocity = vel;
+        setCursorStep (s);
+        advance();
+    });
 }
 
 void PatternEditor::midiNoteOff (int note)
@@ -1151,6 +1260,16 @@ void PatternEditor::fillSelection (int every)
     if (every < 1)
         return;
 
+    std::vector<bool> cycle ((size_t) every, false);
+    cycle[0] = true;
+    fillWithCycle (cycle);
+}
+
+void PatternEditor::fillWithCycle (const std::vector<bool>& cycle)
+{
+    if (cycle.empty())
+        return;
+
     // With no selection, fill from the cursor down to the end of the pattern
     auto rows = getSelectedRows();
     const auto tracks = getSelectedTracks();
@@ -1158,15 +1277,15 @@ void PatternEditor::fillSelection (int every)
     if (! hasSelection())
         rows = { cursorRow, pattern->getLength() };
 
-    // A C-3 (MIDI 60) at full velocity on every N-th row from the top of the
-    // selection; the rows in between are cleared.
+    // A C-3 (MIDI 60) at full velocity on the cycle's onsets, the cycle starting at the top
+    // of the selection and repeating; the rows in between are cleared.
     Step hit;
     hit.note = 60;
     hit.velocity = 127;
 
     for (int t = tracks.getStart(); t < tracks.getEnd(); ++t)
         for (int r = rows.getStart(); r < rows.getEnd(); ++r)
-            pattern->setStep (t, r, (r - rows.getStart()) % every == 0 ? hit : Step {});
+            pattern->setStep (t, r, cycle[(size_t) (r - rows.getStart()) % cycle.size()] ? hit : Step {});
 
     if (! hasSelection())
     {
@@ -1176,6 +1295,36 @@ void PatternEditor::fillSelection (int every)
     }
 
     repaint();
+}
+
+juce::String PatternEditor::fillWithExpression (const juce::String& text)
+{
+    const auto result = FillExpression::parse (text.toStdString());
+
+    if (! result.ok())
+        return juce::String (result.error);
+
+    lastFillExpression = text.trim();
+    performUndoable ([this, &result] { fillWithCycle (result.onsets); });
+    return {};
+}
+
+void PatternEditor::showFillPrompt (juce::Point<int> near)
+{
+    fillPrompt = std::make_unique<FillPrompt> (lastFillExpression);
+    fillPrompt->onSubmit = [this] (const juce::String& text) { return fillWithExpression (text); };
+    fillPrompt->onClose = [this] (bool returnFocus)
+    {
+        fillPrompt.reset();
+
+        if (returnFocus)
+            grabKeyboardFocus();
+    };
+
+    addAndMakeVisible (*fillPrompt);
+    fillPrompt->setTopLeftPosition (near.translated (8, 8));
+    fillPrompt->setBounds (fillPrompt->getBounds().constrainedWithin (getLocalBounds().reduced (4)));
+    fillPrompt->focus();
 }
 
 void PatternEditor::showContextMenu()
@@ -1190,19 +1339,24 @@ void PatternEditor::showContextMenu()
 
     juce::PopupMenu m;
     m.addSectionHeader (what);
+    m.addItem ("Undo          Cmd+Z", canUndo(), false, [this] { undo(); });
+    m.addItem ("Redo    Cmd+Shift+Z", canRedo(), false, [this] { redo(); });
+    m.addSeparator();
     m.addItem ("Copy          Cmd+C", [this] { copySelection(); });
-    m.addItem ("Cut           Cmd+X", [this] { cutSelection(); });
-    m.addItem ("Paste         Cmd+V", canPaste, false, [this] { paste(); });
+    m.addItem ("Cut           Cmd+X", [this] { performUndoable ([this] { cutSelection(); }); });
+    m.addItem ("Paste         Cmd+V", canPaste, false, [this] { performUndoable ([this] { paste(); }); });
     m.addSeparator();
 
     juce::PopupMenu fill;
     // Note values with one row = a 1/16: 1/4 = every 4 rows, 1/8 = every 2, 1/16 = every row
-    fill.addItem ("1/4",  [this] { fillSelection (4); });
-    fill.addItem ("1/8",  [this] { fillSelection (2); });
-    fill.addItem ("1/16", [this] { fillSelection (1); });
+    fill.addItem ("1/4",  [this] { performUndoable ([this] { fillSelection (4); }); });
+    fill.addItem ("1/8",  [this] { performUndoable ([this] { fillSelection (2); }); });
+    fill.addItem ("1/16", [this] { performUndoable ([this] { fillSelection (1); }); });
+    fill.addSeparator();
+    fill.addItem ("Expression...", [this, at = getMouseXYRelative()] { showFillPrompt (at); });
     m.addSubMenu ("Fill", fill);
 
-    m.addItem ("Clear           DEL", [this] { clearSelectionContents(); });
+    m.addItem ("Clear           DEL", [this] { performUndoable ([this] { clearSelectionContents(); }); });
     m.addItem ("Select all    Cmd+A", [this] { selectAll(); });
 
     m.showMenuAsync (juce::PopupMenu::Options().withMousePosition());
@@ -1232,6 +1386,27 @@ int PatternEditor::hexDigit (juce::juce_wchar c)
 }
 
 bool PatternEditor::keyPressed (const juce::KeyPress& key)
+{
+    const auto mods = key.getModifiers();
+
+    // Cmd+Z undo, Cmd+Shift+Z (or Cmd+Y) redo
+    if (mods.isCommandDown() && key.getKeyCode() == 'Z')
+    {
+        if (mods.isShiftDown())  redo();
+        else                     undo();
+
+        return true;
+    }
+
+    if (mods.isCommandDown() && key.getKeyCode() == 'Y')   { redo(); return true; }
+
+    // Every other key: whatever it changes in the pattern is one undo step
+    bool handled = false;
+    performUndoable ([&] { handled = handleKey (key); });
+    return handled;
+}
+
+bool PatternEditor::handleKey (const juce::KeyPress& key)
 {
     const auto mods = key.getModifiers();
     const auto code = key.getKeyCode();

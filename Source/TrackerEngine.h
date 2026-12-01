@@ -239,8 +239,6 @@ public:
     /** Offline-renders `seconds` of the pattern (all sampler channels) to a WAV file. */
     bool renderToFile (const juce::File&, double seconds);
 
-    void showAudioSettings();
-
 private:
     struct Channel
     {

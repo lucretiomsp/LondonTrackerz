@@ -96,17 +96,63 @@ bool isPatch (const juce::PluginDescription& d)
     return te::isCmajorPatchPluginFormat (d);
 }
 
+juce::File getBundledPatchesFolder()
+{
+    return juce::File::getSpecialLocation (juce::File::currentApplicationFile)
+             .getChildFile ("Contents/Resources/CmajorPatches");
+}
+
+juce::File getPatchFile (const juce::PluginDescription& d)
+{
+    // fileOrIdentifier = "Cmajor:" + {"ID":..., "name":..., "location": <manifest path>}
+    const auto json = d.fileOrIdentifier.fromFirstOccurrenceOf (":", false, false);
+    const auto location = juce::JSON::parse (json)["location"].toString();
+
+    return juce::File::isAbsolutePath (location) ? juce::File (location) : juce::File();
+}
+
+bool relocateState (juce::MemoryBlock& state, const juce::PluginDescription& loaded)
+{
+    const auto patchFile = getPatchFile (loaded);
+
+    if (! isPatch (loaded) || patchFile == juce::File())
+        return false;
+
+    auto tree = juce::ValueTree::readFromData (state.getData(), state.getSize());
+    static const juce::Identifier location ("location");
+
+    if (! tree.isValid() || ! tree.hasProperty (location) || juce::File (tree[location].toString()) == patchFile)
+        return false;
+
+    tree.setProperty (location, patchFile.getFullPathName(), nullptr);
+    state.reset();
+    juce::MemoryOutputStream out (state, false);
+    tree.writeToStream (out);
+    return true;
+}
+
 int scanDefaultLocations (te::PluginManager& pm)
 {
     if (! isAvailable())
         return 0;
+
+    // Forget patches that are gone, e.g. one bundled in an app copy that has since moved -
+    // otherwise the menu lists it twice and the stale entry fails to load
+    for (const auto& d : pm.knownPluginList.getTypes())
+        if (isPatch (d) && ! getPatchFile (d).existsAsFile())
+            pm.knownPluginList.removeType (d);
 
     for (auto* format : pm.pluginFormatManager.getFormats())
     {
         if (! te::isCmajorPatchPluginFormat (format->getName()))
             continue;
 
-        juce::PluginDirectoryScanner scanner (pm.knownPluginList, *format, format->getDefaultLocationsToSearch(),
+        auto locations = format->getDefaultLocationsToSearch();
+
+        if (getBundledPatchesFolder().isDirectory())
+            locations.add (getBundledPatchesFolder());
+
+        juce::PluginDirectoryScanner scanner (pm.knownPluginList, *format, locations,
                                               true, juce::File(), false);
         juce::String name;
 

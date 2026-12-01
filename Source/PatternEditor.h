@@ -2,6 +2,8 @@
 
 #include "TrackerEngine.h"
 #include "TrackerLookAndFeel.h"
+#include "FillPrompt.h"
+#include <deque>
 
 namespace lt
 {
@@ -67,6 +69,27 @@ public:
     /** Write the played velocity (true, default) or the VELOCITY box value. */
     bool isUsingMidiVelocity() const noexcept       { return useMidiVelocity; }
     void setUsingMidiVelocity (bool b) noexcept     { useMidiVelocity = b; }
+
+    //==============================================================================
+    /** Undo / redo of pattern edits (Cmd+Z / Cmd+Shift+Z), maxUndoLevels deep. Each step
+        stores the whole pattern it changed (and the cursor), so undo works on any pattern
+        of the bank: undoing an edit of another pattern selects it again (when stopped). */
+    static constexpr int maxUndoLevels = 10;
+
+    void undo();
+    void redo();
+    bool canUndo() const noexcept                   { return ! undoStack.empty(); }
+    bool canRedo() const noexcept                   { return ! redoStack.empty(); }
+    int getNumUndoLevels() const noexcept           { return (int) undoStack.size(); }
+
+    /** Forget all undo / redo steps (new / loaded project). */
+    void clearUndoHistory();
+
+    /** Runs an edit as one undo step, recorded only if it changed the pattern.
+        patternIndex: the bank pattern it edits (-1 = the one shown in the editor).
+        mergeId != 0: consecutive edits with the same id within a second become one step
+        (e.g. dragging the LENGTH box). */
+    void performUndoable (const std::function<void()>& edit, int patternIndex = -1, int mergeId = 0);
 
     /** Takes a scope snapshot now instead of at the next scope tick (self-tests). */
     void refreshScopes()                            { updateScopes(); }
@@ -198,7 +221,29 @@ private:
     void paste();
     void clearSelectionContents();
     void fillSelection (int every);                 // C-3 at full velocity every N rows
+    void fillWithCycle (const std::vector<bool>&);  // C-3 on the onsets, cycle repeated over the rows
+    juce::String fillWithExpression (const juce::String&);   // FillExpression.h; returns an error
+    void showFillPrompt (juce::Point<int> near);
     void showContextMenu();
+
+    std::unique_ptr<FillPrompt> fillPrompt;
+    juce::String lastFillExpression { "#(5 16)" };
+
+    // Undo
+    struct UndoState
+    {
+        int patternIndex = 0;
+        Pattern::Snapshot data;
+        int cursorRow = 0, cursorTrack = 0, cursorColumn = 0;
+        int mergeId = 0;
+        juce::uint32 time = 0;
+    };
+
+    std::deque<UndoState> undoStack, redoStack;   // oldest first
+    int getEditedPatternIndex() const;            // bank index of `pattern`
+    UndoState captureState (int patternIndex) const;
+    UndoState applyState (const UndoState&);      // returns the state it replaced
+    bool handleKey (const juce::KeyPress&);       // keyPressed() minus undo, run as one undo step
 
     // Editing
     int getCentreRow() const;

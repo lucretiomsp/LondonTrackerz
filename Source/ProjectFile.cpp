@@ -1,4 +1,5 @@
 #include "ProjectFile.h"
+#include "CmajorSupport.h"
 
 namespace lt::ProjectFile
 {
@@ -260,10 +261,16 @@ namespace
 
         if (const auto base64 = saved[ids::state].toString(); base64.isNotEmpty())
         {
-            juce::MemoryOutputStream mo;
+            juce::MemoryBlock mb;
+            juce::MemoryOutputStream mo (mb, false);
 
             if (juce::Base64::convertFromBase64 (mo, base64) && mo.getDataSize() > 0)
-                instance->setStateInformation (mo.getData(), (int) mo.getDataSize());
+            {
+                mo.flush();
+                mb.setSize (mo.getDataSize());
+                cmajor::relocateState (mb, p.desc);   // a patch saved at another path (e.g. bundled in a moved app)
+                instance->setStateInformation (mb.getData(), (int) mb.getSize());
+            }
         }
 
         // Then any parameter the blob didn't bring back (matched by id; notifying the host keeps
