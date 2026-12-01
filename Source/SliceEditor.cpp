@@ -11,6 +11,8 @@ namespace
     const juce::Colour sliceHover   { 0xffffffff };
     const juce::Colour sliceShade   { 0x18ffffff };
     const juce::Colour clickMarker  { 0xff4488ff };
+    const juce::Colour rangeMarker  { 0xff55ddff };
+    const juce::Colour outsideShade { 0xa0000000 };   // dims what's outside the start / end points
     constexpr float clickMarkerFadePerTick = 1.0f / 12.0f;   // ~400 ms at 30 Hz
 }
 
@@ -33,6 +35,7 @@ void SliceWaveform::setChannel (int newChannel)
 
     channel = newChannel;
     hoverSlice = draggingSlice = auditioningSlice = clickMarkerSample = -1;
+    hoverMarker = draggingMarker = Marker::none;
     clickMarkerAlpha = 0.0f;
     stopTimer();
     lastBuffer = engine.getSampleBuffer (channel).get();
@@ -133,6 +136,26 @@ int SliceWaveform::xToSample (int x) const
     const int len = getLength();
     const double s = viewStart + (x - getWaveArea().getX()) * samplesPerPixel();
     return juce::jlimit (0, juce::jmax (0, len - 1), (int) std::round (s));
+}
+
+int SliceWaveform::xToPosition (int x) const
+{
+    const double s = viewStart + (x - getWaveArea().getX()) * samplesPerPixel();
+    return juce::jlimit (0, getLength(), (int) std::round (s));
+}
+
+SliceWaveform::Marker SliceWaveform::findMarkerNear (int x, int tolerance) const
+{
+    if (getLength() == 0)
+        return Marker::none;
+
+    const int ds = std::abs (sampleToX (engine.getSampleStart (channel)) - x);
+    const int de = std::abs (sampleToX (engine.getSampleEnd (channel)) - x);
+
+    if (ds > tolerance && de > tolerance)
+        return Marker::none;
+
+    return ds <= de ? Marker::start : Marker::end;
 }
 
 int SliceWaveform::findLineNear (int x, int tolerance) const
@@ -291,6 +314,38 @@ void SliceWaveform::paint (juce::Graphics& g)
         }
     }
 
+    // Start / end points: dim what never plays, S / E flags at the bottom
+    if (len > 0)
+    {
+        const int xs = sampleToX (engine.getSampleStart (channel));
+        const int xe = sampleToX (engine.getSampleEnd (channel));
+
+        g.setColour (outsideShade);
+
+        if (xs > r.getX())      g.fillRect (r.getX(), r.getY(), juce::jmin (xs, r.getRight()) - r.getX(), r.getHeight());
+        if (xe < r.getRight())  g.fillRect (juce::jmax (xe, r.getX()), r.getY(), r.getRight() - juce::jmax (xe, r.getX()), r.getHeight());
+
+        g.setFont (trackerFont (12.0f));
+
+        for (auto m : { Marker::start, Marker::end })
+        {
+            const bool isStart = m == Marker::start;
+            const int x = isStart ? xs : xe - 1;
+
+            if (x < r.getX() - 1 || x > r.getRight())
+                continue;
+
+            const bool hot = m == hoverMarker || m == draggingMarker;
+            g.setColour (hot ? sliceHover : rangeMarker);
+            g.fillRect (x, r.getY(), 2, r.getHeight());
+
+            const juce::Rectangle<int> flag (isStart ? x : x - 12, r.getBottom() - 14, 14, 14);
+            g.fillRect (flag);
+            g.setColour (Palette::patternBg);
+            g.drawText (isStart ? "S" : "E", flag, juce::Justification::centred, false);
+        }
+    }
+
     if (len == 0)
     {
         g.setColour (Palette::valueText);
@@ -301,12 +356,25 @@ void SliceWaveform::paint (juce::Graphics& g)
 //==============================================================================
 void SliceWaveform::mouseMove (const juce::MouseEvent& e)
 {
-    const int h = findLineNear (e.x, 4);
+    // The start / end markers win over a slice line under the mouse
+    const auto m = findMarkerNear (e.x, 5);
+    const int h = m == Marker::none ? findLineNear (e.x, 4) : -1;
 
-    if (h != hoverSlice)
+    if (h != hoverSlice || m != hoverMarker)
     {
         hoverSlice = h;
-        setMouseCursor (h > 0 ? juce::MouseCursor::LeftRightResizeCursor : juce::MouseCursor::NormalCursor);
+        hoverMarker = m;
+        setMouseCursor (h > 0 || m != Marker::none ? juce::MouseCursor::LeftRightResizeCursor : juce::MouseCursor::NormalCursor);
+        repaint();
+    }
+}
+
+void SliceWaveform::mouseExit (const juce::MouseEvent&)
+{
+    if (hoverSlice >= 0 || hoverMarker != Marker::none)
+    {
+        hoverSlice = -1;
+        hoverMarker = Marker::none;
         repaint();
     }
 }
@@ -316,7 +384,14 @@ void SliceWaveform::mouseDown (const juce::MouseEvent& e)
     if (getLength() == 0)
         return;
 
-    draggingSlice = findLineNear (e.x, 4);
+    draggingMarker = findMarkerNear (e.x, 5);
+    draggingSlice = draggingMarker == Marker::none ? findLineNear (e.x, 4) : -1;
+
+    if (draggingMarker != Marker::none)
+    {
+        repaint();
+        return;
+    }
 
     if (draggingSlice < 0 && e.getNumberOfClicks() == 1)
     {
@@ -331,6 +406,18 @@ void SliceWaveform::mouseDown (const juce::MouseEvent& e)
 
 void SliceWaveform::mouseDrag (const juce::MouseEvent& e)
 {
+    if (draggingMarker != Marker::none)
+    {
+        // Start stays before the end and vice versa (at least one sample plays)
+        const int start = engine.getSampleStart (channel), end = engine.getSampleEnd (channel);
+        const int pos = xToPosition (e.x);
+
+        if (draggingMarker == Marker::start)  engine.setSampleRange (channel, juce::jmin (pos, end - 1), end);
+        else                                  engine.setSampleRange (channel, start, juce::jmax (pos, start + 1));
+
+        return;
+    }
+
     if (draggingSlice <= 0)
         return;
 
@@ -357,6 +444,12 @@ void SliceWaveform::mouseUp (const juce::MouseEvent&)
     }
 
     draggingSlice = -1;
+
+    if (draggingMarker != Marker::none)
+    {
+        draggingMarker = Marker::none;
+        repaint();
+    }
 }
 
 void SliceWaveform::timerCallback()
@@ -377,6 +470,15 @@ void SliceWaveform::mouseDoubleClick (const juce::MouseEvent& e)
 {
     if (getLength() == 0)
         return;
+
+    // On a start / end marker: reset it to the sample start / end
+    if (const auto m = findMarkerNear (e.x, 5); m != Marker::none)
+    {
+        if (m == Marker::start)  engine.setSampleRange (channel, 0, engine.getSampleEnd (channel));
+        else                     engine.setSampleRange (channel, engine.getSampleStart (channel), getLength());
+
+        return;
+    }
 
     auto s = engine.getSlices (channel);
     const int line = findLineNear (e.x, 5);
@@ -477,7 +579,7 @@ void SliceEditor::updateInfo()
 
     const auto n = (int) engine.getSlices (waveform.getChannel()).size();
     infoBox.setText ("TRACK " + juce::String (waveform.getChannel() + 1).paddedLeft ('0', 2) + "  " + juce::String (n) + (n == 1 ? " SLICE" : " SLICES") + "  CC20: C14 00.." + hex2 (n - 1)
-                     + "  DBLCLICK ADD/DEL  DRAG MOVE  CLICK PLAY");
+                     + "  DBLCLICK ADD/DEL  DRAG MOVE  CLICK PLAY  S/E START/END");
 }
 
 void SliceEditor::paint (juce::Graphics& g)
@@ -530,7 +632,22 @@ bool SliceEditor::keyPressed (const juce::KeyPress& key)
         return true;
     }
 
+    // Piano keys audition the track like in the pattern (slice keys tracks play slices)
+    return onNoteKey != nullptr && onNoteKey (key);
+}
+
+bool SliceEditor::keyStateChanged (bool)
+{
+    if (onNoteKeyRelease)
+        onNoteKeyRelease (false);
+
     return false;
+}
+
+void SliceEditor::focusLost (FocusChangeType)
+{
+    if (onNoteKeyRelease)
+        onNoteKeyRelease (true);
 }
 
 } // namespace lt

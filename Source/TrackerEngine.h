@@ -2,6 +2,7 @@
 
 #include "TrackerSequencerPlugin.h"
 #include "SlicerSamplerPlugin.h"
+#include "ScopeTapPlugin.h"
 #include "PluginHosting.h"
 
 namespace lt
@@ -76,6 +77,15 @@ public:
     bool isMuted (int channel) const;
     void setMuted (int channel, bool);
 
+    /** Solo: while any track is soloed, only soloed tracks play (Tracktion's track solo). */
+    bool isSoloed (int channel) const;
+    void setSoloed (int channel, bool);
+    /** Solo this track alone (clears every other solo); soloing an already exclusive track clears it. */
+    void setSoloExclusive (int channel);
+    bool isAnySoloed() const;
+    /** False when the track is muted, or silenced because other tracks are soloed. */
+    bool isAudible (int channel) const;
+
     /** Slice keys mode: typed notes become C-3 + "C14 xx" (slice xx = semitones above C-3). */
     bool isSliceKeys (int channel) const            { return channels[(size_t) channel].sliceKeys; }
     void setSliceKeys (int channel, bool);
@@ -105,6 +115,14 @@ public:
     /** Slice start positions in samples; always sorted and starting with 0. */
     const std::vector<int>& getSlices (int channel) const               { return channels[(size_t) channel].slices; }
     void setSlices (int channel, std::vector<int>);
+
+    /** Start / end points in samples: only [start, end) plays (slices are clipped to it).
+        A new sample resets them to the whole sample (0, length). */
+    int getSampleStart (int channel) const                              { return channels[(size_t) channel].rangeStart; }
+    int getSampleEnd (int channel) const                                { return channels[(size_t) channel].rangeEnd; }
+    void setSampleRange (int channel, int start, int end);
+
+    /** Transient slices within the start / end points. */
     void autoSlice (int channel, int numSlices);
 
     /** Plays slice `index` of a channel at original pitch (slice CC + note). */
@@ -118,6 +136,10 @@ public:
     /** Plays a note immediately through the channel's MIDI 2.0 path (velocity 0..127). */
     void auditionNoteOn (int channel, int note, uint8_t velocity);
     void auditionNoteOff (int channel, int note);
+
+    /** The channel's scope tap (end of the chain, before volume): what the header scope shows.
+        Disabled (silent) in MIDI OUT mode. */
+    const ScopeTapPlugin* getScopeTap (int channel) const               { return channels[(size_t) channel].scope.get(); }
 
     /** Short description for headers: "SMP name", "MIDI CH 3" or "VST name". */
     juce::String describeChannel (int channel) const;
@@ -225,6 +247,7 @@ private:
         te::AudioTrack* track = nullptr;
         juce::ReferenceCountedObjectPtr<TrackerSequencerPlugin> sequencer;
         juce::ReferenceCountedObjectPtr<SlicerSamplerPlugin> slicer;
+        juce::ReferenceCountedObjectPtr<ScopeTapPlugin> scope;   // after the slicer: instrument & FX get inserted before it
         te::ExternalPlugin::Ptr instrument;
         std::array<te::ExternalPlugin::Ptr, maxEffects> effects;
         std::array<bool, maxEffects> effectBypassed {};
@@ -239,6 +262,7 @@ private:
         double sampleRate = 44100.0;
         juce::String sampleName;
         std::vector<int> slices { 0 };
+        int rangeStart = 0, rangeEnd = 0;   // start / end points (end = length after setSample)
         int previewSlice = -1;      // slice held by auditionFrom() in MIDI OUT mode
     };
 

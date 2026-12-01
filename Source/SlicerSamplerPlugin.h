@@ -39,6 +39,11 @@ public:
     /** Message thread. Slice start positions in samples; sorted, first must be 0. */
     void setSlices (const std::vector<int>& sliceStarts);
 
+    /** Message thread. Start / end points: only [start, end) ever plays. Slices are clipped to it
+        (slice 0 starts at the start point, the last one ends at the end point; a slice wholly
+        outside is silent). Reset to the whole sample by setSample(). */
+    void setRange (int start, int end);
+
     /** Message thread. Preview: plays the sample at original pitch from `startSample` to the end
         (slice editor click); stopPreview() fades it out. Independent of MIDI and slices. */
     void startPreview (int startSample)                      { pendingPreviewStart.store (juce::jmax (0, startSample)); }
@@ -92,6 +97,7 @@ private:
     SampleBuffer sample;
     double sampleFileRate = 44100.0;
     std::vector<int> slices;
+    int rangeStart = 0, rangeEnd = std::numeric_limits<int>::max();   // clamped to the sample length on use
 
     std::array<Voice, numVoices> voices;
     double outputRate = 44100.0;

@@ -146,6 +146,12 @@ void PatternEditor::timerCallback()
         repaint();
     }
 
+    if (++scopeTickCount >= scopeTicks)
+    {
+        scopeTickCount = 0;
+        updateScopes();
+    }
+
     // Drag-select past the top / bottom edge: scroll the frozen view and keep extending
     if (dragStartRow >= 0 && dragAutoScroll != 0 && ++autoScrollTicks >= 3)
     {
@@ -171,7 +177,14 @@ void PatternEditor::resized()
     }
 
     rowHeight = juce::roundToInt (fontHeight * 1.2f);
-    headerHeight = juce::roundToInt (fontHeight * 1.15f) * 2 + 8;
+    headerLineHeight = juce::roundToInt (fontHeight * 1.15f);
+    controlsHeight = headerLineHeight * 2 + 8;
+
+    // Scopes: near-square, in the black band between the grey strip and the rows - but never
+    // more than a quarter of the editor, so short windows still show plenty of rows
+    scopeHeight = juce::jlimit (30, juce::jmax (30, (getHeight() - controlsHeight) / 4),
+                                juce::roundToInt ((float) trackWidth * 0.62f));
+    headerHeight = controlsHeight + scopeHeight + scopeBandPad * 2;
 
     // Centre the table when every track fits, otherwise start at the left
     const int fullWidth = rowNumberWidth + trackWidth * numTracks;
@@ -207,7 +220,7 @@ int PatternEditor::trackAtX (int x) const
 juce::Rectangle<int> PatternEditor::getSliceKeysButton (int track) const
 {
     // Right end of the column-label line, after "FX2"
-    const int headerLine = (headerHeight - 8) / 2;
+    const int headerLine = headerLineHeight;
     const int x = charX (track, 17.5f);
     const int right = trackX (track) + trackWidth - 4;
     return { x, 4 + headerLine + 1, juce::jmax (12, right - x), juce::jmax (8, headerLine - 2) };
@@ -216,9 +229,29 @@ juce::Rectangle<int> PatternEditor::getSliceKeysButton (int track) const
 juce::Rectangle<int> PatternEditor::getPluginUIButton (int track) const
 {
     // Right end of the title line, lined up with the "SK" toggle below it
-    const int headerLine = (headerHeight - 8) / 2;
+    const int headerLine = headerLineHeight;
     const auto sk = getSliceKeysButton (track);
     return { sk.getX(), 4 + 1, sk.getWidth(), juce::jmax (8, headerLine - 2) };
+}
+
+juce::Rectangle<int> PatternEditor::getSoloButton (int track) const
+{
+    // Title line, just left of the "UI" button (lined up over FX2)
+    const auto ui = getPluginUIButton (track);
+    const int w = juce::jmax (10, juce::roundToInt (charWidth * 2.5f) - 2);
+    return { ui.getX() - 2 - w, ui.getY(), w, ui.getHeight() };
+}
+
+juce::Rectangle<int> PatternEditor::getMuteButton (int track) const
+{
+    const auto s = getSoloButton (track);
+    return s.withX (s.getX() - 2 - s.getWidth());
+}
+
+juce::Rectangle<int> PatternEditor::getScopeArea (int track) const
+{
+    // In the black band under the grey strip, one per track column
+    return { trackX (track) + 4, controlsHeight + scopeBandPad, trackWidth - 8, scopeHeight };
 }
 
 bool PatternEditor::hasPluginUI (int track) const
@@ -267,12 +300,18 @@ void PatternEditor::showPluginUIs (int track)
                      });
 }
 
+int PatternEditor::getFirstVisibleRow (int centreRow) const
+{
+    // The edit line stays centred while scrolling, except near the top: there the rows start
+    // right under the scopes and the edit line walks down until it reaches the middle
+    const int centreIndex = ((getHeight() - headerHeight) / rowHeight) / 2;
+    return juce::jmax (0, centreRow - centreIndex);
+}
+
 int PatternEditor::rowAtY (int y, int centreRow) const
 {
-    const int bodyHeight = getHeight() - headerHeight;
-    const int centreIndex = (bodyHeight / rowHeight) / 2;
     const int offset = (int) std::floor ((y - headerHeight) / (double) rowHeight);
-    return centreRow + offset - centreIndex;
+    return getFirstVisibleRow (centreRow) + offset;
 }
 
 void PatternEditor::ensureCursorTrackVisible()
@@ -322,20 +361,115 @@ void PatternEditor::drawCell (juce::Graphics& g, const Step& step, int track, in
     }
 }
 
+//==============================================================================
+void PatternEditor::updateScopes()
+{
+    ++scopeFrame;
+
+    const int lastTrack = juce::jmin (numTracks, firstVisibleTrack + getNumVisibleTracks());
+
+    for (int t = firstVisibleTrack; t < lastTrack; ++t)
+    {
+        auto& d = scopeData[(size_t) t];
+        bool silent = true;
+
+        // A tap that stopped moving (device stopped) or is off (MIDI OUT) reads as silence,
+        // so a frozen waveform never hangs around
+        auto* tap = engine.getScopeTap (t);
+        const int writePos = tap != nullptr ? tap->getWritePosition() : 0;
+        const bool moving = std::exchange (scopeWritePos[(size_t) t], writePos) != writePos;
+
+        if (tap != nullptr && tap->isEnabled() && moving)
+        {
+            tap->getLatest (d.data(), scopeSamples);
+
+            for (auto s : d)
+                if (std::abs (s) > 1.0e-4f) { silent = false; break; }
+        }
+
+        if (silent)
+            d.fill (0.0f);
+
+        // Flat and still flat: nothing to redraw (the grain only crawls while there's sound)
+        const bool wasSilent = std::exchange (scopeSilent[(size_t) t], silent);
+
+        if (! (silent && wasSilent))
+            repaint (getScopeArea (t));
+    }
+}
+
+void PatternEditor::drawScope (juce::Graphics& g, int track) const
+{
+    const auto area = getScopeArea (track);
+
+    if (! g.clipRegionIntersects (area))
+        return;
+
+    g.setColour (Palette::scopeBg);
+    g.fillRect (area);
+    drawAmigaBevel (g, area, true, 1);
+
+    // Chunky 3x3 "Amiga pixels", drawn 3x2 so there's a black line between rows: scanlines for free
+    constexpr int px = 3;
+    const auto inner = area.reduced (1);
+    const int cols = inner.getWidth() / px, rows = inner.getHeight() / px;
+
+    if (cols < 2 || rows < 3)
+        return;
+
+    const int x0 = inner.getX() + (inner.getWidth() - cols * px) / 2;
+    const int y0 = inner.getY() + (inner.getHeight() - rows * px) / 2;
+    const int mid = rows / 2;
+    const bool muted = ! engine.isAudible (track);   // muted, or silenced by another track's solo
+    const auto& d = scopeData[(size_t) track];
+
+    juce::RectangleList<int> grain, trace, clipped;
+
+    // Grain: sparse noise that crawls a little every frame (cheap LCG)
+    uint32_t seed = (scopeFrame * 2654435761u) ^ ((uint32_t) (track + 1) * 40503u);
+
+    for (int i = 0, n = cols * rows / 40; i < n; ++i)
+    {
+        seed = seed * 1664525u + 1013904223u;
+        grain.addWithoutMerging ({ x0 + (int) ((seed >> 8) % (uint32_t) cols) * px,
+                                   y0 + (int) ((seed >> 20) % (uint32_t) rows) * px, px, px - 1 });
+    }
+
+    // Trace: nearest sample per column (no interpolation, no smoothing), snapped to the
+    // pixel grid - single dots, like PT's scopes. Overdriven dots go red at the edges.
+    for (int c = 0; c < cols; ++c)
+    {
+        const float s = d[(size_t) (c * scopeSamples / cols)] * 1.5f;
+        const int y = juce::jlimit (0, rows - 1, mid - (int) std::floor (s * (float) mid));
+        const juce::Rectangle<int> dot { x0 + c * px, y0 + y * px, px, px - 1 };
+
+        if (std::abs (s) >= 1.0f)  clipped.addWithoutMerging (dot);
+        else                       trace.addWithoutMerging (dot);
+    }
+
+    const float alpha = muted ? 0.25f : 1.0f;
+    g.setColour (Palette::scopeGrain.withMultipliedAlpha (alpha));
+    g.fillRectList (grain);
+    g.setColour (Palette::scopeTrace.withMultipliedAlpha (alpha));
+    g.fillRectList (trace);
+    g.setColour (Palette::scopeClip.withMultipliedAlpha (alpha));
+    g.fillRectList (clipped);
+}
+
 void PatternEditor::paint (juce::Graphics& g)
 {
     g.fillAll (Palette::patternBg);
 
     const auto font = trackerFont (fontHeight);
     const float smallFont = juce::jmax (10.0f, fontHeight - 3.0f);
-    const int headerLine = (headerHeight - 8) / 2;
+    const int headerLine = headerLineHeight;
     const int visibleTracks = getNumVisibleTracks();
     const int lastTrack = juce::jmin (numTracks, firstVisibleTrack + visibleTracks);
     const int tableRight = trackX (lastTrack);
 
     // --- header: per-track name/mode + column labels
     {
-        auto header = getLocalBounds().removeFromTop (headerHeight);
+        auto header = getLocalBounds().removeFromTop (controlsHeight);
         drawPanel (g, header);
 
         const int line1Y = header.getY() + 4, line2Y = line1Y + headerLine;
@@ -355,7 +489,7 @@ void PatternEditor::paint (juce::Graphics& g)
         {
             auto box = juce::Rectangle<int> (trackX (t) + 1, header.getY() + 2, trackWidth - 2, header.getHeight() - 4);
             const bool current = t == cursorTrack;
-            const bool muted = engine.isMuted (t);
+            const bool silent = ! engine.isAudible (t);   // muted, or another track is soloed
 
             if (current)
             {
@@ -366,15 +500,29 @@ void PatternEditor::paint (juce::Graphics& g)
             drawAmigaBevel (g, box, current, 1);
 
             const auto textColour = current ? Palette::panelTextHi : Palette::panelText;
-            g.setColour (muted ? textColour.withMultipliedAlpha (0.4f) : textColour);
+            g.setColour (silent ? textColour.withMultipliedAlpha (0.4f) : textColour);
             g.setFont (trackerFont (smallFont + 0.5f));
 
-            const auto title = juce::String (t + 1).paddedLeft ('0', 2) + (muted ? "  MUTED  " : "  ")
-                                 + engine.describeChannel (t).toUpperCase();
+            const auto title = juce::String (t + 1).paddedLeft ('0', 2) + "  " + engine.describeChannel (t).toUpperCase();
             const bool hasUI = hasPluginUI (t);
             const auto ui = getPluginUIButton (t);
-            const int titleRight = hasUI ? ui.getX() - 3 : box.getRight() - 3;
+            const auto muteButton = getMuteButton (t), soloButton = getSoloButton (t);
+            const int titleRight = muteButton.getX() - 3;
             g.drawText (title, box.getX() + 5, line1Y, titleRight - box.getX() - 5, headerLine, juce::Justification::centredLeft, true);
+
+            // Mute / solo toggles: lit when on
+            auto toggle = [&] (juce::Rectangle<int> r, const char* text, bool on, juce::Colour onColour)
+            {
+                g.setColour (on ? onColour : Palette::bevelDark.withAlpha (0.35f));
+                g.fillRect (r);
+                drawAmigaBevel (g, r, on, 1);
+                g.setColour (on ? juce::Colours::black : textColour);
+                g.setFont (trackerFont (smallFont - 1.0f));
+                g.drawText (text, r, juce::Justification::centred, false);
+            };
+
+            toggle (muteButton, "M", engine.isMuted (t), Palette::muteOn);
+            toggle (soloButton, "S", engine.isSoloed (t), Palette::accent);
 
             // Plugin windows: reopen / bring to front
             if (hasUI)
@@ -410,12 +558,34 @@ void PatternEditor::paint (juce::Graphics& g)
         }
     }
 
+    // --- scope band: black, between the grey strip and the rows; the column lines run through it
+    {
+        const auto band = juce::Rectangle<int> (0, controlsHeight, getWidth(), headerHeight - controlsHeight);
+
+        if (g.clipRegionIntersects (band))
+        {
+            g.setColour (Palette::separator);
+            g.fillRect (tableX, band.getY(), 1, band.getHeight());
+
+            for (int t = firstVisibleTrack; t <= lastTrack; ++t)
+                g.fillRect (trackX (t), band.getY(), 1, band.getHeight());
+
+            for (int t = firstVisibleTrack; t < lastTrack; ++t)
+                drawScope (g, t);
+        }
+    }
+
     g.setFont (font);
 
     auto body = getLocalBounds().withTrimmedTop (headerHeight);
+
+    // A scope-only repaint (several times a second) mustn't redraw the whole pattern
+    if (! g.clipRegionIntersects (body))
+        return;
+
     const int visibleRows = body.getHeight() / rowHeight + 1;
-    const int centreIndex = (body.getHeight() / rowHeight) / 2;
     const int centreRow = getCentreRow();
+    const int firstRow = getFirstVisibleRow (centreRow);
     const int length = pattern->getLength();
     const int playRow = engine.getPlayingRow();
     const int rowsPerBeat = 4;
@@ -426,14 +596,14 @@ void PatternEditor::paint (juce::Graphics& g)
     std::array<bool, numTracks> muted {};
 
     for (int t = 0; t < numTracks; ++t)
-        muted[(size_t) t] = engine.isMuted (t);
+        muted[(size_t) t] = ! engine.isAudible (t);   // muted, or silenced by another track's solo
 
     g.saveState();
     g.reduceClipRegion (body);
 
     for (int i = 0; i < visibleRows; ++i)
     {
-        const int row = centreRow + i - centreIndex;
+        const int row = firstRow + i;
         const int y = body.getY() + i * rowHeight;
 
         if (row < 0 || row >= length)
@@ -533,11 +703,11 @@ void PatternEditor::advance()
         moveCursor (editStep);
 }
 
-void PatternEditor::enterNote (int note, int keyCode)
+void PatternEditor::enterNote (int note, int keyCode, bool writeToPattern)
 {
     if (engine.isSliceKeys (cursorTrack))
     {
-        enterSliceKey (note, keyCode);
+        enterSliceKey (note, keyCode, writeToPattern);
         return;
     }
 
@@ -554,7 +724,7 @@ void PatternEditor::enterNote (int note, int keyCode)
         auditionTrack = cursorTrack;
     }
 
-    if (! editMode)
+    if (! (editMode && writeToPattern))
         return;
 
     auto s = getCursorStep();   // keep the row's FX
@@ -564,7 +734,7 @@ void PatternEditor::enterNote (int note, int keyCode)
     advance();
 }
 
-void PatternEditor::enterSliceKey (int note, int keyCode)
+void PatternEditor::enterSliceKey (int note, int keyCode, bool writeToPattern)
 {
     // Slice keys mode: C-3 = slice 00, C#3 = 01, D-3 = 02 ... The row always gets the root
     // note (original pitch) and a "Cnn xx" slice select (nn = the track's slice CC, default
@@ -588,7 +758,7 @@ void PatternEditor::enterSliceKey (int note, int keyCode)
         auditionTrack = cursorTrack;
     }
 
-    if (! editMode)
+    if (! (editMode && writeToPattern))
         return;
 
     auto s = getCursorStep();
@@ -1147,19 +1317,8 @@ bool PatternEditor::keyPressed (const juce::KeyPress& key)
         {
             if (ch == '1' || ch == '`' || ch == '\\')    { enterNoteOff(); return true; }
 
-            // Ableton: Z / X octave down / up, C / V velocity down / up by 20
-            if (ch == 'z')  { setOctave (octave - 1); notify(); return true; }
-            if (ch == 'x')  { setOctave (octave + 1); notify(); return true; }
-            if (ch == 'c')  { setDefaultVelocity (juce::jmax (1, defaultVelocity - 20)); notify(); return true; }
-            if (ch == 'v')  { setDefaultVelocity (defaultVelocity + 20); notify(); return true; }
-
-            const int semitone = pianoKeyToSemitone (ch);
-
-            if (semitone >= 0)
-            {
-                enterNote ((octave + 2) * 12 + semitone, code);   // octave 3: A = C-3 = MIDI 60
+            if (handleNoteKey (key))
                 return true;
-            }
 
             break;
         }
@@ -1192,11 +1351,40 @@ bool PatternEditor::keyPressed (const juce::KeyPress& key)
     return false;
 }
 
+bool PatternEditor::handleNoteKey (const juce::KeyPress& key, bool writeToPattern)
+{
+    const auto mods = key.getModifiers();
+
+    if (mods.isCommandDown() || mods.isCtrlDown() || mods.isAltDown())
+        return false;
+
+    const auto ch = juce::CharacterFunctions::toLowerCase (key.getTextCharacter());
+    auto notify = [this] { if (onStateChange) onStateChange(); };
+
+    // Ableton: Z / X octave down / up, C / V velocity down / up by 20
+    if (ch == 'z')  { setOctave (octave - 1); notify(); return true; }
+    if (ch == 'x')  { setOctave (octave + 1); notify(); return true; }
+    if (ch == 'c')  { setDefaultVelocity (juce::jmax (1, defaultVelocity - 20)); notify(); return true; }
+    if (ch == 'v')  { setDefaultVelocity (defaultVelocity + 20); notify(); return true; }
+
+    const int semitone = pianoKeyToSemitone (ch);
+
+    if (semitone < 0)
+        return false;
+
+    enterNote ((octave + 2) * 12 + semitone, key.getKeyCode(), writeToPattern);   // octave 3: A = C-3 = MIDI 60
+    return true;
+}
+
+void PatternEditor::releaseNoteKey (bool force)
+{
+    if (auditionNote >= 0 && (force || ! juce::KeyPress::isKeyCurrentlyDown (auditionKeyCode)))
+        stopAudition();
+}
+
 bool PatternEditor::keyStateChanged (bool)
 {
-    if (auditionNote >= 0 && ! juce::KeyPress::isKeyCurrentlyDown (auditionKeyCode))
-        stopAudition();
-
+    releaseNoteKey();
     return false;
 }
 
@@ -1226,6 +1414,30 @@ void PatternEditor::mouseDown (const juce::MouseEvent& e)
             if (getSliceKeysButton (track).contains (e.getPosition()))
             {
                 engine.setSliceKeys (track, ! engine.isSliceKeys (track));
+                return;
+            }
+
+            // ProTracker: click a scope to mute / unmute its channel
+            if (getScopeArea (track).contains (e.getPosition()))
+            {
+                engine.setMuted (track, ! engine.isMuted (track));
+                return;
+            }
+
+            if (getMuteButton (track).contains (e.getPosition()))
+            {
+                engine.setMuted (track, ! engine.isMuted (track));
+                return;
+            }
+
+            // S toggles; Cmd/Alt-click solos this track alone
+            if (getSoloButton (track).contains (e.getPosition()))
+            {
+                if (e.mods.isCommandDown() || e.mods.isAltDown())
+                    engine.setSoloExclusive (track);
+                else
+                    engine.setSoloed (track, ! engine.isSoloed (track));
+
                 return;
             }
 

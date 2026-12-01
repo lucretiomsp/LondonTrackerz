@@ -42,6 +42,8 @@ MainComponent::MainComponent (TrackerEngine& e)
     audioButton.onClick   = [this] { engine.showAudioSettings(); };
     sliceButton.onClick   = [this] { showSliceScreen (! sliceEditor.isVisible()); };
     sliceEditor.onClose   = [this] { showSliceScreen (false); };
+    sliceEditor.onNoteKey = [this] (const juce::KeyPress& k) { return patternEditor.handleNoteKey (k, false); };
+    sliceEditor.onNoteKeyRelease = [this] (bool force) { patternEditor.releaseNoteKey (force); };
     trackButton.onClick   = [this] { showTrackMenu (currentTrack()); };
     midiOutButton.onClick = [this] { showMidiOutMenu(); };
     midiInButton.onClick  = [this] { showMidiInMenu(); };
@@ -202,7 +204,7 @@ void MainComponent::syncFromEditor()
     sliceEditor.setChannel (t);
 
     trackBox.setText (juce::String (t + 1).paddedLeft ('0', 2) + "  " + engine.describeChannel (t).toUpperCase()
-                      + (engine.isMuted (t) ? "  (MUTED)" : ""));
+                      + (engine.isMuted (t) ? "  (MUTED)" : "") + (engine.isSoloed (t) ? "  (SOLO)" : ""));
     trackBox.setTextColour (engine.getMode (t) == TrackerEngine::Mode::midiOut ? Palette::accent : Palette::valueText);
     trackButton.setButtonText ("TRACK " + juce::String (t + 1).paddedLeft ('0', 2));
 
@@ -333,6 +335,9 @@ void MainComponent::showTrackMenu (int track)
     m.addSubMenu ("Insert FX (" + juce::String (engine.getNumEffects (track)) + "/" + juce::String (TrackerEngine::maxEffects) + ")", fxMenu);
     m.addSeparator();
     m.addItem ("Mute", true, engine.isMuted (track), [this, track] { engine.setMuted (track, ! engine.isMuted (track)); });
+    m.addItem ("Solo", true, engine.isSoloed (track), [this, track] { engine.setSoloed (track, ! engine.isSoloed (track)); });
+    m.addItem ("Solo this track only", [this, track] { engine.setSoloExclusive (track); });
+    m.addItem ("Clear all mutes and solos", [this] { for (int i = 0; i < TrackerEngine::numChannels; ++i) { engine.setMuted (i, false); engine.setSoloed (i, false); } });
     m.addItem ("MIDI output port...", [this] { showMidiOutMenu(); });
     m.addItem ("MIDI input (note entry)...", [this] { showMidiInMenu(); });
 

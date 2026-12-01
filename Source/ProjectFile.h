@@ -14,8 +14,9 @@ namespace lt
             <Sample id="0" name="kick" sampleRate="44100" numChannels="1" length="12345" format="flac" data="..."/>
           </Samples>
           <Channels>
-            <Channel index="0" mode="sampler|midiOut|plugin" midiChannel="1" muted="0" sliceKeys="0"
-                     sliceCC="20" rollCC="30" crushBits="0" sample="0" slices="0 2205 4410">
+            <Channel index="0" mode="sampler|midiOut|plugin" midiChannel="1" muted="0" solo="0" sliceKeys="0"
+                     sliceCC="20" rollCC="30" crushBits="0" sample="0" slices="0 2205 4410"
+                     sampleStart="0" sampleEnd="12345">   start / end points (only that part plays)
               <Instrument name=".." state="base64">        state = the plugin's own blob
                 <PLUGIN .../>                              PluginDescription XML (to find it again)
                 <Parameters> <P id=".." name=".." v="0.5"/> ... </Parameters>   re-applied after the blob

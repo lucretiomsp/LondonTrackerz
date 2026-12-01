@@ -55,9 +55,24 @@ public:
     void midiNoteOff (int note);
     void midiAllNotesOff();
 
+    /** Computer keyboard note keys: piano layout (A = C), Z / X octave, C / V velocity.
+        Sounds on the cursor's track (slice keys tracks play slices); written at the cursor
+        only in edit mode with writeToPattern. Also used by the SLICE screen (audition only).
+        Returns false if the key isn't a note key (or Cmd / Ctrl / Alt is held). */
+    bool handleNoteKey (const juce::KeyPress&, bool writeToPattern = true);
+
+    /** Stops the key-held audition once its key is up (force: stop it regardless). */
+    void releaseNoteKey (bool force = false);
+
     /** Write the played velocity (true, default) or the VELOCITY box value. */
     bool isUsingMidiVelocity() const noexcept       { return useMidiVelocity; }
     void setUsingMidiVelocity (bool b) noexcept     { useMidiVelocity = b; }
+
+    /** Takes a scope snapshot now instead of at the next scope tick (self-tests). */
+    void refreshScopes()                            { updateScopes(); }
+
+    /** True if the track's scope currently shows a flat line (self-tests). */
+    bool isScopeSilent (int track) const            { return scopeSilent[(size_t) track]; }
 
     /** Called when octave / edit mode / play state / current track change. */
     std::function<void()> onStateChange;
@@ -75,6 +90,11 @@ public:
     void mouseUp (const juce::MouseEvent&) override;
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
     void focusLost (FocusChangeType) override;
+
+    // Track header buttons (public for the self-tests)
+    juce::Rectangle<int> getPluginUIButton (int track) const;    // "UI" button: reopen the track's plugin windows
+    juce::Rectangle<int> getMuteButton (int track) const;        // "M" toggle in the title line
+    juce::Rectangle<int> getSoloButton (int track) const;        // "S" toggle in the title line
 
 private:
     //==============================================================================
@@ -127,7 +147,11 @@ private:
     float fontHeight = 15.0f;     // chosen in resized() so all tracks fit if possible
     float charWidth = 9.0f;
     int rowHeight = 17;
-    int headerHeight = 42;
+    int headerHeight = 42;        // everything above the rows: the grey control strip + the scope band
+    int controlsHeight = 42;      // the grey strip (title / M / S / UI, column labels / SK)
+    int headerLineHeight = 17;    // one text line of the grey strip
+    int scopeHeight = 96;         // a scope (the band below the grey strip is this + scopeBandPad * 2)
+    static constexpr int scopeBandPad = 4;
     int rowNumberWidth = 40;
     int trackWidth = 200;
     int tableX = 0;
@@ -142,12 +166,25 @@ private:
     int charX (int track, float charPos) const;     // x of a character in a track cell
     int trackAtX (int x) const;                     // -1 if outside the tracks
     int rowAtY (int y, int centreRow) const;
+    int getFirstVisibleRow (int centreRow) const;   // top row of the body (never above row 0: no blank rows)
     juce::Rectangle<int> getSliceKeysButton (int track) const;   // "SK" toggle in the track header
-    juce::Rectangle<int> getPluginUIButton (int track) const;    // "UI" button: reopen the track's plugin windows
+    juce::Rectangle<int> getScopeArea (int track) const;         // the track's scope (click: mute)
     bool hasPluginUI (int track) const;                          // instrument or any insert FX loaded
     void showPluginUIs (int track);
     void ensureCursorTrackVisible();
     void drawCell (juce::Graphics&, const Step&, int track, int y, bool dim) const;
+
+    // Scopes: ProTracker-style, chunky and grainy. Snapshot of each track's tap taken only every
+    // scopeTicks timer ticks (~12 fps), and only the scope strip gets repainted for it.
+    static constexpr int scopeSamples = 192;
+    static constexpr int scopeTicks = 5;
+    std::array<std::array<float, scopeSamples>, numTracks> scopeData {};
+    std::array<bool, numTracks> scopeSilent {};
+    std::array<int, numTracks> scopeWritePos {};   // each tap's write position at the last snapshot
+    int scopeTickCount = 0;
+    uint32_t scopeFrame = 0;     // seeds the grain, so it crawls from frame to frame
+    void updateScopes();
+    void drawScope (juce::Graphics&, int track) const;
 
     // Selection & clipboard
     bool hasSelection() const noexcept              { return anchorRow >= 0; }
@@ -170,8 +207,8 @@ private:
     void advance();
     Step getCursorStep() const                      { return pattern->getStep (cursorTrack, cursorRow); }
     void setCursorStep (const Step& s)              { pattern->setStep (cursorTrack, cursorRow, s); }
-    void enterNote (int note, int keyCode);
-    void enterSliceKey (int note, int keyCode);
+    void enterNote (int note, int keyCode, bool writeToPattern = true);
+    void enterSliceKey (int note, int keyCode, bool writeToPattern = true);
     void setSliceSelect (Step&, int slice) const;   // root note + "Cnn xx" slice select FX
     void enterNoteOff();
     void enterHexDigit (const Column&, int digit);

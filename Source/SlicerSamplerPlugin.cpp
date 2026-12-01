@@ -36,11 +36,20 @@ void SlicerSamplerPlugin::setSample (SampleBuffer newSample, double rate)
         sample = std::move (newSample);
         sampleFileRate = rate > 0 ? rate : 44100.0;
         slices.assign (1, 0);
+        rangeStart = 0;
+        rangeEnd = std::numeric_limits<int>::max();
         currentSlice = 0;
         killAllVoices();
     }
 
     // `old` is released here, on the message thread, never on the audio thread
+}
+
+void SlicerSamplerPlugin::setRange (int start, int end)
+{
+    const juce::ScopedLock sl (lock);
+    rangeStart = juce::jmax (0, start);
+    rangeEnd = juce::jmax (rangeStart + 1, end);
 }
 
 void SlicerSamplerPlugin::setSlices (const std::vector<int>& starts)
@@ -174,8 +183,14 @@ void SlicerSamplerPlugin::startNote (int note, float velocity)
 
     const int length = sample->getNumSamples();
     const int slice = juce::jlimit (0, (int) slices.size() - 1, currentSlice);
-    const int sliceStart = juce::jmin (slices[(size_t) slice], length - 1);
-    const int sliceEnd = slice + 1 < (int) slices.size() ? juce::jmin (slices[(size_t) slice + 1], length) : length;
+    const int end = juce::jmin (rangeEnd, length);
+
+    // The slice, clipped to the start / end points (nothing to play: silent)
+    const int sliceStart = juce::jmax (slices[(size_t) slice], rangeStart);
+    const int sliceEnd = slice + 1 < (int) slices.size() ? juce::jmin (slices[(size_t) slice + 1], end) : end;
+
+    if (sliceStart >= sliceEnd)
+        return;
 
     Voice* voice = &allocateVoice();
     voice->active = true;
@@ -220,8 +235,10 @@ void SlicerSamplerPlugin::handlePendingPreview()
     auto& voice = allocateVoice();
     voice.active = true;
     voice.note = previewNote;
-    voice.pos = juce::jmin (start, sample->getNumSamples() - 1);
-    voice.end = sample->getNumSamples();
+    // Up to the end point when clicked before it (so it previews what will play), else to the sample end
+    const int length = sample->getNumSamples();
+    voice.pos = juce::jmin (start, length - 1);
+    voice.end = start < rangeEnd ? juce::jmin (rangeEnd, length) : length;
     voice.pitchRatio = sampleFileRate / outputRate;
     voice.gain = 1.0f;
     voice.fadeInPos = 0;

@@ -14,8 +14,9 @@ namespace
         LT_ID (version)  LT_ID (app)  LT_ID (bpm)  LT_ID (pattern)  LT_ID (midiOutId)  LT_ID (midiOutName)
         LT_ID (Samples)  LT_ID (Sample)  LT_ID (id)  LT_ID (name)  LT_ID (sampleRate)  LT_ID (numChannels)
         LT_ID (length)  LT_ID (format)  LT_ID (data)  LT_ID (hash)
-        LT_ID (Channels)  LT_ID (Channel)  LT_ID (index)  LT_ID (mode)  LT_ID (midiChannel)  LT_ID (muted)
+        LT_ID (Channels)  LT_ID (Channel)  LT_ID (index)  LT_ID (mode)  LT_ID (midiChannel)  LT_ID (muted)  LT_ID (solo)
         LT_ID (sliceKeys)  LT_ID (sliceCC)  LT_ID (rollCC)  LT_ID (crushBits)  LT_ID (sample)  LT_ID (slices)
+        LT_ID (sampleStart)  LT_ID (sampleEnd)
         LT_ID (Instrument)  LT_ID (Effect)  LT_ID (slot)  LT_ID (bypassed)  LT_ID (state)  LT_ID (PLUGIN)
         LT_ID (Patterns)  LT_ID (Pattern)  LT_ID (Step)  LT_ID (track)  LT_ID (row)  LT_ID (note)  LT_ID (vel)
         LT_ID (fx1)  LT_ID (fx2)  LT_ID (Parameters)  LT_ID (P)  LT_ID (v)  LT_ID (CCMap)  LT_ID (Map)  LT_ID (cc)
@@ -446,6 +447,7 @@ juce::ValueTree createState (TrackerEngine& engine, bool includeAudio)
         c.setProperty (ids::mode, toString (engine.getMode (i)), nullptr);
         c.setProperty (ids::midiChannel, engine.getMidiChannel (i), nullptr);
         c.setProperty (ids::muted, engine.isMuted (i), nullptr);
+        c.setProperty (ids::solo, engine.isSoloed (i), nullptr);
         c.setProperty (ids::sliceKeys, engine.isSliceKeys (i), nullptr);
         c.setProperty (ids::sliceCC, engine.getSliceCC (i), nullptr);
         c.setProperty (ids::rollCC, engine.getRollCC (i), nullptr);
@@ -458,6 +460,8 @@ juce::ValueTree createState (TrackerEngine& engine, bool includeAudio)
             slices.add (juce::String (s));
 
         c.setProperty (ids::slices, slices.joinIntoString (" "), nullptr);
+        c.setProperty (ids::sampleStart, engine.getSampleStart (i), nullptr);
+        c.setProperty (ids::sampleEnd, engine.getSampleEnd (i), nullptr);
 
         if (auto* instrument = engine.getInstrument (i))
             c.appendChild (pluginToTree (engine, ids::Instrument, *instrument), nullptr);
@@ -574,10 +578,16 @@ LoadResult restoreState (TrackerEngine& engine, const juce::ValueTree& root)
                 slices.push_back (token.getIntValue());
 
             engine.setSlices (i, std::move (slices));
+
+            // Start / end points (absent in older files: the whole sample)
+            if (c.hasProperty (ids::sampleStart) || c.hasProperty (ids::sampleEnd))
+                engine.setSampleRange (i, c.getProperty (ids::sampleStart, 0),
+                                       c.getProperty (ids::sampleEnd, it->second.buffer->getNumSamples()));
         }
 
         engine.setMidiChannel (i, c.getProperty (ids::midiChannel, i + 1));
         engine.setMuted (i, c[ids::muted]);
+        engine.setSoloed (i, c[ids::solo]);
         engine.setSliceKeys (i, c[ids::sliceKeys]);
         engine.setSliceCC (i, c.getProperty (ids::sliceCC, SlicerSamplerPlugin::sliceSelectCC));
         engine.setRollCC (i, c.getProperty (ids::rollCC, TrackerSequencerPlugin::defaultRollCC));

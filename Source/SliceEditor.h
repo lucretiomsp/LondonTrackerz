@@ -10,6 +10,7 @@ namespace lt
 /** The waveform with its slice lines.
     Double-click: add a slice (or delete the line under the mouse).
     Drag a line: move it.  Click anywhere: play from that point while the button is held.
+    Drag the S / E markers: start / end points (only that part plays); double-click one: reset it.
     Mouse wheel: zoom around the pointer.  Horizontal wheel / trackpad: scroll.
 */
 class SliceWaveform  : public juce::Component,
@@ -27,6 +28,7 @@ public:
     void mouseUp (const juce::MouseEvent&) override;
     void mouseDoubleClick (const juce::MouseEvent&) override;
     void mouseMove (const juce::MouseEvent&) override;
+    void mouseExit (const juce::MouseEvent&) override;
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
 
     //==============================================================================
@@ -53,6 +55,11 @@ private:
     bool peaksDirty = true;
     int draggingSlice = -1, auditioningSlice = -1, hoverSlice = -1;
 
+    // Start / end point markers (S / E flags at the bottom)
+    enum class Marker { none, start, end };
+    Marker hoverMarker = Marker::none, draggingMarker = Marker::none;
+    Marker findMarkerNear (int x, int tolerance) const;
+
     // Blue marker where the user clicked to audition: solid while held, then fades out
     int clickMarkerSample = -1;
     float clickMarkerAlpha = 0.0f;
@@ -70,6 +77,7 @@ private:
     double samplesPerPixel() const;
     int sampleToX (int sample) const;
     int xToSample (int x) const;
+    int xToPosition (int x) const;                  // like xToSample, but can reach the length (an end point)
     int findLineNear (int x, int tolerance) const;  // slice index (>0) whose line is near x, or -1
     int findSliceAt (int x) const;
 };
@@ -87,9 +95,16 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
     bool keyPressed (const juce::KeyPress&) override;
+    bool keyStateChanged (bool isKeyDown) override;
+    void focusLost (FocusChangeType) override;
 
     /** Called when the user asks to go back to the pattern (ESC). */
     std::function<void()> onClose;
+
+    /** Computer keyboard note keys (audition only): return true if the key was used.
+        onNoteKeyRelease (force) stops the audition once its key is up. */
+    std::function<bool (const juce::KeyPress&)> onNoteKey;
+    std::function<void (bool force)> onNoteKeyRelease;
 
     SliceWaveform& getWaveform() noexcept           { return waveform; }
 

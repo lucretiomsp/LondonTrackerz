@@ -20,6 +20,12 @@
                                             .ltproj save -> reset -> load round trip: state, sample audio, plugin params, render
       LondonTracker --cctest <instrument.vst3> <out.png>
                                             MIDI CC -> plugin parameter mappings: pattern + MIDI IN, project round trip, plugin window
+      LondonTracker --mutesolotest <out.png>
+                                            track mute / solo: header M / S clicks, render honours solo, project round trip
+      LondonTracker --scopetest <out.png>   header scopes: a short render feeds the scope taps, then a UI snapshot;
+                                            the playing tracks' scopes show a trace, the empty ones stay flat
+      LondonTracker --rangetest <out.png>
+                                            sample start / end points: clamping, renders, S / E marker drag, project round trip
 */
 
 namespace lt::selftest
@@ -74,6 +80,32 @@ inline void writeWav (const juce::AudioBuffer<float>& b, double sr, const juce::
                                                                          .withNumChannels (b.getNumChannels())
                                                                          .withBitsPerSample (24)))
         w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+}
+
+//==============================================================================
+/** Renders the first ~0.1 s of the demo pattern (tracks 1 and 2 sound at row 0, track 3 is
+    still silent) so the scope taps hold real audio, then snapshots the UI. */
+inline bool runScopeTest (TrackerEngine& engine, const juce::File& png)
+{
+    fillDemoPattern (engine.getPattern());
+    const auto wav = png.getSiblingFile (png.getFileNameWithoutExtension() + "_render.wav");
+    const bool rendered = engine.renderToFile (wav, 0.1);
+
+    MainComponent mc (engine);
+    auto& editor = mc.getPatternEditor();
+    editor.refreshScopes();
+    writePng (mc, png);
+
+    const bool ok = rendered && ! editor.isScopeSilent (0) && ! editor.isScopeSilent (1)
+                      && editor.isScopeSilent (2) && editor.isScopeSilent (5);
+
+    std::cout << "scopes 1-8 silent:";
+
+    for (int t = 0; t < TrackerEngine::numChannels; ++t)
+        std::cout << " " << (editor.isScopeSilent (t) ? "-" : "#");
+
+    std::cout << std::endl << (ok ? "SCOPE TEST PASSED " : "SCOPE TEST FAILED ") << png.getFullPathName() << std::endl;
+    return ok;
 }
 
 //==============================================================================
@@ -771,6 +803,233 @@ inline bool runCcMapTest (TrackerEngine& engine, const juce::File& instrumentFil
     check (engine.getCcMappings (*engine.getInstrument (0)).empty(), "a replaced instrument has no mappings");
 
     std::cout << "cctest " << (ok ? "PASSED" : "FAILED") << std::endl;
+    return ok;
+}
+
+//==============================================================================
+/** Mute / solo: header M / S clicks (plain and Cmd = exclusive), audibility, the render honours
+    solo (solo track 1 == mute tracks 2-8), project round trip; writes a UI snapshot (<out.png>)
+    and the solo render next to it. */
+inline bool runMuteSoloTest (TrackerEngine& engine, const juce::File& png)
+{
+    bool ok = true;
+    auto check = [&ok] (bool cond, const juce::String& what)
+    {
+        std::cout << (cond ? "  ok      " : "  FAILED  ") << what << std::endl;
+        ok = ok && cond;
+    };
+
+    fillDemoPattern (engine.getPattern());
+
+    MainComponent mc (engine);
+    PatternEditor pe (engine);
+    pe.setSize (1600, 600);
+
+    auto click = [&pe] (juce::Rectangle<int> r, juce::ModifierKeys mods = {})
+    {
+        const auto pos = r.getCentre().toFloat();
+        const auto now = juce::Time::getCurrentTime();
+        pe.mouseDown (juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), pos, mods.withFlags (juce::ModifierKeys::leftButtonModifier),
+                                        0.0f, 0.0f, 0.0f, 0.0f, 0.0f, &pe, &pe, now, pos, now, 1, false));
+    };
+
+    // --- header buttons
+    check (! pe.getMuteButton (0).intersects (pe.getSoloButton (0))
+             && ! pe.getSoloButton (0).intersects (pe.getPluginUIButton (0)), "M / S / UI buttons don't overlap");
+
+    click (pe.getMuteButton (1));
+    check (engine.isMuted (1) && ! engine.isAudible (1), "click M mutes track 2");
+    click (pe.getMuteButton (1));
+    check (! engine.isMuted (1) && engine.isAudible (1), "click M again unmutes it");
+
+    click (pe.getSoloButton (0));
+    check (engine.isSoloed (0) && engine.isAudible (0) && ! engine.isAudible (1) && ! engine.isAudible (7),
+           "click S solos track 1 (others silent)");
+    click (pe.getSoloButton (2));
+    check (engine.isSoloed (0) && engine.isSoloed (2) && engine.isAudible (2) && ! engine.isAudible (1), "S on track 3 adds to the solo");
+
+    click (pe.getSoloButton (1), juce::ModifierKeys::commandModifier);
+    check (engine.isSoloed (1) && ! engine.isSoloed (0) && ! engine.isSoloed (2), "Cmd-click S = solo track 2 only");
+    click (pe.getSoloButton (1), juce::ModifierKeys::commandModifier);
+    check (! engine.isAnySoloed() && engine.isAudible (0), "Cmd-click again clears the solo");
+
+    engine.setSoloed (0, true);
+    engine.setMuted (0, true);
+    check (! engine.isAudible (0), "muted beats soloed");
+    engine.setMuted (0, false);
+
+    // --- the render honours solo: solo 1 == tracks 2-8 muted
+    const auto dir = png.getParentDirectory();
+    const auto soloWav = dir.getChildFile (png.getFileNameWithoutExtension() + "_solo.wav");
+    const auto muteWav = dir.getChildFile (png.getFileNameWithoutExtension() + "_mute.wav");
+    const auto fullWav = dir.getChildFile (png.getFileNameWithoutExtension() + "_solo2.wav");
+
+    check (engine.renderToFile (soloWav, 2.0), "render with track 1 soloed");
+    engine.setSoloed (0, false);
+
+    for (int i = 1; i < TrackerEngine::numChannels; ++i)
+        engine.setMuted (i, true);
+
+    check (engine.renderToFile (muteWav, 2.0), "render with tracks 2-8 muted");
+
+    for (int i = 1; i < TrackerEngine::numChannels; ++i)
+        engine.setMuted (i, false);
+
+    engine.setSoloed (1, true);
+    check (engine.renderToFile (fullWav, 2.0), "render with track 2 soloed");
+    engine.setSoloed (1, false);
+
+    const auto solo = readWav (soloWav), muted = readWav (muteWav), full = readWav (fullWav);
+    const int n = juce::jmin (solo.getNumSamples(), muted.getNumSamples(), full.getNumSamples());
+    float diffMute = 0.0f, diffFull = 0.0f;
+
+    for (int c = 0; c < juce::jmin (solo.getNumChannels(), muted.getNumChannels(), full.getNumChannels()); ++c)
+        for (int s = 0; s < n; ++s)
+        {
+            diffMute = juce::jmax (diffMute, std::abs (solo.getSample (c, s) - muted.getSample (c, s)));
+            diffFull = juce::jmax (diffFull, std::abs (solo.getSample (c, s) - full.getSample (c, s)));
+        }
+
+    check (n > 0 && solo.getMagnitude (0, n) > 0.01f, "solo render isn't silent (peak " + juce::String (solo.getMagnitude (0, n), 3) + ")");
+    check (diffMute < 1.0e-4f, "solo render == other tracks muted (max diff " + juce::String (diffMute, 6) + ")");
+    check (full.getMagnitude (0, n) > 0.01f, "track 2 solo render isn't silent (peak " + juce::String (full.getMagnitude (0, n), 3) + ")");
+    check (diffFull > 0.01f, "track 1 solo differs from track 2 solo (max diff " + juce::String (diffFull, 3) + ")");
+
+    // --- project round trip
+    engine.setSoloed (2, true);
+    engine.setMuted (5, true);
+    const auto state = ProjectFile::createState (engine, true);
+    engine.resetToDefaults();
+    check (! engine.isAnySoloed() && ! engine.isMuted (5), "reset clears mutes and solos");
+    ProjectFile::restoreState (engine, state);
+    check (engine.isSoloed (2) && ! engine.isSoloed (0) && engine.isMuted (5), "solo + mute restored from the project");
+
+    // Snapshot: track 3 soloed, track 6 muted (others dimmed)
+    fillDemoPattern (engine.getPattern());
+    writePng (mc, png);
+
+    engine.setSoloed (2, false);
+    engine.setMuted (5, false);
+
+    std::cout << "mutesolotest " << (ok ? "PASSED" : "FAILED") << std::endl;
+    return ok;
+}
+
+//==============================================================================
+/** Sample start / end points on track 1 (a 1 s sine): engine clamping, renders that only the
+    range plays (and slices are clipped to it), dragging the E marker on the SLICE screen,
+    project round trip. Writes <out.png> (the SLICE screen) next to the renders. */
+inline bool runRangeTest (TrackerEngine& engine, const juce::File& png)
+{
+    bool ok = true;
+    auto check = [&ok] (bool cond, const juce::String& what)
+    {
+        std::cout << (cond ? "  ok      " : "  FAILED  ") << what << std::endl;
+        ok = ok && cond;
+    };
+
+    const double sr = 44100.0;
+    const int len = (int) sr;
+    auto sine = std::make_shared<juce::AudioBuffer<float>> (1, len);
+
+    for (int i = 0; i < len; ++i)
+        sine->setSample (0, i, 0.5f * (float) std::sin (juce::MathConstants<double>::twoPi * 440.0 * i / sr));
+
+    engine.setSample (0, sine, sr, "sine");
+    check (engine.getSampleStart (0) == 0 && engine.getSampleEnd (0) == len, "a new sample: start 0, end = length");
+
+    engine.setSampleRange (0, 5000, 100);
+    check (engine.getSampleStart (0) == 5000 && engine.getSampleEnd (0) == 5001, "end before start is clamped (1 sample plays)");
+    engine.setSampleRange (0, -10, len * 2);
+    check (engine.getSampleStart (0) == 0 && engine.getSampleEnd (0) == len, "clamped to the sample");
+
+    // --- renders: sounding length of one C-3 (the note plays to the end of its slice / range)
+    for (int i = 1; i < TrackerEngine::numChannels; ++i)
+        engine.setMuted (i, true);
+
+    const auto dir = png.getParentDirectory();
+    auto& p = engine.getPattern();
+
+    auto soundingLength = [&] (const juce::String& name, int slice) -> double
+    {
+        p.clear();
+        p.setStep (0, 0, makeStep (60, 0x7f, { Fx::controlChange, (uint8_t) SlicerSamplerPlugin::sliceSelectCC, (uint8_t) slice }));
+        const auto f = dir.getChildFile (png.getFileNameWithoutExtension() + "_" + name + ".wav");
+
+        if (! engine.renderToFile (f, 1.5))
+            return -1.0;
+
+        const auto b = readWav (f);
+        int first = -1, last = -1;
+
+        for (int s = 0; s < b.getNumSamples(); ++s)
+            if (std::abs (b.getSample (0, s)) > 1.0e-3f)
+            {
+                if (first < 0) first = s;
+                last = s;
+            }
+
+        return first < 0 ? 0.0 : (double) (last - first);
+    };
+
+    const double full = soundingLength ("full", 0);
+    check (full > 0.0, "whole sample render isn't silent");
+
+    engine.setSampleRange (0, len / 4, len / 2);
+    const double ranged = soundingLength ("range", 0);
+    check (std::abs (ranged / full - 0.25) < 0.02, "start 0.25 s / end 0.5 s: plays a quarter (" + juce::String (ranged / full, 3) + ")");
+
+    engine.setSlices (0, { (int) (len * 0.4), (int) (len * 0.75) });
+    const double slice1 = soundingLength ("slice1", 1);
+    check (std::abs (slice1 / full - 0.1) < 0.02, "slice 01 (0.4 s) stops at the end point: 0.1 (" + juce::String (slice1 / full, 3) + ")");
+    const double slice2 = soundingLength ("slice2", 2);
+    check (slice2 == 0.0, "slice 02 (0.75 s, after the end point) is silent");
+    const double slice0 = soundingLength ("slice0", 0);
+    check (std::abs (slice0 / full - 0.15) < 0.02, "slice 00 starts at the start point: 0.25..0.4 (" + juce::String (slice0 / full, 3) + ")");
+
+    for (int i = 1; i < TrackerEngine::numChannels; ++i)
+        engine.setMuted (i, false);
+
+    // --- the SLICE screen: drag the E marker from 0.5 s to 0.75 s
+    MainComponent mc (engine);
+    mc.showSliceScreen (true);
+    auto& wave = mc.getSliceEditor().getWaveform();
+    wave.zoomAll();
+
+    const auto area = wave.getLocalBounds().reduced (2).withTrimmedTop (18);   // (SliceWaveform::getWaveArea)
+    auto xAt = [&] (double proportion) { return (float) area.getX() + (float) (proportion * area.getWidth()); };
+    auto mouse = [&wave] (float x, int clicks)
+    {
+        const juce::Point<float> pos (x, (float) wave.getHeight() / 2);
+        const auto now = juce::Time::getCurrentTime();
+        return juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), pos, juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier),
+                                 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, &wave, &wave, now, pos, now, clicks, false);
+    };
+
+    wave.mouseDown (mouse (xAt (0.5) - 1.0f, 1));
+    wave.mouseDrag (mouse (xAt (0.75), 1));
+    wave.mouseUp (mouse (xAt (0.75), 1));
+    const double samplesPerPixel = (double) len / area.getWidth();
+    check (engine.getSampleStart (0) == len / 4 && std::abs (engine.getSampleEnd (0) - len * 0.75) <= 2.0 * samplesPerPixel,
+           "drag E to 0.75 s -> end " + juce::String (engine.getSampleEnd (0)) + " (start unchanged)");
+    check (engine.getSlices (0).size() == 3, "slices untouched by the range");
+
+    writePng (mc, png);
+
+    wave.mouseDoubleClick (mouse (xAt (0.25), 2));
+    check (engine.getSampleStart (0) == 0, "double-click S resets the start");
+    engine.setSampleRange (0, len / 4, engine.getSampleEnd (0));
+
+    // --- project round trip
+    const int start = engine.getSampleStart (0), end = engine.getSampleEnd (0);
+    const auto state = ProjectFile::createState (engine, true);
+    engine.resetToDefaults();
+    check (engine.getSampleStart (0) == 0, "reset: whole sample again");
+    ProjectFile::restoreState (engine, state);
+    check (engine.getSampleStart (0) == start && engine.getSampleEnd (0) == end,
+           "start / end restored from the project (" + juce::String (engine.getSampleStart (0)) + ".." + juce::String (engine.getSampleEnd (0)) + ")");
+
+    std::cout << "rangetest " << (ok ? "PASSED" : "FAILED") << std::endl;
     return ok;
 }
 

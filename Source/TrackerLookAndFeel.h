@@ -38,6 +38,12 @@ namespace Palette
     const juce::Colour valueBg      { 0xff000000 };
     const juce::Colour valueText    { 0xffeeeeee };
     const juce::Colour accent       { 0xffffdd55 };
+    const juce::Colour muteOn       { 0xffff6655 };   // lit "M" track header toggle
+
+    const juce::Colour scopeBg      { 0xff000000 };
+    const juce::Colour scopeTrace   { 0xff66ff33 };   // green phosphor
+    const juce::Colour scopeClip    { 0xffff3322 };
+    const juce::Colour scopeGrain   { 0xff1f5a14 };
 }
 
 inline juce::Font trackerFont (float height, bool bold = true)

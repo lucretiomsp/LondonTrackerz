@@ -14,7 +14,8 @@ public:
         const auto cl = getCommandLineParameters();
         return isPluginScanProcess (cl) || cl.contains ("--snapshot") || cl.contains ("--helpsnapshot")
                 || cl.contains ("--plugintest") || cl.contains ("--fxtest") || cl.contains ("--projecttest")
-                || cl.contains ("--cctest");
+                || cl.contains ("--cctest") || cl.contains ("--mutesolotest") || cl.contains ("--rangetest")
+                || cl.contains ("--scopetest");
     }
 
     static bool isPluginScanProcess (const juce::String& commandLine)
@@ -211,6 +212,30 @@ private:
         if (auto i = args.indexOf ("--cctest"); i >= 0)
         {
             const bool ok = lt::selftest::runCcMapTest (*trackerEngine, argFile (i), argFile (i + 1));
+            setApplicationReturnValue (ok ? 0 : 1);
+            quit();
+            return true;
+        }
+
+        if (auto i = args.indexOf ("--scopetest"); i >= 0)
+        {
+            const bool ok = lt::selftest::runScopeTest (*trackerEngine, argFile (i));
+            setApplicationReturnValue (ok ? 0 : 1);
+            quit();
+            return true;
+        }
+
+        if (auto i = args.indexOf ("--mutesolotest"); i >= 0)
+        {
+            const bool ok = lt::selftest::runMuteSoloTest (*trackerEngine, argFile (i));
+            setApplicationReturnValue (ok ? 0 : 1);
+            quit();
+            return true;
+        }
+
+        if (auto i = args.indexOf ("--rangetest"); i >= 0)
+        {
+            const bool ok = lt::selftest::runRangeTest (*trackerEngine, argFile (i));
             setApplicationReturnValue (ok ? 0 : 1);
             quit();
             return true;

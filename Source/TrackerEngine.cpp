@@ -9,6 +9,7 @@ TrackerEngine::TrackerEngine()
 {
     engine.getPluginManager().createBuiltInType<TrackerSequencerPlugin>();
     engine.getPluginManager().createBuiltInType<SlicerSamplerPlugin>();
+    engine.getPluginManager().createBuiltInType<ScopeTapPlugin>();
 
     if (auto* ui = dynamic_cast<PluginUIBehaviour*> (&engine.getUIBehaviour()))
         ui->tracker = this;   // plugin windows: MIDI learn
@@ -44,7 +45,15 @@ TrackerEngine::TrackerEngine()
             c.sequencer = dynamic_cast<TrackerSequencerPlugin*> (p.get());
         }
 
-        jassert (c.slicer != nullptr && c.sequencer != nullptr);
+        // Scope tap right after the slicer; the instrument and the FX are always inserted
+        // between the two, so it stays the last plugin before volume/pan
+        if (auto p = edit->getPluginCache().createNewPlugin (ScopeTapPlugin::xmlTypeName, {}))
+        {
+            c.track->pluginList.insertPlugin (p, c.track->pluginList.indexOf (c.slicer.get()) + 1, nullptr);
+            c.scope = dynamic_cast<ScopeTapPlugin*> (p.get());
+        }
+
+        jassert (c.slicer != nullptr && c.sequencer != nullptr && c.scope != nullptr);
 
         c.sequencer->setPatternBank (&patterns);
         c.sequencer->setTrackIndex (i);
@@ -89,6 +98,7 @@ TrackerEngine::~TrackerEngine()
 
         c.instrument = nullptr;
         c.slicer = nullptr;
+        c.scope = nullptr;
         c.sequencer = nullptr;
     }
 
@@ -192,6 +202,10 @@ void TrackerEngine::updatePluginEnablement (Channel& c)
     for (size_t i = 0; i < c.effects.size(); ++i)
         if (c.effects[i] != nullptr)
             c.effects[i]->setEnabled (c.mode != Mode::midiOut && ! c.effectBypassed[i]);
+
+    // No audio in MIDI OUT mode, and a disabled plugin can't get in the way of the MIDI
+    if (c.scope != nullptr)
+        c.scope->setEnabled (c.mode != Mode::midiOut);
 }
 
 void TrackerEngine::setMidiChannel (int channel, int midiChannel)
@@ -211,6 +225,49 @@ void TrackerEngine::setMuted (int channel, bool shouldMute)
 {
     ch (channel).track->setMute (shouldMute);
     sendChangeMessage();
+}
+
+bool TrackerEngine::isSoloed (int channel) const
+{
+    return channels[(size_t) juce::jlimit (0, numChannels - 1, channel)].track->isSolo (false);
+}
+
+void TrackerEngine::setSoloed (int channel, bool shouldSolo)
+{
+    ch (channel).track->setSolo (shouldSolo);
+    sendChangeMessage();
+}
+
+void TrackerEngine::setSoloExclusive (int channel)
+{
+    channel = juce::jlimit (0, numChannels - 1, channel);
+    bool alreadyExclusive = isSoloed (channel);
+
+    for (int i = 0; i < numChannels; ++i)
+        if (i != channel && isSoloed (i))
+            alreadyExclusive = false;
+
+    for (int i = 0; i < numChannels; ++i)
+        channels[(size_t) i].track->setSolo (i == channel && ! alreadyExclusive);
+
+    sendChangeMessage();
+}
+
+bool TrackerEngine::isAnySoloed() const
+{
+    for (int i = 0; i < numChannels; ++i)
+        if (isSoloed (i))
+            return true;
+
+    return false;
+}
+
+bool TrackerEngine::isAudible (int channel) const
+{
+    if (isMuted (channel))
+        return false;
+
+    return isSoloed (channel) || ! isAnySoloed();
 }
 
 void TrackerEngine::setSliceKeys (int channel, bool shouldBeOn)
@@ -686,8 +743,10 @@ void TrackerEngine::setSample (int channel, SlicerSamplerPlugin::SampleBuffer bu
     c.sampleRate = sampleRate;
     c.sampleName = name;
     c.slices = { 0 };
+    c.rangeStart = 0;
+    c.rangeEnd = c.sample != nullptr ? c.sample->getNumSamples() : 0;
 
-    c.slicer->setSample (c.sample, c.sampleRate);   // (resets the slicer's slices too)
+    c.slicer->setSample (c.sample, c.sampleRate);   // (resets the slicer's slices and range too)
     sendChangeMessage();
 }
 
@@ -724,6 +783,7 @@ void TrackerEngine::resetToDefaults()
 
         auto& c = channels[(size_t) i];
         c.track->setMute (false);
+        c.track->setSolo (false);
         c.sliceKeys = false;
         setMidiChannel (i, i + 1);
         setSliceCC (i, SlicerSamplerPlugin::sliceSelectCC);
@@ -757,13 +817,41 @@ void TrackerEngine::setSlices (int channel, std::vector<int> newSlices)
     sendChangeMessage();
 }
 
+void TrackerEngine::setSampleRange (int channel, int start, int end)
+{
+    auto& c = ch (channel);
+    const int length = c.sample != nullptr ? c.sample->getNumSamples() : 0;
+
+    if (length <= 0)
+        return;
+
+    c.rangeStart = juce::jlimit (0, length - 1, start);
+    c.rangeEnd = juce::jlimit (c.rangeStart + 1, length, end);
+    c.slicer->setRange (c.rangeStart, c.rangeEnd);
+    sendChangeMessage();
+}
+
 void TrackerEngine::autoSlice (int channel, int numSlices)
 {
     auto& c = ch (channel);
 
-    if (c.sample != nullptr)
-        setSlices (channel, findTransientSlices (*c.sample, c.sampleRate,
-                                                 juce::jlimit (2, SlicerSamplerPlugin::maxSlices, numSlices)));
+    if (c.sample == nullptr || c.rangeEnd <= c.rangeStart)
+        return;
+
+    // Analyse only the part between the start / end points (a view, no copy)
+    const int start = c.rangeStart;
+    const juce::AudioBuffer<float> range (const_cast<float* const*> (c.sample->getArrayOfReadPointers()),
+                                          c.sample->getNumChannels(), start, c.rangeEnd - start);
+
+    auto found = findTransientSlices (range, c.sampleRate, juce::jlimit (2, SlicerSamplerPlugin::maxSlices, numSlices));
+
+    for (auto& s : found)
+        s += start;   // the first (start) is slice 0's audible start: setSlices keeps 0 too
+
+    if (start > 0)
+        found.erase (found.begin());
+
+    setSlices (channel, std::move (found));
 }
 
 void TrackerEngine::auditionSlice (int channel, int index, bool start)
@@ -902,11 +990,14 @@ bool TrackerEngine::renderToFile (const juce::File& file, double seconds)
     juce::BigInteger tracksToDo;
     const auto allTracks = te::getAllTracks (*edit);
 
-    for (auto& c : channels)
+    for (int i = 0; i < numChannels; ++i)
     {
+        auto& c = channels[(size_t) i];
         c.sequencer->setStartRow (0);
 
-        if (c.mode != Mode::midiOut)
+        // Only what you'd hear: Tracktion's renderer un-mutes and solo-isolates the tracks it is
+        // given, so muted tracks (and non-soloed ones while anything is soloed) are left out here
+        if (c.mode != Mode::midiOut && isAudible (i))
             tracksToDo.setBit (allTracks.indexOf (c.track));
 
         // Cmajor patches JIT-compile in the background after loading and are silent until built
