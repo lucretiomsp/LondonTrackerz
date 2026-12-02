@@ -15,7 +15,7 @@ namespace te = tracktion::engine;
       each slice ends where the next begins).
     - CC 20 (settable: setSliceCC) selects the slice that following notes play (value = slice index, clamped).
     - The note sets the pitch: rootNote (C-3 = MIDI 60) plays the slice at its original pitch.
-    - Channel pitch bend: +/- 2 semitones.  CC 123: all notes off.
+    - Channel pitch bend: +/- 2 semitones (setBendRange).  CC 123: all notes off.
 */
 class SlicerSamplerPlugin  : public te::Plugin
 {
@@ -57,6 +57,9 @@ public:
     /** Any thread. The CC number (0..119) that selects the slice. */
     void setSliceCC (int cc)                                 { sliceCC.store (juce::jlimit (0, 119, cc)); }
     int getSliceCC() const noexcept                          { return sliceCC.load(); }
+
+    /** Any thread. Channel pitch bend range in semitones (default 2). */
+    void setBendRange (int semitones)                        { bendRange.store (juce::jlimit (1, 48, semitones)); }
 
     //==============================================================================
     juce::String getName() const override                    { return getPluginName(); }
@@ -111,6 +114,7 @@ private:
     std::atomic<bool> pendingPreviewStop { false };
     std::atomic<int> crushBits { 0 };
     std::atomic<int> sliceCC { sliceSelectCC };
+    std::atomic<int> bendRange { 2 };
     double crushPhase = 1.0;                   // sample & hold rate reduction state
     float crushHeld[2] {};
 

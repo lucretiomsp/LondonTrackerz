@@ -25,6 +25,11 @@ namespace Fx
         noteDelay       = 'D',   ///< D -- vv : delay this row by vv ticks
         noteCut         = 'X',   ///< X -- vv : cut the note after vv ticks
         retrigger       = 'R',   ///< R -- vv : retrigger the note every vv ticks
+        probability     = 'Y',   ///< Y -- vv : the row plays with probability vv / 7F
+        loopCondition   = 'I',   ///< I xx yy : the row plays on pass xx of every yy passes through the pattern
+        arpeggio        = 'J',   ///< J xx yy : arpeggio, ticks cycle note / +xx / +yy semitones
+        slide           = 'S',   ///< S -- vv : slide (portamento) from the previous note over vv ticks
+        vibrato         = 'V',   ///< V xx yy : vibrato, xx cycles per bar, yy depth in 1/16 semitone
     };
 
     inline bool isValid (int c) noexcept
@@ -33,6 +38,7 @@ namespace Fx
         {
             case controlChange: case perNoteCC: case perNotePitch: case pitchBend: case polyPressure:
             case programChange: case noteDelay: case noteCut: case retrigger:
+            case probability: case loopCondition: case arpeggio: case slide: case vibrato:
                 return true;
             default:
                 return false;
@@ -40,7 +46,10 @@ namespace Fx
     }
 
     /** True for commands that use the INDEX field (otherwise it shows as "--"). */
-    inline bool usesIndex (int c) noexcept    { return c == controlChange || c == perNoteCC; }
+    inline bool usesIndex (int c) noexcept
+    {
+        return c == controlChange || c == perNoteCC || c == loopCondition || c == arpeggio || c == vibrato;
+    }
 
     constexpr int ticksPerRow = 6;   // ProTracker's default "speed"
 }

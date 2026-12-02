@@ -112,6 +112,15 @@ public:
     void setRollCC (int cc) noexcept                { rollCC.store (juce::jlimit (0, 119, cc)); }
     int getRollCC() const noexcept                  { return rollCC.load(); }
 
+    /** The instrument's pitch bend range in semitones (what a full bend means), used by the
+        slide (S) and vibrato (V) commands, which play through channel pitch bend. */
+    static constexpr int defaultBendRange = 2;
+    void setBendRange (int semitones) noexcept      { bendRange.store (juce::jlimit (1, 48, semitones)); }
+    int getBendRange() const noexcept               { return bendRange.load(); }
+
+    /** Seeds the dice of the probability (Y) command (tests: reproducible renders). Call while stopped. */
+    void setRandomSeed (juce::int64 seed) noexcept  { random.setSeed (seed); }
+
     /** MIDI 2.0 addressing: UMP group (0-15) and channel (0-15). */
     void setDestination (uint8_t group, uint8_t channel) noexcept
     {
@@ -184,12 +193,17 @@ private:
     struct Event
     {
         enum Type : uint8_t { noteOn, noteOff, releaseActive, cc, perNoteCC, perNotePitch,
-                              polyPressure, pitchBend, programChange };
+                              polyPressure, pitchBend, programChange,
+                              arpNote,     // note-on unless that note is already sounding (a = velocity)
+                              slide,       // bend from `semitones` back to 0 over `duration` samples (0 = cancel)
+                              vibrato };   // a = cycles per bar, b = depth (1/16 semitone), for `duration` samples
 
         double samplePos = 0;
         Type type = noteOn;
         int8_t note = -1;
         uint8_t a = 0, b = 0;
+        float semitones = 0;
+        double duration = 0;
     };
 
     static constexpr int maxEvents = 128;
@@ -201,6 +215,7 @@ private:
     std::atomic<int> rowsPerBeat { 4 };
     std::atomic<int> startRow { 0 };
     std::atomic<int> rollCC { defaultRollCC };
+    std::atomic<int> bendRange { defaultBendRange };
     std::atomic<int> playingRow { -1 }, playingPattern { 0 };
     std::atomic<uint8_t> umpGroup { 0 }, umpChannel { 0 };
 
@@ -218,6 +233,7 @@ private:
     // Audio-thread state
     double currentSampleRate = 44100.0;
     double samplesUntilNextRow = 0.0;
+    double currentSamplesPerRow = 1.0;
     double expectedBlockStart = 0.0;
     int currentRow = -1;
     int currentPattern = 0;
@@ -225,13 +241,29 @@ private:
     int activeNote = -1;
     uint8_t activeVelocity = 0;
     bool wasPlaying = false;
+    int patternPass = 0;           // how many times the current pattern has looped (loop condition I)
+    int lastPatternNote = -1;      // the last note the pattern played on this track (slide start, arpeggio base)
+    juce::Random random;
+
+    // Pitch modulation (slide + vibrato), sent as channel pitch bend every modInterval
+    static constexpr double modRateHz = 200.0;
+    double slideOffset = 0, slideDuration = 0, slideElapsed = 0;   // semitones, samples
+    double vibratoCyclesPerSample = 0, vibratoDepth = 0, vibratoPhase = 0, vibratoRemaining = 0;
+    double samplesUntilModUpdate = 0;
+    int lastBend14 = 8192;         // the last bend sent (8192 = centre, -1 = unknown)
 
     std::array<Event, maxEvents> events;
     int numEvents = 0;
 
     void scheduleRow (const Pattern&, int row, double samplePos, double samplesPerRow);
+    bool rowPasses (const Step&) noexcept;
     void schedule (Event) noexcept;
     void dispatchEvents (int numSamples, double timeOffset, bool holdBack);
+    void runModulation (double fromSample, double toSample, double timeOffset);
+    void advanceModulation (double samples) noexcept;
+    void sendModulation (double timeInBlock, bool force);
+    void resetModulation (double timeInBlock);
+    bool isModulating() const noexcept      { return slideOffset != 0 || vibratoRemaining > 0; }
     void perform (const Event&, double timeInBlock);
     void releaseActiveNote (double timeInBlock);
     void emit (const midi2::ump::PacketX2&, double timeInBlock);

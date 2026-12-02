@@ -16,7 +16,7 @@ namespace
         LT_ID (Samples)  LT_ID (Sample)  LT_ID (id)  LT_ID (name)  LT_ID (sampleRate)  LT_ID (numChannels)
         LT_ID (length)  LT_ID (format)  LT_ID (data)  LT_ID (hash)
         LT_ID (Channels)  LT_ID (Channel)  LT_ID (index)  LT_ID (mode)  LT_ID (midiChannel)  LT_ID (muted)  LT_ID (solo)
-        LT_ID (sliceKeys)  LT_ID (sliceCC)  LT_ID (rollCC)  LT_ID (crushBits)  LT_ID (sample)  LT_ID (slices)
+        LT_ID (sliceKeys)  LT_ID (sliceCC)  LT_ID (rollCC)  LT_ID (bendRange)  LT_ID (crushBits)  LT_ID (sample)  LT_ID (slices)
         LT_ID (sampleStart)  LT_ID (sampleEnd)  LT_ID (gain)  LT_ID (pan)  LT_ID (Master)
         LT_ID (Instrument)  LT_ID (Effect)  LT_ID (slot)  LT_ID (bypassed)  LT_ID (state)  LT_ID (PLUGIN)
         LT_ID (Patterns)  LT_ID (Pattern)  LT_ID (Step)  LT_ID (track)  LT_ID (row)  LT_ID (note)  LT_ID (vel)
@@ -462,6 +462,7 @@ juce::ValueTree createState (TrackerEngine& engine, bool includeAudio)
         c.setProperty (ids::sliceKeys, engine.isSliceKeys (i), nullptr);
         c.setProperty (ids::sliceCC, engine.getSliceCC (i), nullptr);
         c.setProperty (ids::rollCC, engine.getRollCC (i), nullptr);
+        c.setProperty (ids::bendRange, engine.getBendRange (i), nullptr);
         c.setProperty (ids::crushBits, engine.getCrushBits (i), nullptr);
         c.setProperty (ids::sample, sampleIds[(size_t) i], nullptr);
 
@@ -621,6 +622,7 @@ LoadResult restoreState (TrackerEngine& engine, const juce::ValueTree& root)
         engine.setSliceKeys (i, c[ids::sliceKeys]);
         engine.setSliceCC (i, c.getProperty (ids::sliceCC, SlicerSamplerPlugin::sliceSelectCC));
         engine.setRollCC (i, c.getProperty (ids::rollCC, TrackerSequencerPlugin::defaultRollCC));
+        engine.setBendRange (i, c.getProperty (ids::bendRange, TrackerSequencerPlugin::defaultBendRange));
         engine.setCrushBits (i, c[ids::crushBits]);
         engine.setChannelGainDb (i, c.getProperty (ids::gain, 0.0f));   // (absent in older files: 0 dB, centre)
         engine.setChannelPan (i, c.getProperty (ids::pan, 0.0f));

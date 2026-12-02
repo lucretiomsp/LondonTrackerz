@@ -16,7 +16,8 @@ public:
                 || cl.contains ("--plugintest") || cl.contains ("--fxtest") || cl.contains ("--projecttest")
                 || cl.contains ("--cctest") || cl.contains ("--mutesolotest") || cl.contains ("--rangetest")
                 || cl.contains ("--scopetest") || cl.contains ("--projectload") || cl.contains ("--undotest") || cl.contains ("--transposetest")
-                || cl.contains ("--filltest") || cl.contains ("--mixertest") || cl.contains ("--monotest");
+                || cl.contains ("--filltest") || cl.contains ("--mixertest") || cl.contains ("--monotest")
+                || cl.contains ("--melodictest");
     }
 
     static bool isPluginScanProcess (const juce::String& commandLine)
@@ -273,6 +274,14 @@ private:
         if (auto i = args.indexOf ("--transposetest"); i >= 0)
         {
             const bool ok = lt::selftest::runTransposeTest (*trackerEngine, argFile (i));
+            setApplicationReturnValue (ok ? 0 : 1);
+            quit();
+            return true;
+        }
+
+        if (auto i = args.indexOf ("--melodictest"); i >= 0)
+        {
+            const bool ok = lt::selftest::runMelodicFxTest (*trackerEngine, argFile (i));
             setApplicationReturnValue (ok ? 0 : 1);
             quit();
             return true;

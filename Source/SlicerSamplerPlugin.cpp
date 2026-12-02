@@ -167,7 +167,7 @@ void SlicerSamplerPlugin::handleMidi (const juce::MidiMessage& m)
     }
     else if (m.isPitchWheel())
     {
-        const double semis = (m.getPitchWheelValue() - 8192) / 8192.0 * 2.0;
+        const double semis = (m.getPitchWheelValue() - 8192) / 8192.0 * bendRange.load();
         bendFactor = std::pow (2.0, semis / 12.0);
     }
     else if (m.isAllNotesOff() || m.isAllSoundOff())

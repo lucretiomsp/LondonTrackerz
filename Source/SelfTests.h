@@ -36,6 +36,8 @@
                                             the playing tracks' scopes show a trace, the empty ones stay flat
       LondonTracker --undotest <out.txt>    10-level undo / redo of pattern edits
       LondonTracker --transposetest <out.txt>  Transpose...: semitone shift of the selection, clamped to 0..127, undo
+      LondonTracker --melodictest <out.txt> Y chance / I loop condition / J arpeggio / S slide / V vibrato: the MIDI
+                                            a stand-alone sequencer produces (offline), bend range per track
       LondonTracker --filltest <out.txt>    Fill > Expression prompt: keeps the focus through the menu closing,
                                             typed "#(5 16) euclidean" fills a Euclidean rhythm (opens a window briefly)
       LondonTracker --rangetest <out.png>
@@ -209,6 +211,218 @@ inline bool runUndoTest (TrackerEngine& engine, const juce::File& txt)
     check (! editor.canUndo() && ! editor.canRedo(), "clearUndoHistory");
 
     log << (ok ? "UNDO TEST PASSED" : "UNDO TEST FAILED") << "\n";
+    std::cout << log;
+    txt.replaceWithText (log);
+    return ok;
+}
+
+//==============================================================================
+/** Conditional rows (Y chance, I loop condition) and melodic FX (J arpeggio, S slide, V vibrato):
+    stand-alone sequencers play their own pattern bank block by block, offline, and the MIDI they
+    produce is checked event by event. 120 BPM, 4 rows per beat: a row = 0.125 s, a tick = 1/48 s. */
+inline bool runMelodicFxTest (TrackerEngine& engine, const juce::File& txt)
+{
+    juce::String log;
+    bool ok = true;
+
+    auto check = [&] (bool condition, const juce::String& what)
+    {
+        log << (condition ? "  ok      " : "  FAILED  ") << what << "\n";
+        ok = ok && condition;
+    };
+
+    struct Msg { double time; juce::MidiMessage m; };
+    constexpr double sr = 48000.0, rowTime = 0.125, tickTime = rowTime / Fx::ticksPerRow;
+    constexpr int block = 512;
+
+    auto makeSequencer = [&] (PatternBank& bank) -> juce::ReferenceCountedObjectPtr<TrackerSequencerPlugin>
+    {
+        auto p = engine.getEdit().getPluginCache().createNewPlugin (TrackerSequencerPlugin::xmlTypeName, {});
+        juce::ReferenceCountedObjectPtr<TrackerSequencerPlugin> seq (dynamic_cast<TrackerSequencerPlugin*> (p.get()));
+
+        if (seq != nullptr)
+        {
+            seq->setPatternBank (&bank);
+            seq->setTrackIndex (0);
+            seq->setBpm (120.0);
+            seq->setRowsPerBeat (4);
+            seq->initialise ({ tracktion::TimePosition(), sr, block });
+        }
+
+        return seq;
+    };
+
+    auto play = [&] (TrackerSequencerPlugin& seq, double seconds)
+    {
+        std::vector<Msg> out;
+        juce::AudioBuffer<float> audio (2, block);
+
+        for (juce::int64 s = 0; s < (juce::int64) (seconds * sr); s += block)
+        {
+            te::MidiMessageArray midi;
+            const auto t0 = (double) s / sr;
+            te::PluginRenderContext rc (&audio, 0, block, &midi, 0.0,
+                                        { tracktion::TimePosition::fromSeconds (t0), tracktion::TimePosition::fromSeconds ((double) (s + block) / sr) },
+                                        true, false, true, false);
+            seq.applyToBuffer (rc);
+
+            for (auto& m : midi)
+                out.push_back ({ t0 + m.getTimeStamp(), m });
+        }
+
+        return out;
+    };
+
+    auto noteOnsBetween = [] (const std::vector<Msg>& msgs, double from, double to)
+    {
+        std::vector<std::pair<double, int>> v;
+
+        for (auto& e : msgs)
+            if (e.m.isNoteOn() && e.time >= from - 1.0e-6 && e.time < to - 1.0e-6)
+                v.push_back ({ e.time, e.m.getNoteNumber() });
+
+        return v;
+    };
+
+    auto bendsBetween = [] (const std::vector<Msg>& msgs, double from, double to)
+    {
+        std::vector<std::pair<double, int>> v;
+
+        for (auto& e : msgs)
+            if (e.m.isPitchWheel() && e.time >= from - 1.0e-6 && e.time < to - 1.0e-6)
+                v.push_back ({ e.time, e.m.getPitchWheelValue() });
+
+        return v;
+    };
+
+    //==============================================================================
+    // 1. Melodic FX + loop condition (16-row pattern = 2 s, played 4 times)
+    {
+        PatternBank bank;
+        auto& p = bank.get (0);
+        p.setLength (16);
+        p.setStep (0, 0,  makeStep (60, 0x7f, { Fx::arpeggio, 0x04, 0x07 }));    // C-3 J 04 07
+        p.setStep (0, 2,  makeStep (62, 0x7f));                                  // D-3
+        p.setStep (0, 4,  makeStep (67, 0x7f, { Fx::slide, 0, 0x0c }));          // G-3 S -- 0C: slide from D-3 over 2 rows
+        p.setStep (0, 8,  makeStep (60, 0x7f, { Fx::vibrato, 0x10, 0x10 }));     // C-3 V 10 10: 1 cycle per row, +/-1 semitone
+        p.setStep (0, 9,  makeStep (Step::empty, 0, { Fx::vibrato, 0x10, 0x10 }));
+        p.setStep (0, 12, makeStep (72, 0x7f, { Fx::loopCondition, 0x02, 0x04 }));   // C-4 only on pass 2 of 4
+
+        auto seq = makeSequencer (bank);
+        check (seq != nullptr, "stand-alone sequencer created");
+
+        if (seq != nullptr)
+        {
+            seq->setBendRange (12);
+            const auto msgs = play (*seq, 8.0);
+
+            // Arpeggio: 60 64 67 60 64 67 on the 6 ticks of row 0
+            const auto arp = noteOnsBetween (msgs, 0.0, rowTime);
+            juce::String arpText;
+            bool arpTimes = arp.size() == 6;
+
+            for (size_t i = 0; i < arp.size(); ++i)
+            {
+                arpText << arp[i].second << " ";
+                arpTimes = arpTimes && std::abs (arp[i].first - (double) i * tickTime) < 0.001;
+            }
+
+            check (arpText.trim() == "60 64 67 60 64 67" && arpTimes, "J 04 07 arpeggio, one note per tick: " + arpText.trim());
+
+            // J on a row whose arp pitch equals the sounding note: no doubled note-ons (checked above: 6, not 7)
+            const auto row2 = noteOnsBetween (msgs, 2 * rowTime, 3 * rowTime);
+            check (row2.size() == 1 && row2[0].second == 62, "plain note after the arpeggio");
+
+            // Slide: G-3 starts 5 semitones down (range 12 -> 8192 - 5/12 * 8192) and reaches the centre after 12 ticks
+            const auto slide = bendsBetween (msgs, 4 * rowTime, 8 * rowTime);
+            const int expectedStart = juce::roundToInt (8192.0 - 5.0 / 12.0 * 8192.0);
+            bool rising = ! slide.empty();
+
+            for (size_t i = 1; i < slide.size(); ++i)
+                rising = rising && slide[i].second >= slide[i - 1].second;
+
+            check (! slide.empty() && std::abs (slide.front().first - 4 * rowTime) < 0.001 && slide.front().second == expectedStart,
+                   "S 0C: bend starts at the previous note's pitch (" + juce::String (slide.empty() ? -1 : slide.front().second)
+                     + ", expected " + juce::String (expectedStart) + ") with the note");
+            check (rising && slide.back().second == 8192 && std::abs (slide.back().first - 6 * rowTime) < 0.01,
+                   "slide rises to the centre in 12 ticks (" + juce::String (slide.size()) + " bends, last at "
+                     + juce::String (slide.empty() ? 0.0 : slide.back().first, 3) + " s)");
+
+            const auto slideNote = noteOnsBetween (msgs, 4 * rowTime, 5 * rowTime);
+            const auto firstSlideBend = std::find_if (msgs.begin(), msgs.end(), [] (const Msg& e) { return e.m.isPitchWheel(); });
+            const auto slideNoteOn = std::find_if (msgs.begin(), msgs.end(), [] (const Msg& e) { return e.m.isNoteOn() && e.m.getNoteNumber() == 67 && e.time > 4 * rowTime - 0.001; });   // (the arpeggio plays 67 too)
+            check (slideNote.size() == 1 && firstSlideBend < slideNoteOn, "the bend is sent before the slid note starts");
+
+            // Vibrato: 2 rows of +/- 1 semitone (= 683 at range 12), then back at rest
+            const auto vib = bendsBetween (msgs, 8 * rowTime, 10.5 * rowTime);
+            int lo = 16383, hi = 0;
+
+            for (auto& b : vib)
+                if (b.first < 10 * rowTime)
+                {
+                    lo = std::min (lo, b.second);
+                    hi = std::max (hi, b.second);
+                }
+
+            check (std::abs (hi - (8192 + 683)) < 40 && std::abs (lo - (8192 - 683)) < 40,
+                   "V 10 10 swings +/- 1 semitone (" + juce::String (lo) + " .. " + juce::String (hi) + ")");
+            check (! vib.empty() && vib.back().second == 8192 && vib.back().first < 10.2 * rowTime,
+                   "vibrato stops after its 2 rows, bend back at the centre");
+            check (bendsBetween (msgs, 10.5 * rowTime, 16 * rowTime).empty(), "no bends while nothing modulates");
+
+            // Loop condition: C-4 only on the 2nd of the 4 passes
+            juce::String passes;
+            for (int pass = 0; pass < 4; ++pass)
+                passes << (int) noteOnsBetween (msgs, pass * 16 * rowTime + 12 * rowTime, pass * 16 * rowTime + 13 * rowTime).size();
+
+            check (passes == "0100", "I 02 04 plays on pass 2 of 4 only (passes: " + passes + ")");
+
+            // The arpeggio repeats every pass (the pattern restarts it)
+            check (noteOnsBetween (msgs, 32 * rowTime, 33 * rowTime).size() == 6, "arpeggio again on pass 3");
+        }
+    }
+
+    //==============================================================================
+    // 2. Probability: 256 rows, Y 7F on note 60, Y 00 on note 61, Y 40 (~50%) on note 62
+    {
+        PatternBank bank;
+        auto& p = bank.get (0);
+        p.setLength (Pattern::maxLength);
+
+        for (int r = 0; r < Pattern::maxLength; ++r)
+            p.setStep (0, r, makeStep (60 + r % 3, 0x60, { Fx::probability, 0, (uint8_t) (r % 3 == 0 ? 0x7f : (r % 3 == 1 ? 0 : 0x40)) }));
+
+        if (auto seq = makeSequencer (bank))
+        {
+            seq->setRandomSeed (1234);
+            const auto msgs = play (*seq, Pattern::maxLength * rowTime);
+            int counts[3] {};
+
+            for (auto& n : noteOnsBetween (msgs, 0.0, Pattern::maxLength * rowTime))
+                if (n.second >= 60 && n.second <= 62)
+                    ++counts[n.second - 60];
+
+            check (counts[0] == 86, "Y 7F always plays (" + juce::String (counts[0]) + " / 86)");
+            check (counts[1] == 0, "Y 00 never plays (" + juce::String (counts[1]) + " / 85)");
+            check (counts[2] > 25 && counts[2] < 61, "Y 40 plays about half the time (" + juce::String (counts[2]) + " / 85)");
+        }
+    }
+
+    //==============================================================================
+    // 3. The commands are typeable, show their INDEX where they use it, and the bend range is per track
+    {
+        check (Fx::isValid ('Y') && Fx::isValid ('I') && Fx::isValid ('J') && Fx::isValid ('S') && Fx::isValid ('V'), "Y I J S V are FX commands");
+        check (Fx::usesIndex ('I') && Fx::usesIndex ('J') && Fx::usesIndex ('V') && ! Fx::usesIndex ('Y') && ! Fx::usesIndex ('S'), "INDEX used by I J V only");
+
+        engine.resetToDefaults();
+        check (engine.getBendRange (3) == TrackerSequencerPlugin::defaultBendRange, "bend range defaults to 2");
+        engine.setBendRange (3, 12);
+        check (engine.getBendRange (3) == 12 && engine.getBendRange (2) == 2, "bend range set per track");
+        engine.resetToDefaults();
+        check (engine.getBendRange (3) == 2, "new project resets the bend range");
+    }
+
+    log << (ok ? "MELODIC FX TEST PASSED" : "MELODIC FX TEST FAILED") << "\n";
     std::cout << log;
     txt.replaceWithText (log);
     return ok;

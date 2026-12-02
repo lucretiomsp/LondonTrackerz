@@ -59,6 +59,7 @@ void TrackerSequencerPlugin::applyToBuffer (const te::PluginRenderContext& fc)
 
     const auto samplesPerRow = currentSampleRate * 60.0 / (bpm.load() * (double) rowsPerBeat.load());
     const auto blockStart = fc.editTime.getStart().inSeconds();
+    currentSamplesPerRow = samplesPerRow;
 
     if (playing)
     {
@@ -74,12 +75,18 @@ void TrackerSequencerPlugin::applyToBuffer (const te::PluginRenderContext& fc)
             if (wasPlaying)
                 releaseActiveNote (offset);
 
+            resetModulation (offset);
+
             const auto rowsElapsed = blockStart * currentSampleRate / samplesPerRow;
             const auto nextRowIndex = std::max (0.0, std::ceil (rowsElapsed - 1.0e-9));
 
             // Playback start: play the requested pattern (a relocation keeps the current one)
             if (! wasPlaying)
+            {
                 currentPattern = bank->latch ((int64_t) nextRowIndex);
+                patternPass = 0;
+                lastPatternNote = -1;
+            }
 
             const int length = bank->get (currentPattern).getLength();
 
@@ -92,6 +99,7 @@ void TrackerSequencerPlugin::applyToBuffer (const te::PluginRenderContext& fc)
     {
         numEvents = 0;
         releaseActiveNote (offset);
+        resetModulation (offset);
         currentRow = -1;
     }
 
@@ -109,7 +117,9 @@ void TrackerSequencerPlugin::applyToBuffer (const te::PluginRenderContext& fc)
             if (currentRow >= 0 && currentRow + 1 >= bank->get (currentPattern).getLength())
             {
                 // End of the pattern: this is where a queued pattern change happens
-                currentPattern = bank->latch (timelineRow);
+                const auto next = bank->latch (timelineRow);
+                patternPass = next == currentPattern ? patternPass + 1 : 0;
+                currentPattern = next;
                 currentRow = 0;
             }
             else
@@ -139,6 +149,10 @@ void TrackerSequencerPlugin::scheduleRow (const Pattern& pat, int row, double po
     const auto step = pat.getStep (trackIndex.load(), row);
     const auto tick = samplesPerRow / Fx::ticksPerRow;
 
+    // Yxx / Ixxyy: a row that doesn't pass is skipped whole (note, note-off and effects)
+    if (! rowPasses (step))
+        return;
+
     // Dxx delays the whole row (note and its effects) by xx ticks
     if (auto d = step.findFx (Fx::noteDelay))
         pos += std::min<int> (d->value, Fx::ticksPerRow - 1) * tick;
@@ -166,9 +180,25 @@ void TrackerSequencerPlugin::scheduleRow (const Pattern& pat, int row, double po
 
     // Tracker semantics: a new note (or an explicit note-off) ends the previous one
     if (step.isNote())
+    {
+        // Sxx: the note starts bent to the previous note's pitch and glides home in xx ticks
+        // (as far as the bend range reaches). Any other note cancels a slide still going.
+        // Scheduled first, so the bend is already there when the note starts.
+        const auto* s = step.findFx (Fx::slide);
+        const int range = bendRange.load();
+
+        if (s != nullptr && s->value > 0 && lastPatternNote >= 0 && lastPatternNote != step.note)
+            schedule ({ pos, Event::slide, -1, 0, 0, (float) juce::jlimit (-range, range, lastPatternNote - step.note), s->value * tick });
+        else
+            schedule ({ pos, Event::slide, -1, 0, 0, 0.0f, 0.0 });
+
         schedule ({ pos, Event::noteOn, rowNote, step.velocity, 0 });
+        lastPatternNote = step.note;
+    }
     else if (step.isNoteOff())
+    {
         schedule ({ pos, Event::releaseActive, -1, 0, 0 });
+    }
 
     // Per-note messages and timing effects come after the note they act on
     for (auto& f : step.fx)
@@ -202,10 +232,47 @@ void TrackerSequencerPlugin::scheduleRow (const Pattern& pat, int row, double po
                 }
                 break;
 
+            case Fx::arpeggio:
+                // Jxxyy: tick by tick note, +xx, +yy, note, +xx, +yy  (on the row's note, or the
+                // track's last note if the row has none; only while a note is sounding)
+                if (lastPatternNote >= 0 && (f.index > 0 || f.value > 0))
+                {
+                    const int offsets[] = { 0, f.index, f.value };
+
+                    for (int t = 0; t < Fx::ticksPerRow; ++t)
+                        if (const int n = lastPatternNote + offsets[t % 3]; n <= 127)
+                            schedule ({ pos + t * tick, Event::arpNote, (int8_t) n, retrigVelocity, 0 });
+                }
+                break;
+
+            case Fx::vibrato:
+                // Vxxyy: lasts this row; a V on the next row carries on in phase
+                schedule ({ pos, Event::vibrato, -1, f.index, f.value, 0.0f, samplesPerRow });
+                break;
+
             default:
                 break;
         }
     }
+}
+
+bool TrackerSequencerPlugin::rowPasses (const Step& step) noexcept
+{
+    bool passes = true;
+
+    // Ixxyy: pass xx (01..yy) of every yy passes through the pattern; yy = 00: always
+    if (auto* c = step.findFx (Fx::loopCondition); c != nullptr && c->value > 0)
+    {
+        const int every = c->value;
+        const int which = juce::jlimit (1, every, (int) c->index);
+        passes = patternPass % every == which - 1;
+    }
+
+    // Yvv: chance vv / 7F (7F = always, 00 = never)
+    if (auto* p = step.findFx (Fx::probability))
+        passes = random.nextInt (127) < p->value && passes;
+
+    return passes;
 }
 
 void TrackerSequencerPlugin::schedule (Event e) noexcept
@@ -229,15 +296,25 @@ void TrackerSequencerPlugin::schedule (Event e) noexcept
 void TrackerSequencerPlugin::dispatchEvents (int numSamples, double timeOffset, bool holdBack)
 {
     int done = 0;
+    double modulatedUpTo = 0;
 
     // When holding back, nothing is performed now: everything shifts into the next block
     // (events that end up with negative positions are performed at its very start)
     while (! holdBack && done < numEvents && events[(size_t) done].samplePos < numSamples)
     {
         const auto& e = events[(size_t) done];
-        perform (e, timeOffset + std::max (0.0, e.samplePos) / currentSampleRate);
+        const auto at = std::max (0.0, e.samplePos);
+
+        // Slide / vibrato bends run between the events, so an event sees the modulation as of its time
+        runModulation (modulatedUpTo, at, timeOffset);
+        modulatedUpTo = std::max (modulatedUpTo, at);
+
+        perform (e, timeOffset + at / currentSampleRate);
         ++done;
     }
+
+    if (! holdBack)
+        runModulation (modulatedUpTo, numSamples, timeOffset);
 
     for (int i = done; i < numEvents; ++i)
     {
@@ -300,12 +377,137 @@ void TrackerSequencerPlugin::perform (const Event& e, double time)
 
         case Event::pitchBend:
             emit (midi2::pitchBend (group, channel, midi2::value7To32 (e.b)), time);
+            lastBend14 = -1;   // set by hand: the next slide / vibrato update always sends
             break;
 
         case Event::programChange:
             emit (midi2::programChange (group, channel, e.b), time);
             break;
+
+        case Event::arpNote:
+        {
+            if (activeNote < 0 || note == activeNote)   // nothing sounding, or already this pitch
+                return;
+
+            const auto vel = e.a <= 0x7f ? e.a : activeVelocity;
+            releaseActiveNote (time);
+            emit (midi2::noteOn (group, channel, (uint8_t) note, midi2::velocity7To16 (vel)), time);
+            activeNote = note;
+            activeVelocity = vel;
+            break;
+        }
+
+        case Event::slide:
+            if (e.duration > 0 && e.semitones != 0)
+            {
+                slideOffset = e.semitones;
+                slideDuration = e.duration;
+                slideElapsed = 0;
+                sendModulation (time, true);
+                samplesUntilModUpdate = currentSampleRate / modRateHz;
+            }
+            else if (slideOffset != 0)   // a plain note cuts a slide short: back to its own pitch
+            {
+                slideOffset = 0;
+                sendModulation (time, false);
+            }
+            break;
+
+        case Event::vibrato:
+        {
+            const bool wasVibrating = vibratoRemaining > 0;
+
+            if (e.a == 0 || e.b == 0)
+            {
+                vibratoRemaining = 0;
+            }
+            else
+            {
+                const auto samplesPerBar = 4.0 * rowsPerBeat.load() * currentSamplesPerRow;
+                vibratoCyclesPerSample = e.a / samplesPerBar;
+                vibratoDepth = e.b / 16.0;
+                vibratoRemaining = e.duration * 1.02;   // a little past the row, so the next row's V joins up
+
+                if (! wasVibrating)
+                {
+                    vibratoPhase = 0;
+                    samplesUntilModUpdate = 0;
+                }
+            }
+
+            if (wasVibrating && vibratoRemaining <= 0)
+                sendModulation (time, false);
+            break;
+        }
     }
+}
+
+//==============================================================================
+void TrackerSequencerPlugin::runModulation (double fromSample, double toSample, double timeOffset)
+{
+    auto t = fromSample;
+
+    while (isModulating() && t < toSample)
+    {
+        const auto step = std::min (std::max (0.0, samplesUntilModUpdate), toSample - t);
+        advanceModulation (step);
+        t += step;
+        samplesUntilModUpdate -= step;
+
+        // On the update grid, and once more right when the modulation ends (back to rest)
+        if (samplesUntilModUpdate <= 0 || ! isModulating())
+        {
+            sendModulation (timeOffset + t / currentSampleRate, false);
+            samplesUntilModUpdate = currentSampleRate / modRateHz;
+        }
+    }
+}
+
+void TrackerSequencerPlugin::advanceModulation (double samples) noexcept
+{
+    if (slideOffset != 0)
+    {
+        slideElapsed += samples;
+
+        if (slideElapsed >= slideDuration)
+            slideOffset = 0;
+    }
+
+    if (vibratoRemaining > 0)
+    {
+        vibratoPhase = std::fmod (vibratoPhase + samples * vibratoCyclesPerSample, 1.0);
+        vibratoRemaining = std::max (0.0, vibratoRemaining - samples);
+    }
+}
+
+void TrackerSequencerPlugin::sendModulation (double timeInBlock, bool force)
+{
+    double semitones = 0;
+
+    if (slideOffset != 0 && slideDuration > 0)
+        semitones += slideOffset * (1.0 - std::min (1.0, slideElapsed / slideDuration));
+
+    if (vibratoRemaining > 0)
+        semitones += vibratoDepth * std::sin (juce::MathConstants<double>::twoPi * vibratoPhase);
+
+    const auto bend14 = juce::jlimit (0, 16383, juce::roundToInt (8192.0 + semitones / bendRange.load() * 8192.0));
+
+    if (force || bend14 != lastBend14)
+    {
+        emit (midi2::pitchBend (umpGroup.load(), umpChannel.load(), (uint32_t) bend14 << 18), timeInBlock);
+        lastBend14 = bend14;
+    }
+}
+
+void TrackerSequencerPlugin::resetModulation (double timeInBlock)
+{
+    slideOffset = 0;
+    vibratoRemaining = 0;
+    samplesUntilModUpdate = 0;
+
+    // Leave the instrument at rest if a slide / vibrato bent it (a hand-set B bend stays)
+    if (lastBend14 >= 0 && lastBend14 != 8192)
+        sendModulation (timeInBlock, false);
 }
 
 bool TrackerSequencerPlugin::applyMappedCC (int cc, int value)

@@ -99,6 +99,11 @@ public:
     int getRollCC (int channel) const               { return channels[(size_t) channel].sequencer->getRollCC(); }
     void setRollCC (int channel, int cc);
 
+    /** Pitch bend range of the track's instrument in semitones (default 2): how far slide (S) and
+        vibrato (V) bend. Also sets the sampler's range; for plugins / MIDI out set the same in the synth. */
+    int getBendRange (int channel) const            { return channels[(size_t) channel].sequencer->getBendRange(); }
+    void setBendRange (int channel, int semitones);
+
     /** Sampler bitcrusher: 0 = off, 12 or 8 bit. */
     int getCrushBits (int channel) const            { return channels[(size_t) channel].slicer->getCrushBits(); }
     void setCrushBits (int channel, int bits);
@@ -266,6 +271,9 @@ public:
     //==============================================================================
     /** Offline-renders `seconds` of the pattern (all sampler channels) to a WAV file. */
     bool renderToFile (const juce::File&, double seconds);
+
+    /** The Tracktion Edit (self-tests: creating stand-alone plugins). */
+    te::Edit& getEdit() noexcept                    { return *edit; }
 
 private:
     struct Channel

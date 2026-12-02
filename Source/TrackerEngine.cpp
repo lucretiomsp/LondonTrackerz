@@ -302,6 +302,17 @@ void TrackerEngine::setRollCC (int channel, int cc)
     sendChangeMessage();
 }
 
+void TrackerEngine::setBendRange (int channel, int semitones)
+{
+    auto& c = ch (channel);
+    c.sequencer->setBendRange (semitones);
+
+    if (c.slicer != nullptr)
+        c.slicer->setBendRange (semitones);
+
+    sendChangeMessage();
+}
+
 void TrackerEngine::setCrushBits (int channel, int bits)
 {
     if (auto& s = ch (channel).slicer)
@@ -1035,6 +1046,7 @@ void TrackerEngine::resetToDefaults()
         setMidiChannel (i, i + 1);
         setSliceCC (i, SlicerSamplerPlugin::sliceSelectCC);
         setRollCC (i, TrackerSequencerPlugin::defaultRollCC);
+        setBendRange (i, TrackerSequencerPlugin::defaultBendRange);
         setCrushBits (i, 0);
         setMode (i, Mode::sampler);
     }

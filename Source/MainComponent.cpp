@@ -144,7 +144,7 @@ void MainComponent::paint (juce::Graphics& g)
     g.drawFittedText ("SPACE play  RET from row  ESC edit  A-' keys  Z/X oct  C/V vel  TAB track  1 off  0-F hex  DEL clear  Cmd+I ins  "
                       "Shift+BKSP del row  Shift+arrows select  Cmd+C/X/V  Cmd+Z undo  Cmd+Up/Dn transpose  header click: track menu  SK: slice keys\n"
                       "FX:  Cxx vv CC   C14 vv slice   Nxx vv per-note CC   P pn-bend   B bend   A poly-pressure   G program   "
-                      "D delay   X cut   R retrig   (ticks: 6 per row, 40 = bend centre)",
+                      "D delay   X cut   R retrig   Y chance   Ixx yy loop xx of yy   Jxx yy arp   S slide   Vxx yy vibrato   (6 ticks/row, 40 = bend centre)",
                       footerArea.reduced (8, 2), juce::Justification::centred, 3);
 }
 
@@ -339,6 +339,17 @@ void MainComponent::showTrackMenu (int track)
     const int rollCC = engine.getRollCC (track);
     m.addSubMenu ("Roll CC: " + describeCC (rollCC),
                   makeCCMenu (rollCC, TrackerSequencerPlugin::defaultRollCC, [this, track] (int cc) { engine.setRollCC (track, cc); }));
+
+    // Pitch bend range: how far slide (S) and vibrato (V) bend - must match the instrument's
+    juce::PopupMenu bendMenu;
+    const int bendRange = engine.getBendRange (track);
+
+    for (int semis : { 1, 2, 3, 4, 5, 7, 12, 24, 48 })
+        bendMenu.addItem (juce::String (semis) + (semis == 1 ? " semitone" : " semitones")
+                            + (semis == TrackerSequencerPlugin::defaultBendRange ? "  (default)" : ""),
+                          true, bendRange == semis, [this, track, semis] { engine.setBendRange (track, semis); });
+
+    m.addSubMenu ("Pitch bend range: +/-" + juce::String (bendRange), bendMenu);
     juce::PopupMenu crushMenu;
 
     for (int bits : { 0, 12, 8 })
