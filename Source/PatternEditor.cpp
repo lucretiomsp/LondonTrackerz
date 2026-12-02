@@ -1309,10 +1309,81 @@ juce::String PatternEditor::fillWithExpression (const juce::String& text)
     return {};
 }
 
+void PatternEditor::openFillPromptAsync (juce::Point<int> near)
+{
+    // Open it once the menu has closed, so the menu doesn't take the focus from it
+    juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<PatternEditor> (this), near]
+    {
+        if (sp != nullptr)
+            sp->showFillPrompt (near);
+    });
+}
+
+void PatternEditor::transposeSelection (int semitones)
+{
+    const auto rows = getSelectedRows();
+    const auto tracks = getSelectedTracks();
+
+    for (int t = tracks.getStart(); t < tracks.getEnd(); ++t)
+        for (int r = rows.getStart(); r < rows.getEnd(); ++r)
+        {
+            auto s = pattern->getStep (t, r);
+
+            if (! s.isNote())
+                continue;
+
+            s.note = juce::jlimit (0, 127, s.note + semitones);
+            pattern->setStep (t, r, s);
+        }
+
+    repaint();
+}
+
+juce::String PatternEditor::transposeWithText (const juce::String& text)
+{
+    auto t = text.trim();
+    const bool negative = t.startsWithChar ('-');
+
+    if (t.startsWithChar ('+') || negative)
+        t = t.substring (1).trim();
+
+    if (t.isEmpty() || ! t.containsOnly ("0123456789") || t.length() > 4)
+        return "Enter a whole number of semitones, e.g. 12 or -7";
+
+    const int semitones = (negative ? -1 : 1) * t.getIntValue();
+    lastTransposeText = text.trim();
+    performUndoable ([this, semitones] { transposeSelection (semitones); });
+    return {};
+}
+
+void PatternEditor::openTransposePromptAsync (juce::Point<int> near)
+{
+    juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<PatternEditor> (this), near]
+    {
+        if (sp != nullptr)
+            sp->showTransposePrompt (near);
+    });
+}
+
+void PatternEditor::showTransposePrompt (juce::Point<int> near)
+{
+    auto p = std::make_unique<FillPrompt> (lastTransposeText, "TRANSPOSE (SEMITONES)",
+                                           "e.g. 12 = octave up, -7 = fifth down (clamped 0..127)");
+    p->onSubmit = [this] (const juce::String& text) { return transposeWithText (text); };
+    showPrompt (std::move (p), near);
+}
+
 void PatternEditor::showFillPrompt (juce::Point<int> near)
 {
-    fillPrompt = std::make_unique<FillPrompt> (lastFillExpression);
-    fillPrompt->onSubmit = [this] (const juce::String& text) { return fillWithExpression (text); };
+    auto p = std::make_unique<FillPrompt> (lastFillExpression);
+    p->onSubmit = [this] (const juce::String& text) { return fillWithExpression (text); };
+    showPrompt (std::move (p), near);
+}
+
+void PatternEditor::showPrompt (std::unique_ptr<FillPrompt> p, juce::Point<int> near)
+{
+    // Replaces an open prompt outright (no close(): its async onClose would reset the new one)
+    fillPrompt = std::move (p);
     fillPrompt->onClose = [this] (bool returnFocus)
     {
         fillPrompt.reset();
@@ -1325,6 +1396,15 @@ void PatternEditor::showFillPrompt (juce::Point<int> near)
     fillPrompt->setTopLeftPosition (near.translated (8, 8));
     fillPrompt->setBounds (fillPrompt->getBounds().constrainedWithin (getLocalBounds().reduced (4)));
     fillPrompt->focus();
+
+    // The context menu's window is still going away and takes the focus with it: grab it
+    // again once that has settled (focusGained also forwards it if it lands on the editor)
+    for (int delayMs : { 0, 100, 300 })
+        juce::Timer::callAfterDelay (delayMs, [sp = juce::Component::SafePointer<PatternEditor> (this)]
+        {
+            if (sp != nullptr && sp->fillPrompt != nullptr)
+                sp->fillPrompt->focus();
+        });
 }
 
 void PatternEditor::showContextMenu()
@@ -1353,8 +1433,9 @@ void PatternEditor::showContextMenu()
     fill.addItem ("1/8",  [this] { performUndoable ([this] { fillSelection (2); }); });
     fill.addItem ("1/16", [this] { performUndoable ([this] { fillSelection (1); }); });
     fill.addSeparator();
-    fill.addItem ("Expression...", [this, at = getMouseXYRelative()] { showFillPrompt (at); });
+    fill.addItem ("Expression...", [this, at = getMouseXYRelative()] { openFillPromptAsync (at); });
     m.addSubMenu ("Fill", fill);
+    m.addItem ("Transpose...", [this, at = getMouseXYRelative()] { openTransposePromptAsync (at); });
 
     m.addItem ("Clear           DEL", [this] { performUndoable ([this] { clearSelectionContents(); }); });
     m.addItem ("Select all    Cmd+A", [this] { selectAll(); });
@@ -1569,9 +1650,25 @@ void PatternEditor::focusLost (FocusChangeType)
     repaint();
 }
 
+void PatternEditor::focusGained (FocusChangeType)
+{
+    if (fillPrompt != nullptr && ! fillPrompt->isClosing())
+        juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<PatternEditor> (this)]
+        {
+            if (sp != nullptr && sp->fillPrompt != nullptr)
+                sp->fillPrompt->focus();
+        });
+}
+
 //==============================================================================
 void PatternEditor::mouseDown (const juce::MouseEvent& e)
 {
+    if (fillPrompt != nullptr)
+    {
+        fillPrompt->close (false);   // a click in the pattern dismisses the fill prompt
+        fillPrompt.reset();
+    }
+
     grabKeyboardFocus();
     dragStartRow = -1;
 

@@ -3,6 +3,7 @@
 #include "TrackerEngine.h"
 #include "PatternEditor.h"
 #include "SliceEditor.h"
+#include "MixerView.h"
 #include "Widgets.h"
 #include "HelpWindow.h"
 #include "PatternBankBar.h"
@@ -52,9 +53,17 @@ public:
     juce::PopupMenu getMenuForIndex (int, const juce::String&) override;
     void menuItemSelected (int, int) override;
 
+    /** What fills the main area: the pattern, the SLICE screen or the MIXER. */
+    enum class View { pattern, slice, mixer };
+    void showView (View);
+    View getView() const noexcept                   { return view; }
+
     /** Swap the pattern view for the SLICE screen (and back). */
-    void showSliceScreen (bool);
+    void showSliceScreen (bool shouldShow)          { showView (shouldShow ? View::slice : View::pattern); }
+    /** Swap the pattern view for the MIXER (and back). */
+    void showMixer (bool shouldShow)                { showView (shouldShow ? View::mixer : View::pattern); }
     SliceEditor& getSliceEditor() noexcept          { return sliceEditor; }
+    MixerView& getMixerView() noexcept              { return mixerView; }
     PatternEditor& getPatternEditor() noexcept      { return patternEditor; }
     MidiInputHandler& getMidiInput() noexcept       { return midiInput; }
 
@@ -73,7 +82,7 @@ private:
                      editButton { "EDIT" }, clearButton { "CLEAR" },
                      loadButton { "LOAD SAMPLE" }, sliceButton { "SLICE" }, audioButton { "AUDIO/MIDI" },
                      trackButton { "TRACK" }, instrumentButton { "INSTR" },
-                     fxButton { "FX" }, helpButton { "HELP" };
+                     fxButton { "FX" }, mixerButton { "MIXER" }, helpButton { "HELP" };
 
     ValueBox bpmBox      { "BPM",      20, 999, 136, 1, 10 };
     ValueBox lengthBox   { "LENGTH",    1, Pattern::maxLength, Pattern::defaultLength, 1, 16 };
@@ -86,6 +95,8 @@ private:
     PatternBankBar bankBar;
     PatternEditor patternEditor;
     SliceEditor sliceEditor;
+    MixerView mixerView;
+    View view = View::pattern;
     std::shared_ptr<juce::FileChooser> chooser;
     std::unique_ptr<HelpWindow> helpWindow;
     MidiInputHandler midiInput;   // after the editors: its callbacks use them
@@ -117,8 +128,11 @@ private:
     void showInstrumentMenu (int track);
     void addInstrumentItems (juce::PopupMenu&, int track);
     void loadInstrument (int track, const juce::PluginDescription&);
+    // Insert FX menus: track 0..numChannels-1, or -1 = the master bus
     void showEffectsMenu (int track);
+    void showEffectsMenu (int track, int slot, juce::Rectangle<int> screenArea);   ///< slot -1 = all slots
     void addEffectItems (juce::PopupMenu&, int track);
+    juce::PopupMenu createEffectSlotMenu (int track, int slot, const juce::String& header = {});
     void loadEffect (int track, int slot, const juce::PluginDescription&);
     void showError (const juce::String&);
 

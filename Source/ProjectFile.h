@@ -16,7 +16,8 @@ namespace lt
           <Channels>
             <Channel index="0" mode="sampler|midiOut|plugin" midiChannel="1" muted="0" solo="0" sliceKeys="0"
                      sliceCC="20" rollCC="30" crushBits="0" sample="0" slices="0 2205 4410"
-                     sampleStart="0" sampleEnd="12345">   start / end points (only that part plays)
+                     sampleStart="0" sampleEnd="12345"     start / end points (only that part plays)
+                     gain="0" pan="0">                     mixer: fader dB (-100 = -inf), pan -1..1
               <Instrument name=".." state="base64">        state = the plugin's own blob
                 <PLUGIN .../>                              PluginDescription XML (to find it again)
                 <Parameters> <P id=".." name=".." v="0.5"/> ... </Parameters>   re-applied after the blob
@@ -24,6 +25,9 @@ namespace lt
               <Effect slot="0" bypassed="0" ...> same as Instrument </Effect>
             </Channel>
           </Channels>
+          <Master gain="-3">               master fader (dB) + master insert FX
+            <Effect slot="0" bypassed="0" ...> same as a channel's </Effect>
+          </Master>
           <Patterns>                       only patterns with content or a non-default length
             <Pattern index="0" name="A01" length="32">
               <Step track="0" row="0" note="60" vel="7F" fx1="C4A40" fx2="D0003"/>

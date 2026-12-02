@@ -4,7 +4,7 @@ namespace lt
 {
 
 MainComponent::MainComponent (TrackerEngine& e)
-    : engine (e), bankBar (e), patternEditor (e), sliceEditor (e),
+    : engine (e), bankBar (e), patternEditor (e), sliceEditor (e), mixerView (e),
       midiInput (&e.getEngine().getPropertyStorage().getPropertiesFile())
 {
     setLookAndFeel (&lookAndFeel);
@@ -12,7 +12,7 @@ MainComponent::MainComponent (TrackerEngine& e)
     juce::LookAndFeel::setDefaultLookAndFeel (&lookAndFeel);
 
     for (auto* b : { &playButton, &playRowButton, &stopButton, &editButton, &clearButton, &loadButton,
-                     &sliceButton, &audioButton, &trackButton, &instrumentButton, &fxButton, &helpButton })
+                     &sliceButton, &audioButton, &trackButton, &instrumentButton, &fxButton, &mixerButton, &helpButton })
     {
         b->setWantsKeyboardFocus (false);
         b->setMouseClickGrabsKeyboardFocus (false);
@@ -31,6 +31,7 @@ MainComponent::MainComponent (TrackerEngine& e)
     addAndMakeVisible (bankBar);
     addAndMakeVisible (patternEditor);
     addChildComponent (sliceEditor);
+    addChildComponent (mixerView);
 
     // --- transport
     playButton.onClick    = [this] { engine.play (0); syncFromEditor(); };
@@ -40,7 +41,8 @@ MainComponent::MainComponent (TrackerEngine& e)
     clearButton.onClick   = [this] { patternEditor.performUndoable ([this] { engine.getPattern().clear(); }, engine.getCurrentPattern()); };
     loadButton.onClick    = [this] { browseForSample (currentTrack()); };
     audioButton.onClick   = [this] { showAudioSettings(); };
-    sliceButton.onClick   = [this] { showSliceScreen (! sliceEditor.isVisible()); };
+    sliceButton.onClick   = [this] { showView (view == View::slice ? View::pattern : View::slice); };
+    mixerButton.onClick   = [this] { showView (view == View::mixer ? View::pattern : View::mixer); };
     sliceEditor.onClose   = [this] { showSliceScreen (false); };
     sliceEditor.onNoteKey = [this] (const juce::KeyPress& k) { return patternEditor.handleNoteKey (k, false); };
     sliceEditor.onNoteKeyRelease = [this] (bool force) { patternEditor.releaseNoteKey (force); };
@@ -48,6 +50,12 @@ MainComponent::MainComponent (TrackerEngine& e)
     instrumentButton.onClick = [this] { showInstrumentMenu (currentTrack()); };
     fxButton.onClick         = [this] { showEffectsMenu (currentTrack()); };
     helpButton.onClick       = [this] { showHelp(); };
+
+    // --- mixer
+    mixerView.onClose       = [this] { showView (View::pattern); };
+    mixerView.onSelectTrack = [this] (int track) { patternEditor.setCursorTrack (track); syncFromEditor(); };
+    mixerView.onTrackMenu   = [this] (int track) { showTrackMenu (track); };
+    mixerView.onEffectsMenu = [this] (int track, int slot, juce::Rectangle<int> area) { showEffectsMenu (track, slot, area); };
 
     // --- values
     bpmBox.setValue ((int) engine.getBpm(), juce::dontSendNotification);
@@ -193,9 +201,11 @@ void MainComponent::resized()
     instrumentButton.setBounds (row3.removeFromLeft (row3W / 6).reduced (1));
     fxButton.setBounds (row3.removeFromLeft (row3W / 6).reduced (1));
     helpButton.setBounds (row3.removeFromRight (row3W / 8).reduced (1));
+    mixerButton.setBounds (row3.removeFromRight (row3W / 6).reduced (1));
 
     patternEditor.setBounds (r.reduced (4, 2));
     sliceEditor.setBounds (r.reduced (4, 2));
+    mixerView.setBounds (r.reduced (4, 2));
 }
 
 //==============================================================================
@@ -209,6 +219,7 @@ void MainComponent::syncFromEditor()
     editButton.setToggleState (patternEditor.isEditMode(), juce::dontSendNotification);
     playButton.setToggleState (engine.isPlaying(), juce::dontSendNotification);
     sliceEditor.setChannel (t);
+    mixerView.setSelectedTrack (t);
 
     trackBox.setText (juce::String (t + 1).paddedLeft ('0', 2) + "  " + engine.describeChannel (t).toUpperCase()
                       + (engine.isMuted (t) ? "  (MUTED)" : "") + (engine.isSoloed (t) ? "  (SOLO)" : ""));
@@ -250,15 +261,19 @@ void MainComponent::timerCallback()
 }
 
 //==============================================================================
-void MainComponent::showSliceScreen (bool shouldShow)
+void MainComponent::showView (View newView)
 {
+    view = newView;
     sliceEditor.setChannel (currentTrack());
-    sliceEditor.setVisible (shouldShow);
-    patternEditor.setVisible (! shouldShow);
-    sliceButton.setToggleState (shouldShow, juce::dontSendNotification);
+    mixerView.setSelectedTrack (currentTrack());
 
-    if (shouldShow)  sliceEditor.grabKeyboardFocus();
-    else             patternEditor.grabKeyboardFocus();
+    patternEditor.setVisible (view == View::pattern);
+    sliceEditor.setVisible (view == View::slice);
+    mixerView.setVisible (view == View::mixer);
+    sliceButton.setToggleState (view == View::slice, juce::dontSendNotification);
+    mixerButton.setToggleState (view == View::mixer, juce::dontSendNotification);
+
+    restorePatternFocus();
 }
 
 void MainComponent::showTrackMenu (int track)
@@ -360,8 +375,15 @@ void MainComponent::showHelp()
 
 bool MainComponent::keyPressed (const juce::KeyPress& key)
 {
-    // Unhandled keys bubble up here from the pattern / slice editors
+    // Unhandled keys bubble up here from the pattern / slice editors and the mixer
     const auto mods = key.getModifiers();
+
+    // F3: mixer on / off
+    if (key.getKeyCode() == juce::KeyPress::F3Key && ! mods.isAnyModifierKeyDown())
+    {
+        showView (view == View::mixer ? View::pattern : View::mixer);
+        return true;
+    }
 
     if (! mods.isCommandDown())
         return false;
@@ -648,8 +670,13 @@ void MainComponent::saveProjectAs (std::function<void (bool)> onDone)
 
 void MainComponent::restorePatternFocus()
 {
-    if (patternEditor.isVisible())
-        patternEditor.grabKeyboardFocus();
+    // (keyboard focus back to whatever fills the main area)
+    switch (view)
+    {
+        case View::pattern:  patternEditor.grabKeyboardFocus(); break;
+        case View::slice:    sliceEditor.grabKeyboardFocus();   break;
+        case View::mixer:    mixerView.grabKeyboardFocus();     break;
+    }
 }
 
 //==============================================================================
@@ -703,29 +730,54 @@ void MainComponent::addInstrumentItems (juce::PopupMenu& m, int track)
 }
 
 //==============================================================================
+juce::PopupMenu MainComponent::createEffectSlotMenu (int track, int slot, const juce::String& header)
+{
+    // track -1 = the master bus
+    const bool isMaster = track < 0;
+    auto* fx = isMaster ? engine.getMasterEffect (slot) : engine.getEffect (track, slot);
+    const bool bypassed = isMaster ? engine.isMasterEffectBypassed (slot) : engine.isEffectBypassed (track, slot);
+
+    juce::PopupMenu slotMenu;
+
+    if (header.isNotEmpty())
+        slotMenu.addSectionHeader (header);
+
+    slotMenu.addSubMenu (fx != nullptr ? "Replace with" : "Load effect",
+                         createPluginMenu (engine.getAvailableEffects(), fx != nullptr ? fx->getName() : juce::String(),
+                                           [this, track, slot] (const juce::PluginDescription& d) { loadEffect (track, slot, d); }));
+    slotMenu.addItem ("Open editor", fx != nullptr, false, [this, track, slot]
+    {
+        if (track < 0)  engine.showMasterEffectEditor (slot);
+        else            engine.showEffectEditor (track, slot);
+    });
+    slotMenu.addItem ("Bypass", fx != nullptr, bypassed, [this, track, slot]
+    {
+        if (track < 0)  engine.setMasterEffectBypassed (slot, ! engine.isMasterEffectBypassed (slot));
+        else            engine.setEffectBypassed (track, slot, ! engine.isEffectBypassed (track, slot));
+    });
+    slotMenu.addItem ("Remove", fx != nullptr, false, [this, track, slot]
+    {
+        if (track < 0)  engine.removeMasterEffect (slot);
+        else            engine.removeEffect (track, slot);
+    });
+
+    return slotMenu;
+}
+
 void MainComponent::addEffectItems (juce::PopupMenu& m, int track)
 {
-    const auto effects = engine.getAvailableEffects();
+    const bool isMaster = track < 0;
 
     for (int slot = 0; slot < TrackerEngine::maxEffects; ++slot)
     {
-        auto* fx = engine.getEffect (track, slot);
-        const bool bypassed = engine.isEffectBypassed (track, slot);
-
-        juce::PopupMenu slotMenu;
-        slotMenu.addSubMenu (fx != nullptr ? "Replace with" : "Load effect",
-                             createPluginMenu (effects, fx != nullptr ? fx->getName() : juce::String(),
-                                               [this, track, slot] (const juce::PluginDescription& d) { loadEffect (track, slot, d); }));
-        slotMenu.addItem ("Open editor", fx != nullptr, false, [this, track, slot] { engine.showEffectEditor (track, slot); });
-        slotMenu.addItem ("Bypass", fx != nullptr, bypassed, [this, track, slot]
-                          { engine.setEffectBypassed (track, slot, ! engine.isEffectBypassed (track, slot)); });
-        slotMenu.addItem ("Remove", fx != nullptr, false, [this, track, slot] { engine.removeEffect (track, slot); });
+        auto* fx = isMaster ? engine.getMasterEffect (slot) : engine.getEffect (track, slot);
+        const bool bypassed = isMaster ? engine.isMasterEffectBypassed (slot) : engine.isEffectBypassed (track, slot);
 
         const auto name = fx != nullptr ? fx->getName() + (bypassed ? "  (bypassed)" : "") : juce::String ("(empty)");
-        m.addSubMenu ("FX " + juce::String (slot + 1) + ": " + name, slotMenu);
+        m.addSubMenu ("FX " + juce::String (slot + 1) + ": " + name, createEffectSlotMenu (track, slot));
     }
 
-    if (engine.getMode (track) == TrackerEngine::Mode::midiOut)
+    if (! isMaster && engine.getMode (track) == TrackerEngine::Mode::midiOut)
     {
         m.addSeparator();
         m.addItem ("(bypassed in MIDI out mode)", false, false, nullptr);
@@ -734,20 +786,42 @@ void MainComponent::addEffectItems (juce::PopupMenu& m, int track)
 
 void MainComponent::showEffectsMenu (int track)
 {
+    showEffectsMenu (track, -1, fxButton.getScreenBounds());
+}
+
+void MainComponent::showEffectsMenu (int track, int slot, juce::Rectangle<int> screenArea)
+{
+    const auto title = track < 0 ? juce::String ("MASTER INSERT FX  (before the master fader)")
+                                 : "TRACK " + juce::String (track + 1).paddedLeft ('0', 2) + " INSERT FX  (after the instrument)";
     juce::PopupMenu m;
-    m.addSectionHeader ("TRACK " + juce::String (track + 1).paddedLeft ('0', 2) + " INSERT FX  (after the instrument)");
-    addEffectItems (m, track);
-    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&fxButton), [this] (int) { restorePatternFocus(); });
+
+    if (slot < 0)
+    {
+        m.addSectionHeader (title);
+        addEffectItems (m, track);
+    }
+    else
+    {
+        auto* fx = track < 0 ? engine.getMasterEffect (slot) : engine.getEffect (track, slot);
+        m = createEffectSlotMenu (track, slot,   // (flat: Load / Editor / Bypass / Remove)
+                                  (track < 0 ? juce::String ("MASTER") : "TRACK " + juce::String (track + 1).paddedLeft ('0', 2))
+                                    + "  FX " + juce::String (slot + 1) + (fx != nullptr ? ": " + fx->getName() : juce::String()));
+        m.addSeparator();
+        m.addSubMenu ("All FX slots", [&] { juce::PopupMenu all; addEffectItems (all, track); return all; }());
+    }
+
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea (screenArea), [this] (int) { restorePatternFocus(); });
 }
 
 void MainComponent::loadEffect (int track, int slot, const juce::PluginDescription& d)
 {
-    const auto error = engine.loadEffect (track, slot, d);
+    const auto error = track < 0 ? engine.loadMasterEffect (slot, d) : engine.loadEffect (track, slot, d);
 
     if (error.isNotEmpty())
         return showError (error);
 
-    engine.showEffectEditor (track, slot);
+    if (track < 0)  engine.showMasterEffectEditor (slot);
+    else            engine.showEffectEditor (track, slot);
 }
 
 void MainComponent::showError (const juce::String& error)

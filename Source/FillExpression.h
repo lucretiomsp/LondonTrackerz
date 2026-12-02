@@ -12,9 +12,13 @@ namespace lt
 /** Fill expressions: a little text language that describes one cycle of onsets, which
     PatternEditor repeats over the selected rows (one row per step).
 
-    Supported so far:
-      #(k n)     Euclidean rhythm: k onsets spread as evenly as possible over n steps,
-                 e.g. #(5 16). Exactly this form: two integers separated by spaces.
+    The syntax is Smalltalk's: a literal array receiving a unary message.
+
+      #(k n) euclidean    Euclidean rhythm: k onsets spread as evenly as possible over
+                          n steps, e.g. #(5 16) euclidean = x..x..x..x..x...
+
+    Spaces are free inside the array and around the message ("#( 5 16 ) euclidean").
+    A message the receiver doesn't know answers Smalltalk-style: "doesNotUnderstand: #foo".
 
     Pure std C++ (no JUCE) so it can be tested on its own.
 */
@@ -73,66 +77,86 @@ namespace FillExpression
         return out;
     }
 
-    /** Parses an expression into one cycle of onsets. maxSteps bounds n.
-        Euclidean is exactly  #(int int)  - spaces are allowed only between the two numbers
-        and around the whole expression. */
+    /** Parses an expression into one cycle of onsets. maxSteps bounds n. */
     inline Result parse (const std::string& text, int maxSteps = 256)
     {
         Result result;
-        const char* syntax = "Euclidean is #(onsets steps), e.g. #(5 16)";
+        const std::string example = "e.g. #(5 16) euclidean";
+        const std::string s = text;
+        size_t i = 0;
 
-        size_t b = 0, e = text.size();
-        while (b < e && std::isspace ((unsigned char) text[b]))      ++b;
-        while (e > b && std::isspace ((unsigned char) text[e - 1]))  --e;
-        const std::string s = text.substr (b, e - b);
+        auto skipSpaces = [&] { while (i < s.size() && std::isspace ((unsigned char) s[i])) ++i; };
+        auto fail = [&] (const std::string& message) { result.error = message; return result; };
 
-        if (s.empty())
+        // --- receiver: a literal array of integers  #( 5 16 )
+        skipSpaces();
+
+        if (i >= s.size())
+            return fail ("Type an expression, " + example);
+
+        if (s.compare (i, 2, "#(") != 0)
+            return fail ("Start with a literal array, " + example);
+
+        i += 2;
+        std::vector<int> array;
+
+        for (;;)
         {
-            result.error = "Type an expression, e.g. #(5 16)";
-            return result;
-        }
+            skipSpaces();
 
-        if (s[0] != '#')
-        {
-            result.error = std::string ("Unknown expression - ") + syntax;
-            return result;
-        }
+            if (i >= s.size())
+                return fail ("Missing ')' - " + example);
 
-        // #(  int  <spaces>  int  )
-        size_t i = 1;
+            if (s[i] == ')')
+            {
+                ++i;
+                break;
+            }
 
-        auto readInt = [&] (int& value)
-        {
             const size_t from = i;
             while (i < s.size() && std::isdigit ((unsigned char) s[i]))  ++i;
 
-            if (i == from || i - from > 4)
-                return false;
+            if (i == from)
+                return fail (std::string ("Unexpected '") + s[from] + "' in the array - " + example);
 
-            value = std::stoi (s.substr (from, i - from));
-            return true;
-        };
+            if (i - from > 4)
+                return fail ("Number too big in the array");
 
-        int k = 0, n = 0;
-        bool ok = i < s.size() && s[i++] == '(' && readInt (k);
-
-        if (ok)
-        {
-            const size_t gap = i;
-            while (i < s.size() && s[i] == ' ')  ++i;
-            ok = i > gap && readInt (n) && i + 1 == s.size() && s[i] == ')';
+            array.push_back (std::stoi (s.substr (from, i - from)));
         }
 
-        if (! ok)
-            result.error = syntax;
-        else if (n < 1 || n > maxSteps)
-            result.error = "Steps must be 1-" + std::to_string (maxSteps);
-        else if (k > n)
-            result.error = "Onsets must be 0-" + std::to_string (n);
-        else
-            result.onsets = euclidean (k, n);
+        // --- the unary message:  euclidean
+        skipSpaces();
+        const size_t from = i;
+        while (i < s.size() && (std::isalnum ((unsigned char) s[i]) || s[i] == '_'))  ++i;
+        const std::string selector = s.substr (from, i - from);
+        skipSpaces();
 
-        return result;
+        if (selector.empty())
+            return fail (i < s.size() ? std::string ("Unexpected '") + s[i] + "' - " + example
+                                      : "Send the array a message, " + example);
+
+        if (i < s.size())
+            return fail (std::string ("Unexpected '") + s[i] + "' after #" + selector);
+
+        if (selector == "euclidean")
+        {
+            if (array.size() != 2)
+                return fail ("euclidean wants #(onsets steps), " + example);
+
+            const int k = array[0], n = array[1];
+
+            if (n < 1 || n > maxSteps)
+                return fail ("Steps must be 1-" + std::to_string (maxSteps));
+
+            if (k > n)
+                return fail ("Onsets must be 0-" + std::to_string (n));
+
+            result.onsets = euclidean (k, n);
+            return result;
+        }
+
+        return fail ("doesNotUnderstand: #" + selector + " - try " + example.substr (5));
     }
 }
 

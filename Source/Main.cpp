@@ -15,7 +15,8 @@ public:
         return isPluginScanProcess (cl) || cl.contains ("--snapshot") || cl.contains ("--helpsnapshot")
                 || cl.contains ("--plugintest") || cl.contains ("--fxtest") || cl.contains ("--projecttest")
                 || cl.contains ("--cctest") || cl.contains ("--mutesolotest") || cl.contains ("--rangetest")
-                || cl.contains ("--scopetest") || cl.contains ("--projectload") || cl.contains ("--undotest");
+                || cl.contains ("--scopetest") || cl.contains ("--projectload") || cl.contains ("--undotest") || cl.contains ("--transposetest")
+                || cl.contains ("--filltest") || cl.contains ("--mixertest") || cl.contains ("--monotest");
     }
 
     static bool isPluginScanProcess (const juce::String& commandLine)
@@ -191,6 +192,16 @@ private:
             return true;
         }
 
+        if (auto i = args.indexOf ("--monotest"); i >= 0)
+        {
+            // optional instrument file after the WAV (default: the bundled TX81Z patch)
+            const auto instr = args[i + 2].isNotEmpty() && ! args[i + 2].startsWith ("--") ? argFile (i + 1) : juce::File();
+            const bool ok = lt::selftest::runMonoTest (*trackerEngine, argFile (i), instr);
+            setApplicationReturnValue (ok ? 0 : 1);
+            quit();
+            return true;
+        }
+
         if (auto i = args.indexOf ("--fxtest"); i >= 0)
         {
             const bool ok = lt::selftest::runFxTest (*trackerEngine, argFile (i), argFile (i + 1), argFile (i + 2));
@@ -233,6 +244,16 @@ private:
             return true;
         }
 
+        if (auto i = args.indexOf ("--mixertest"); i >= 0)
+        {
+            // optional effect plugin file after the PNG: goes on master FX slot 1
+            const auto fx = args[i + 2].isNotEmpty() && ! args[i + 2].startsWith ("--") ? argFile (i + 1) : juce::File();
+            const bool ok = lt::selftest::runMixerTest (*trackerEngine, argFile (i), fx);
+            setApplicationReturnValue (ok ? 0 : 1);
+            quit();
+            return true;
+        }
+
         if (auto i = args.indexOf ("--mutesolotest"); i >= 0)
         {
             const bool ok = lt::selftest::runMuteSoloTest (*trackerEngine, argFile (i));
@@ -244,6 +265,22 @@ private:
         if (auto i = args.indexOf ("--undotest"); i >= 0)
         {
             const bool ok = lt::selftest::runUndoTest (*trackerEngine, argFile (i));
+            setApplicationReturnValue (ok ? 0 : 1);
+            quit();
+            return true;
+        }
+
+        if (auto i = args.indexOf ("--transposetest"); i >= 0)
+        {
+            const bool ok = lt::selftest::runTransposeTest (*trackerEngine, argFile (i));
+            setApplicationReturnValue (ok ? 0 : 1);
+            quit();
+            return true;
+        }
+
+        if (auto i = args.indexOf ("--filltest"); i >= 0)
+        {
+            const bool ok = lt::selftest::runFillTest (*trackerEngine, argFile (i));
             setApplicationReturnValue (ok ? 0 : 1);
             quit();
             return true;

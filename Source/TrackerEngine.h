@@ -15,7 +15,7 @@ namespace lt
     Each of the Pattern::numTracks channels is a Tracktion AudioTrack:
 
         [TrackerSequencerPlugin (column n)] -> MIDI -> [SlicerSamplerPlugin] -> [instrument plugin]
-            -> [FX 1..4] -> volume -> output
+            -> [FX 1..4] -> [scope tap] -> volume/pan -> master: [master FX 1..4] -> master volume -> output
 
     In SAMPLER mode the track outputs audio to the master; in MIDI OUT mode the track's
     output is the selected MIDI port, so the sequencer's MIDI (on the channel's MIDI
@@ -178,6 +178,34 @@ public:
 
     void showEffectEditor (int channel, int slot);
 
+    //==============================================================================
+    // Mixer: each track's own Tracktion volume/pan (after the insert FX and the scope tap),
+    // then the master bus: [master FX 1..4] -> master volume -> output.
+    // Gains are in dB: -100 (silent) .. +6; pan -1 (left) .. 0 .. +1 (right).
+    static constexpr float minGainDb = -100.0f, maxGainDb = 6.0f;
+    static constexpr float defaultMasterGainDb = -3.0f;   // Tracktion's default for a new Edit
+
+    float getChannelGainDb (int channel) const;
+    void setChannelGainDb (int channel, float dB);
+    float getChannelPan (int channel) const;
+    void setChannelPan (int channel, float pan);
+
+    float getMasterGainDb() const;
+    void setMasterGainDb (float dB);
+
+    /** Post-fader peak levels (dB, left & right) since the last call: channel 0..numChannels-1,
+        or -1 for the master. Message thread (UI meters). */
+    std::pair<float, float> getAndClearLevels (int channel);
+
+    /** Master insert FX (VST3 / AU / Cmajor), maxEffects fixed slots like a channel's. */
+    juce::String loadMasterEffect (int slot, const juce::PluginDescription&);
+    void removeMasterEffect (int slot);
+    te::ExternalPlugin* getMasterEffect (int slot) const;
+    int getNumMasterEffects() const;
+    bool isMasterEffectBypassed (int slot) const;
+    void setMasterEffectBypassed (int slot, bool);
+    void showMasterEffectEditor (int slot);
+
     /** Opens a plugin's editor window, or brings it to the front if it's already open. */
     void showPluginEditor (te::Plugin*);
 
@@ -271,6 +299,20 @@ private:
     std::array<Channel, numChannels> channels;
     juce::String midiOutputId;
     std::map<te::Plugin*, juce::String> pluginErrors;   // last error seen per loaded Cmajor patch
+
+    std::array<te::ExternalPlugin::Ptr, maxEffects> masterEffects;
+    std::array<bool, maxEffects> masterEffectBypassed {};
+
+    // Meter clients: the tracks' LevelMeterPlugins (post-fader) and the playback context's
+    // master levels; (re)attached lazily since either measurer can be recreated
+    struct MeterClient
+    {
+        te::LevelMeasurer::Client client;
+        juce::WeakReference<te::LevelMeasurer> measurer;
+    };
+    std::array<MeterClient, numChannels + 1> meters;   // [numChannels] = master
+
+    void detachMeters();
 
     void timerCallback() override;                      // watches Cmajor patches' (re)builds
 

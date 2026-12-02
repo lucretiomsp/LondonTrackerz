@@ -17,6 +17,9 @@
                                             VST3/AU instrument on tracks 1-3, offline render, checks it isn't silent
       LondonTracker --fxtest <instrument.vst3> <effect.vst3> <out.wav>
                                             instrument + insert FX: chain order, and wet render differs from dry (FX bypassed)
+      LondonTracker --monotest <out.wav> [instrument]
+                                            mono policy: a mono-output instrument (default: bundled TX81Z) renders centred
+                                            (L == R, neither silent) and the mixer pan still places it
       LondonTracker --projecttest <out.ltproj> [instrument.vst3 [effect.vst3]]
                                             .ltproj save -> reset -> load round trip: state, sample audio, plugin params, render
       LondonTracker --projectload <in.ltproj> <out.wav>
@@ -26,9 +29,15 @@
                                             MIDI CC -> plugin parameter mappings: pattern + MIDI IN, project round trip, plugin window
       LondonTracker --mutesolotest <out.png>
                                             track mute / solo: header M / S clicks, render honours solo, project round trip
+      LondonTracker --mixertest <out.png> [effect.vst3]
+                                            mixer: track / master faders and pan in the render, MIXER strip clicks + keys,
+                                            optional effect on master FX 1, project round trip, mixer snapshot
       LondonTracker --scopetest <out.png>   header scopes: a short render feeds the scope taps, then a UI snapshot;
                                             the playing tracks' scopes show a trace, the empty ones stay flat
       LondonTracker --undotest <out.txt>    10-level undo / redo of pattern edits
+      LondonTracker --transposetest <out.txt>  Transpose...: semitone shift of the selection, clamped to 0..127, undo
+      LondonTracker --filltest <out.txt>    Fill > Expression prompt: keeps the focus through the menu closing,
+                                            typed "#(5 16) euclidean" fills a Euclidean rhythm (opens a window briefly)
       LondonTracker --rangetest <out.png>
                                             sample start / end points: clamping, renders, S / E marker drag, project round trip
 */
@@ -200,6 +209,195 @@ inline bool runUndoTest (TrackerEngine& engine, const juce::File& txt)
     check (! editor.canUndo() && ! editor.canRedo(), "clearUndoHistory");
 
     log << (ok ? "UNDO TEST PASSED" : "UNDO TEST FAILED") << "\n";
+    std::cout << log;
+    txt.replaceWithText (log);
+    return ok;
+}
+
+//==============================================================================
+/** Transpose...: the selection's notes shift by the typed semitones, clamped to MIDI 0..127;
+    empty steps, note-offs, velocities and FX untouched; bad text rejected; one undo step. */
+inline bool runTransposeTest (TrackerEngine& engine, const juce::File& txt)
+{
+    engine.resetToDefaults();
+    MainComponent mc (engine);
+    auto& editor = mc.getPatternEditor();
+    auto& p = engine.getPattern();
+
+    juce::String log;
+    bool ok = true;
+
+    auto check = [&] (bool condition, const juce::String& what)
+    {
+        log << (condition ? "  ok      " : "  FAILED  ") << what << "\n";
+        ok = ok && condition;
+    };
+
+    auto notes = [&] (int track)
+    {
+        juce::String s;
+        for (int r = 0; r < 5; ++r)
+            s << NoteNames::toString (p.getStep (track, r)) << " ";
+        return s.trim();
+    };
+
+    p.setStep (0, 0, makeStep (60, 0x40, { Fx::controlChange, 0x4a, 0x10 }));
+    p.setStep (0, 1, makeStep (120, 0x7f));
+    p.setStep (0, 2, makeStep (5, 0x7f));
+    p.setStep (0, 4, makeStep (Step::noteOff, 0));
+    p.setStep (3, 0, makeStep (64, 0x7f));
+    const auto before = p.getSnapshot();
+
+    editor.keyPressed (juce::KeyPress ('A', juce::ModifierKeys (juce::ModifierKeys::commandModifier), 0));
+
+    check (editor.transposeWithText ("+12").isEmpty(), "\"+12\" accepted");
+    check (p.getStep (0, 0).note == 72 && p.getStep (0, 1).note == 127 && p.getStep (0, 2).note == 17
+             && p.getStep (3, 0).note == 76, "+12: C-3 -> C-4, 120 clamped to 127, 5 -> 17 (" + notes (0) + ")");
+    check (p.getStep (0, 3).isEmpty() && p.getStep (0, 4).isNoteOff(), "empty step and note-off untouched");
+    check (p.getStep (0, 0).velocity == 0x40 && p.getStep (0, 0).fx[0].command == Fx::controlChange, "velocity / FX kept");
+
+    check (editor.transposeWithText ("-24").isEmpty(), "\"-24\" accepted");
+    check (p.getStep (0, 0).note == 48 && p.getStep (0, 1).note == 103 && p.getStep (0, 2).note == 0,
+           "-24: 72 -> 48, 127 -> 103, 17 clamped to 0 (" + notes (0) + ")");
+
+    check (editor.transposeWithText ("abc").isNotEmpty() && editor.transposeWithText ("").isNotEmpty()
+             && editor.transposeWithText ("1.5").isNotEmpty(), "bad text rejected");
+    check (editor.transposeWithText (" 7 ").isEmpty() && p.getStep (0, 0).note == 55, "\" 7 \" = +7");
+
+    editor.keyPressed (juce::KeyPress ('Z', juce::ModifierKeys (juce::ModifierKeys::commandModifier), 0));
+    editor.keyPressed (juce::KeyPress ('Z', juce::ModifierKeys (juce::ModifierKeys::commandModifier), 0));
+    editor.keyPressed (juce::KeyPress ('Z', juce::ModifierKeys (juce::ModifierKeys::commandModifier), 0));
+    check (p.getSnapshot() == before, "3 undos restore the original notes (" + notes (0) + ")");
+
+    log << (ok ? "TRANSPOSE TEST PASSED" : "TRANSPOSE TEST FAILED") << "\n";
+    std::cout << log;
+    txt.replaceWithText (log);
+    return ok;
+}
+
+//==============================================================================
+/** Fill > Expression...: the prompt opens in a real on-screen window and keeps the keyboard
+    while the focus bounces around as it does when the context menu closes (another window
+    takes the focus, then the pattern editor is refocused). Then "#(5 16 ) euclidean" is typed through the
+    window's peer - the real key path - and must fill a Euclidean rhythm; a bad expression
+    leaves the prompt open, ESC closes it. */
+inline bool runFillTest (TrackerEngine& engine, const juce::File& txt)
+{
+    engine.resetToDefaults();
+    MainComponent mc (engine);
+    auto& editor = mc.getPatternEditor();
+
+    juce::String log;
+    bool ok = true;
+
+    auto check = [&] (bool condition, const juce::String& what)
+    {
+        log << (condition ? "  ok      " : "  FAILED  ") << what << "\n";
+        ok = ok && condition;
+    };
+
+    auto pump = [] (int ms) { juce::MessageManager::getInstance()->runDispatchLoopUntil (ms); };
+
+    juce::Process::makeForegroundProcess();
+    mc.addToDesktop (juce::ComponentPeer::windowHasTitleBar);
+    mc.setVisible (true);
+    mc.toFront (true);
+    pump (500);
+
+    auto* peer = mc.getPeer();
+    check (peer != nullptr, "window on screen");
+
+    if (peer == nullptr)
+        return false;
+
+    auto type = [&] (const juce::String& text)
+    {
+        for (auto ch : text)
+            peer->handleKeyPress (juce::KeyPress ((int) ch, {}, ch));
+
+        pump (50);
+    };
+
+    auto key = [&] (int code, juce::ModifierKeys mods = {}) { peer->handleKeyPress (juce::KeyPress (code, mods, 0)); pump (50); };
+
+    auto focusInfo = [&]
+    {
+        auto* f = juce::Component::getCurrentlyFocusedComponent();
+        return juce::String (" [window active: ") + (peer->isFocused() ? "yes" : "no") + ", focus: "
+                 + (f == nullptr ? juce::String ("none") : f->getName().isNotEmpty() ? f->getName() : juce::String (typeid (*f).name())) + "]";
+    };
+
+    // Like the context menu: another window has the focus while the item callback runs,
+    // then it goes away and the pattern editor is refocused
+    auto openLikeTheMenu = [&]
+    {
+        juce::Component fakeMenu;
+        fakeMenu.setSize (120, 80);
+        fakeMenu.setWantsKeyboardFocus (true);
+        fakeMenu.addToDesktop (0);
+        fakeMenu.setVisible (true);
+        fakeMenu.toFront (true);
+        fakeMenu.grabKeyboardFocus();
+        pump (100);
+
+        editor.openFillPromptAsync ({ 200, 150 });
+        pump (10);
+        fakeMenu.removeFromDesktop();
+        editor.grabKeyboardFocus();   // MainComponent::restorePatternFocus does this after menus
+        pump (600);
+    };
+
+    editor.grabKeyboardFocus();
+    key ('A', juce::ModifierKeys::commandModifier);   // select all rows
+    auto& p = engine.getPattern();
+
+    openLikeTheMenu();
+    auto* prompt = editor.getFillPrompt();
+    check (prompt != nullptr, "prompt open after the menu closed");
+    check (prompt != nullptr && prompt->isTyping(), "prompt has the keyboard focus" + focusInfo());
+
+    key ('A', juce::ModifierKeys::commandModifier);   // in the prompt: select its text
+    type ("#(5 16 ) euclidean");
+    check (prompt != nullptr && editor.getFillPrompt() == prompt && prompt->getText() == "#(5 16 ) euclidean",
+           "typed text arrived: '" + (editor.getFillPrompt() != nullptr ? editor.getFillPrompt()->getText() : juce::String ("<closed>")) + "'");
+
+    key (juce::KeyPress::returnKey);
+    pump (200);
+    check (editor.getFillPrompt() == nullptr, "RETURN applied and closed it");
+
+    juce::String row0;
+    bool euclid = true;
+    const juce::String cycle = "x..x..x..x..x...";
+
+    for (int r = 0; r < p.getLength(); ++r)
+    {
+        const bool hit = p.getStep (0, r).isNote();
+        euclid = euclid && hit == (cycle[r % 16] == 'x');
+
+        if (r < 32)
+            row0 << (hit ? "x" : ".");
+    }
+
+    check (euclid && p.getLength() >= 16, "track 1 = E(5,16) repeated: " + row0);
+    check (p.getStep (7, 3).isNote() && ! p.getStep (7, 1).isNote(), "every selected track filled");
+
+    // A bad expression keeps the prompt open and changes nothing; ESC closes it
+    const auto before = p.getSnapshot();
+    openLikeTheMenu();
+    prompt = editor.getFillPrompt();
+    check (prompt != nullptr && prompt->isTyping() && prompt->getText() == "#(5 16 ) euclidean",
+           "reopens with the last expression, focused: '" + (prompt != nullptr ? prompt->getText() : juce::String ("<closed>")) + "'" + focusInfo());
+    key ('A', juce::ModifierKeys::commandModifier);
+    type ("#(5 16)");   // no message
+    key (juce::KeyPress::returnKey);
+    check (editor.getFillPrompt() != nullptr && p.getSnapshot() == before, "bad expression: prompt stays open, pattern unchanged");
+    key (juce::KeyPress::escapeKey);
+    pump (200);
+    check (editor.getFillPrompt() == nullptr && editor.hasKeyboardFocus (false), "ESC closes it, focus back on the pattern" + focusInfo());
+
+    mc.removeFromDesktop();
+
+    log << (ok ? "FILL TEST PASSED" : "FILL TEST FAILED") << "\n";
     std::cout << log;
     txt.replaceWithText (log);
     return ok;
@@ -444,6 +642,93 @@ inline std::optional<juce::PluginDescription> scanFirstPlugin (TrackerEngine& en
     }
 
     return std::nullopt;
+}
+
+/** Mono policy: every track is stereo. A mono-output instrument (default: the bundled TX81Z
+    Cmajor patch, which has a single audio output) must come out centred - L == R, neither
+    silent - not left-only; and the mixer pan must still place it (hard left -> right silent). */
+inline bool runMonoTest (TrackerEngine& engine, const juce::File& outWav, juce::File instrumentFile)
+{
+    if (instrumentFile == juce::File())
+        instrumentFile = juce::File::getSpecialLocation (juce::File::currentApplicationFile)
+                             .getChildFile ("Contents/Resources/CmajorPatches/TX81Z/TX81Z.cmajorpatch");
+
+    const auto instrument = scanFirstPlugin (engine, instrumentFile, true);
+
+    if (! instrument)
+    {
+        std::cout << "monotest FAILED: no instrument found in " << instrumentFile.getFullPathName() << std::endl;
+        return false;
+    }
+
+    std::cout << "instrument: " << instrument->name << " (" << instrument->pluginFormatName << ")" << std::endl;
+    fillDemoPattern (engine.getPattern());
+
+    for (int t = 0; t < 3; ++t)
+        if (auto error = engine.loadInstrument (t, *instrument); error.isNotEmpty())
+        {
+            std::cout << "monotest FAILED: load on track " << (t + 1) << ": " << error << std::endl;
+            return false;
+        }
+
+    bool ok = true;
+    auto check = [&] (bool cond, const juce::String& what)
+    {
+        std::cout << (cond ? "  ok    " : "  FAIL  ") << what << std::endl;
+        ok = ok && cond;
+    };
+
+    struct Levels { float rmsL = 0, rmsR = 0, maxDiff = 0; };
+
+    auto render = [&] (const juce::File& f) -> std::optional<Levels>
+    {
+        if (! engine.renderToFile (f, 4.0))
+            return std::nullopt;
+
+        const auto b = readWav (f);
+
+        if (b.getNumChannels() < 2 || b.getNumSamples() == 0)
+            return std::nullopt;
+
+        Levels l { b.getRMSLevel (0, 0, b.getNumSamples()), b.getRMSLevel (1, 0, b.getNumSamples()) };
+
+        for (int i = 0; i < b.getNumSamples(); ++i)
+            l.maxDiff = std::max (l.maxDiff, std::abs (b.getSample (0, i) - b.getSample (1, i)));
+
+        return l;
+    };
+
+    // --- centred
+    const auto centre = render (outWav);
+    check (centre.has_value(), "stereo render");
+
+    if (! centre)
+        return false;
+
+    std::cout << "  centre: rms L " << centre->rmsL << "  R " << centre->rmsR << "  max |L-R| " << centre->maxDiff << std::endl;
+    check (centre->rmsL > 0.001f, "left not silent");
+    check (centre->rmsR > 0.001f, "right not silent");
+    check (centre->maxDiff < 1.0e-4f, "L == R (mono centred)");
+
+    // --- hard left on the mixer: the pan still places the mono source
+    for (int t = 0; t < 3; ++t)
+        engine.setChannelPan (t, -1.0f);
+
+    const auto left = render (outWav.getSiblingFile (outWav.getFileNameWithoutExtension() + "-left.wav"));
+
+    for (int t = 0; t < 3; ++t)
+        engine.setChannelPan (t, 0.0f);
+
+    check (left.has_value(), "hard-left render");
+
+    if (left)
+    {
+        std::cout << "  hard left: rms L " << left->rmsL << "  R " << left->rmsR << std::endl;
+        check (left->rmsL > 0.001f && left->rmsR < left->rmsL * 0.01f, "pan hard left -> right (almost) silent");
+    }
+
+    std::cout << (ok ? "monotest passed" : "monotest FAILED") << std::endl;
+    return ok;
 }
 
 /** Instrument on tracks 1-3 followed by the effect in FX slot 1. Checks the chain order
@@ -971,6 +1256,282 @@ inline bool runCcMapTest (TrackerEngine& engine, const juce::File& instrumentFil
     check (engine.getCcMappings (*engine.getInstrument (0)).empty(), "a replaced instrument has no mappings");
 
     std::cout << "cctest " << (ok ? "PASSED" : "FAILED") << std::endl;
+    return ok;
+}
+
+//==============================================================================
+/** Mixer: track faders / pan and the master fader change the render by the right amount, MIXER
+    strip clicks (M, S, Cmd-S, fader, double-click), an optional effect on master FX slot 1 (wet
+    differs from bypassed), project round trip, live meters (master at -INF, so it's silent), and a
+    snapshot of the MIXER view (<out.png>). */
+inline bool runMixerTest (TrackerEngine& engine, const juce::File& png, const juce::File& fxFile)
+{
+    bool ok = true;
+    auto check = [&ok] (bool cond, const juce::String& what)
+    {
+        std::cout << (cond ? "  ok      " : "  FAILED  ") << what << std::endl;
+        ok = ok && cond;
+    };
+
+    fillDemoPattern (engine.getPattern());
+    const auto dir = png.getParentDirectory();
+    const auto base = png.getFileNameWithoutExtension();
+
+    auto render = [&] (const juce::String& name)
+    {
+        const auto f = dir.getChildFile (base + "_" + name + ".wav");
+        engine.renderToFile (f, 2.0);
+        return readWav (f);
+    };
+
+    auto rms = [] (const juce::AudioBuffer<float>& b, int channel = -1)
+    {
+        double sum = 0.0;
+        int count = 0;
+
+        for (int c = 0; c < b.getNumChannels(); ++c)
+        {
+            if (channel >= 0 && c != channel)
+                continue;
+
+            for (int s = 0; s < b.getNumSamples(); ++s)
+                sum += (double) b.getSample (c, s) * b.getSample (c, s);
+
+            count += b.getNumSamples();
+        }
+
+        return count > 0 ? (float) std::sqrt (sum / count) : 0.0f;
+    };
+
+    check (std::abs (engine.getMasterGainDb() - TrackerEngine::defaultMasterGainDb) < 0.01f,
+           "master starts at " + juce::String (engine.getMasterGainDb(), 2) + " dB");
+    check (std::abs (engine.getChannelGainDb (0)) < 0.01f && std::abs (engine.getChannelPan (0)) < 0.001f, "tracks start at 0 dB, centre");
+
+    // --- levels
+    const auto dry = render ("ref");
+    const float ref = rms (dry);
+    check (ref > 0.001f, "reference render isn't silent (rms " + juce::String (ref, 4) + ")");
+
+    for (int i = 0; i < TrackerEngine::numChannels; ++i)
+        engine.setChannelGainDb (i, -12.0f);
+
+    const float down12 = rms (render ("tracks-12")) / ref;
+    check (std::abs (down12 - 0.2512f) < 0.02f, "all tracks -12 dB -> x" + juce::String (down12, 4) + " (expect 0.2512)");
+
+    for (int i = 0; i < TrackerEngine::numChannels; ++i)
+        engine.setChannelGainDb (i, 0.0f);
+
+    engine.setMasterGainDb (TrackerEngine::defaultMasterGainDb - 6.0f);
+    const float down6 = rms (render ("master-6")) / ref;
+    check (std::abs (down6 - 0.5012f) < 0.03f, "master 6 dB down -> x" + juce::String (down6, 4) + " (expect 0.5012)");
+    engine.setMasterGainDb (TrackerEngine::defaultMasterGainDb);
+
+    // --- pan: track 1 alone, hard left
+    engine.setSoloed (0, true);
+    engine.setChannelPan (0, -1.0f);
+    const auto left = render ("panL");
+    engine.setChannelPan (0, 0.0f);
+    engine.setSoloed (0, false);
+
+    if (left.getNumChannels() >= 2)
+    {
+        const float l = rms (left, 0), r = rms (left, 1);
+        check (l > 0.001f && r < l * 0.05f, "pan hard left: L rms " + juce::String (l, 4) + ", R rms " + juce::String (r, 5));
+    }
+    else
+    {
+        check (false, "render is stereo");
+    }
+
+    // --- MIXER strip clicks
+    MixerView mv (engine);
+    mv.setSize (1400, 560);
+    int selected = -1;
+    mv.onSelectTrack = [&] (int t) { selected = t; mv.setSelectedTrack (t); };
+
+    auto mouse = [&mv] (juce::Point<int> p, juce::ModifierKeys mods = {}, std::optional<juce::Point<int>> downAt = {})
+    {
+        const auto pos = p.toFloat();
+        const auto now = juce::Time::getCurrentTime();
+        return juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), pos, mods.withFlags (juce::ModifierKeys::leftButtonModifier),
+                                 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, &mv, &mv, now, downAt.value_or (p).toFloat(), now, 1, false);
+    };
+    auto click = [&] (juce::Rectangle<int> r, juce::ModifierKeys mods = {})
+    {
+        mv.mouseDown (mouse (r.getCentre(), mods));
+        mv.mouseUp (mouse (r.getCentre(), mods));
+    };
+
+    for (int i = 0; i < MixerView::numStrips; ++i)
+    {
+        const auto& s = mv.getStrip (i);
+        check (! s.bounds.isEmpty() && s.fader.getHeight() > 100 && ! s.fader.intersects (s.meter) && ! s.mute.intersects (s.solo)
+                 && s.bounds.contains (s.fader) && s.bounds.contains (s.solo) && s.bounds.contains (s.slots.back()),
+               "strip " + juce::String (i + 1) + " layout (fader height " + juce::String (s.fader.getHeight()) + ")");
+    }
+
+    click (mv.getStrip (3).mute);
+    check (engine.isMuted (3) && selected == 3, "click M mutes track 4 (and selects it)");
+    click (mv.getStrip (3).mute);
+    check (! engine.isMuted (3), "click M again unmutes it");
+    click (mv.getStrip (1).solo);
+    click (mv.getStrip (2).solo);
+    check (engine.isSoloed (1) && engine.isSoloed (2), "click S solos tracks 2 and 3");
+    click (mv.getStrip (5).solo, juce::ModifierKeys::commandModifier);
+    check (engine.isSoloed (5) && ! engine.isSoloed (1) && ! engine.isSoloed (2), "Cmd-click S = solo track 6 only");
+    click (mv.getStrip (5).solo, juce::ModifierKeys::commandModifier);
+    check (! engine.isAnySoloed(), "Cmd-click again clears the solo");
+
+    // fader: click near the top jumps there, drag down lowers it, double-click = 0 dB
+    {
+        const auto fader = mv.getStrip (0).fader;
+        const auto top = juce::Point<int> (fader.getCentreX(), fader.getY() + 14);
+        mv.mouseDown (mouse (top));
+        mv.mouseUp (mouse (top));
+        const float atTop = engine.getChannelGainDb (0);
+        check (atTop > 5.0f, "click at the top of the fader -> " + juce::String (atTop, 2) + " dB");
+
+        const auto cap = mv.getStrip (0).fader.getCentre().withY (top.y);   // the cap is under the pointer now
+        mv.mouseDown (mouse (cap));
+        mv.mouseDrag (mouse (cap.translated (0, 80), {}, cap));
+        mv.mouseUp (mouse (cap.translated (0, 80), {}, cap));
+        const float dragged = engine.getChannelGainDb (0);
+        check (dragged < atTop - 3.0f && dragged > -40.0f, "drag the cap down 80 px -> " + juce::String (dragged, 2) + " dB");
+
+        mv.mouseDoubleClick (mouse (fader.getCentre()));
+        check (std::abs (engine.getChannelGainDb (0)) < 0.01f, "double-click resets the fader to 0 dB");
+
+        const auto masterFader = mv.getStrip (MixerView::master).fader;
+        mv.mouseDown (mouse ({ masterFader.getCentreX(), masterFader.getBottom() - 3 }));
+        mv.mouseUp (mouse ({ masterFader.getCentreX(), masterFader.getBottom() - 3 }));
+        check (engine.getMasterGainDb() < -60.0f, "click at the bottom of the master fader -> " + juce::String (engine.getMasterGainDb(), 1) + " dB");
+        mv.mouseDoubleClick (mouse (masterFader.getCentre()));
+        check (std::abs (engine.getMasterGainDb()) < 0.01f, "double-click resets the master to 0 dB");
+        engine.setMasterGainDb (TrackerEngine::defaultMasterGainDb);
+    }
+
+    // keys: Up = +1 dB on the selected track, Right = next track, M = mute
+    mv.setSelectedTrack (2);
+    mv.keyPressed (juce::KeyPress (juce::KeyPress::upKey));
+    mv.keyPressed (juce::KeyPress (juce::KeyPress::upKey));
+    check (std::abs (engine.getChannelGainDb (2) - 2.0f) < 0.01f, "Up Up on track 3 -> +2 dB");
+    mv.keyPressed (juce::KeyPress (juce::KeyPress::rightKey));
+    mv.keyPressed (juce::KeyPress ('m', {}, 'm'));
+    check (selected == 3 && engine.isMuted (3), "Right then M mutes track 4");
+    engine.setMuted (3, false);
+    engine.setChannelGainDb (2, 0.0f);
+
+    // --- master FX (optional)
+    juce::String fxName;
+
+    if (fxFile != juce::File())
+    {
+        if (const auto fx = scanFirstPlugin (engine, fxFile, false))
+        {
+            check (engine.loadMasterEffect (0, *fx).isEmpty() && engine.getNumMasterEffects() == 1, "load " + fx->name + " on master FX 1");
+            fxName = fx->name;
+            const auto wet = render ("masterfx");
+            engine.setMasterEffectBypassed (0, true);
+            const auto bypassed = render ("masterfx_bypassed");
+            engine.setMasterEffectBypassed (0, false);
+
+            float diff = 0.0f, diffDry = 0.0f;
+            const int n = juce::jmin (wet.getNumSamples(), bypassed.getNumSamples(), dry.getNumSamples());
+
+            for (int c = 0; c < juce::jmin (wet.getNumChannels(), bypassed.getNumChannels(), dry.getNumChannels()); ++c)
+                for (int s = 0; s < n; ++s)
+                {
+                    diff = juce::jmax (diff, std::abs (wet.getSample (c, s) - bypassed.getSample (c, s)));
+                    diffDry = juce::jmax (diffDry, std::abs (bypassed.getSample (c, s) - dry.getSample (c, s)));
+                }
+
+            check (diff > 0.01f, "master FX changes the render (max diff " + juce::String (diff, 3) + ")");
+            check (diffDry < 1.0e-4f, "bypassed master FX == no FX (max diff " + juce::String (diffDry, 6) + ")");
+        }
+        else
+        {
+            check (false, "no effect found in " + fxFile.getFullPathName());
+        }
+    }
+
+    // --- project round trip
+    engine.setChannelGainDb (1, -7.5f);
+    engine.setChannelPan (1, 0.4f);
+    engine.setChannelGainDb (6, TrackerEngine::minGainDb);
+    engine.setMasterGainDb (-1.5f);
+
+    if (fxName.isNotEmpty())
+        engine.setMasterEffectBypassed (0, true);
+
+    const auto state = ProjectFile::createState (engine, true);
+    engine.resetToDefaults();
+    check (std::abs (engine.getChannelGainDb (1)) < 0.01f && std::abs (engine.getChannelPan (1)) < 0.001f
+             && std::abs (engine.getMasterGainDb() - TrackerEngine::defaultMasterGainDb) < 0.01f && engine.getNumMasterEffects() == 0,
+           "reset puts the mixer back to defaults");
+
+    const auto loaded = ProjectFile::restoreState (engine, state);
+    check (loaded.error.isEmpty() && loaded.warnings.isEmpty(), "project restored " + loaded.warnings.joinIntoString ("; "));
+    check (std::abs (engine.getChannelGainDb (1) + 7.5f) < 0.01f && std::abs (engine.getChannelPan (1) - 0.4f) < 0.001f
+             && engine.getChannelGainDb (6) < -99.0f && std::abs (engine.getMasterGainDb() + 1.5f) < 0.01f,
+           "gains, pan and master restored (" + juce::String (engine.getChannelGainDb (1), 2) + " dB, pan "
+             + juce::String (engine.getChannelPan (1), 2) + ", master " + juce::String (engine.getMasterGainDb(), 2) + ")");
+
+    if (fxName.isNotEmpty())
+        check (engine.getMasterEffect (0) != nullptr && engine.getMasterEffect (0)->getName() == fxName && engine.isMasterEffectBypassed (0),
+               "master FX 1 restored (bypassed)");
+
+    // --- live meters: play with the master at -INF (silent), the track meters are post-fader
+    {
+        MainComponent mc (engine);
+        mc.setSize (1400, 760);
+        mc.showMixer (true);
+        check (mc.getMixerView().isVisible() && ! mc.getPatternEditor().isVisible() && ! mc.getSliceEditor().isVisible(),
+               "showMixer swaps the pattern for the mixer");
+
+        fillDemoPattern (engine.getPattern());
+        const float savedMaster = engine.getMasterGainDb();
+        engine.setMasterGainDb (TrackerEngine::minGainDb);
+        // (the audio device list gets rebuilt shortly after startup, which can stop a transport started too early)
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (1000);
+        engine.play();
+
+        for (int k = 0; k < 20 && engine.getPlayingRow() < 0; ++k)
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (100);
+
+        float peak = TrackerEngine::minGainDb, masterPeak = TrackerEngine::minGainDb;
+
+        for (int k = 0; k < 8; ++k)
+        {
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (150);
+
+            for (int t = 0; t < 2; ++t)
+                peak = juce::jmax (peak, engine.getAndClearLevels (t).first);
+
+            const auto m = engine.getAndClearLevels (-1);
+            masterPeak = juce::jmax (masterPeak, m.first, m.second);
+        }
+
+        const std::pair<float, float> masterLevels { masterPeak, masterPeak };
+        auto* device = engine.getEngine().getDeviceManager().deviceManager.getCurrentAudioDevice();
+        std::cout << "  info    audio device: " << (device != nullptr ? device->getName() + (device->isPlaying() ? " (running)" : " (stopped)") : juce::String ("none"))
+                  << ", playing row " << engine.getPlayingRow() << std::endl;
+        std::cout << "  info    live track 1-2 meter peak " << juce::String (peak, 1) << " dB, master (at -INF) "
+                  << juce::String (juce::jmax (masterLevels.first, masterLevels.second), 1)
+                  << " dB" << std::endl;
+
+        if (engine.getPlayingRow() >= 0)   // (only with a working audio device)
+            check (peak > -40.0f && juce::jmax (masterLevels.first, masterLevels.second) < -90.0f,
+                   "live: track meters move, master meter is post-fader (silent at -INF)");
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (300);   // the view's meters too
+        writePng (mc, png);
+        engine.stop();
+        engine.setMasterGainDb (savedMaster);
+
+        mc.showMixer (false);
+        check (mc.getPatternEditor().isVisible() && ! mc.getMixerView().isVisible(), "and back");
+    }
+
+    std::cout << (ok ? "MIXER TEST PASSED " : "MIXER TEST FAILED ") << png.getFullPathName() << std::endl;
     return ok;
 }
 

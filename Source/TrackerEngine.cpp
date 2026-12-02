@@ -73,7 +73,16 @@ TrackerEngine::~TrackerEngine()
 {
     stopTimer();
     onLearnCC = nullptr;
+    detachMeters();
     edit->getTransport().stop (false, true);
+
+    for (auto& fx : masterEffects)
+    {
+        if (fx != nullptr)
+            fx->hideWindowForShutdown();
+
+        fx = nullptr;
+    }
 
     for (auto& c : channels)
     {
@@ -319,13 +328,55 @@ juce::String TrackerEngine::describeChannel (int channel) const
 juce::Array<juce::PluginDescription> TrackerEngine::getAvailableInstruments() const  { return getAvailablePlugins (true); }
 juce::Array<juce::PluginDescription> TrackerEngine::getAvailableEffects() const      { return getAvailablePlugins (false); }
 
+namespace
+{
+    /** The file a scanned plugin was found at ({} for AUs, whose identifier isn't a path). */
+    juce::File getPluginFile (const juce::PluginDescription& d)
+    {
+        if (cmajor::isPatch (d))
+            return cmajor::getPatchFile (d);
+
+        return juce::File::isAbsolutePath (d.fileOrIdentifier) ? juce::File (d.fileOrIdentifier) : juce::File();
+    }
+
+    /** Of two copies of the same plugin (found in different folders), the one to offer:
+        the copy inside this app first, then the most recently modified one. */
+    bool isPreferredCopy (const juce::PluginDescription& a, const juce::PluginDescription& b)
+    {
+        const auto appBundle = juce::File::getSpecialLocation (juce::File::currentApplicationFile);
+        const auto fa = getPluginFile (a), fb = getPluginFile (b);
+        const bool inA = fa.isAChildOf (appBundle), inB = fb.isAChildOf (appBundle);
+
+        if (inA != inB)
+            return inA;
+
+        return fa.getLastModificationTime() > fb.getLastModificationTime();
+    }
+}
+
 juce::Array<juce::PluginDescription> TrackerEngine::getAvailablePlugins (bool instruments) const
 {
     juce::Array<juce::PluginDescription> result;
 
+    // The same plugin can be registered from several folders (a patch bundled in the app and
+    // installed in ~/Library/Audio/Plug-Ins/Cmajor, a VST3 in both /Library and ~/Library) -
+    // list it once
     for (const auto& d : engine.getPluginManager().knownPluginList.getTypes())
-        if (d.isInstrument == instruments)
+    {
+        if (d.isInstrument != instruments)
+            continue;
+
+        auto same = std::find_if (result.begin(), result.end(), [&d] (const auto& r)
+        {
+            return r.pluginFormatName == d.pluginFormatName && r.name == d.name
+                     && r.manufacturerName == d.manufacturerName;
+        });
+
+        if (same == result.end())
             result.add (d);
+        else if (isPreferredCopy (d, *same))
+            *same = d;
+    }
 
     std::sort (result.begin(), result.end(), [] (const auto& a, const auto& b)
     {
@@ -538,6 +589,197 @@ void TrackerEngine::showEffectEditor (int channel, int slot)
 }
 
 //==============================================================================
+float TrackerEngine::getChannelGainDb (int channel) const
+{
+    if (auto* v = channels[(size_t) juce::jlimit (0, numChannels - 1, channel)].track->getVolumePlugin())
+        return v->getVolumeDb();
+
+    return 0.0f;
+}
+
+void TrackerEngine::setChannelGainDb (int channel, float dB)
+{
+    if (auto* v = ch (channel).track->getVolumePlugin())
+    {
+        v->setVolumeDb (juce::jlimit (minGainDb, maxGainDb, dB));
+        sendChangeMessage();
+    }
+}
+
+float TrackerEngine::getChannelPan (int channel) const
+{
+    if (auto* v = channels[(size_t) juce::jlimit (0, numChannels - 1, channel)].track->getVolumePlugin())
+        return v->getPan();
+
+    return 0.0f;
+}
+
+void TrackerEngine::setChannelPan (int channel, float pan)
+{
+    if (auto* v = ch (channel).track->getVolumePlugin())
+    {
+        v->setPan (juce::jlimit (-1.0f, 1.0f, pan));
+        sendChangeMessage();
+    }
+}
+
+float TrackerEngine::getMasterGainDb() const
+{
+    if (auto v = edit->getMasterVolumePlugin())
+        return v->getVolumeDb();
+
+    return 0.0f;
+}
+
+void TrackerEngine::setMasterGainDb (float dB)
+{
+    if (auto v = edit->getMasterVolumePlugin())
+    {
+        v->setVolumeDb (juce::jlimit (minGainDb, maxGainDb, dB));
+        sendChangeMessage();
+    }
+}
+
+std::pair<float, float> TrackerEngine::getAndClearLevels (int channel)
+{
+    const bool isMaster = channel < 0 || channel >= numChannels;
+    auto& m = meters[isMaster ? (size_t) numChannels : (size_t) channel];
+
+    te::LevelMeasurer* measurer = nullptr;
+
+    if (isMaster)
+    {
+        if (auto* ctx = edit->getCurrentPlaybackContext())
+            measurer = &ctx->masterLevels;
+    }
+    else if (auto* meter = ch (channel).track->getLevelMeterPlugin())
+    {
+        measurer = &meter->measurer;
+    }
+
+    if (m.measurer.get() != measurer)
+    {
+        if (auto* old = m.measurer.get())
+            old->removeClient (m.client);
+
+        m.measurer = measurer;
+        m.client.reset();
+
+        if (measurer != nullptr)
+            measurer->addClient (m.client);
+    }
+
+    if (measurer == nullptr)
+        return { minGainDb, minGainDb };
+
+    const auto left = m.client.getAndClearAudioLevel (0).dB;
+    const auto right = m.client.getNumChannelsUsed() > 1 ? m.client.getAndClearAudioLevel (1).dB : left;
+    return { left, right };
+}
+
+void TrackerEngine::detachMeters()
+{
+    for (auto& m : meters)
+    {
+        if (auto* measurer = m.measurer.get())
+            measurer->removeClient (m.client);
+
+        m.measurer = nullptr;
+    }
+}
+
+juce::String TrackerEngine::loadMasterEffect (int slot, const juce::PluginDescription& desc)
+{
+    if (! juce::isPositiveAndBelow (slot, maxEffects))
+        return "Bad FX slot";
+
+    juce::String error;
+    auto ext = createExternalPlugin (desc, error);
+
+    if (ext == nullptr)
+        return error;
+
+    auto& list = edit->getMasterPluginList();
+
+    if (auto& old = masterEffects[(size_t) slot]; old != nullptr)
+    {
+        old->hideWindowForShutdown();
+        old->deleteFromParent();
+        old = nullptr;
+    }
+
+    // After any filled earlier slot, so the chain order is the slot order
+    int index = 0;
+
+    for (int i = 0; i < slot; ++i)
+        if (auto& fx = masterEffects[(size_t) i]; fx != nullptr)
+            index = list.indexOf (fx.get()) + 1;
+
+    list.insertPlugin (te::Plugin::Ptr (ext.get()), index, nullptr);
+    masterEffects[(size_t) slot] = ext;
+    masterEffectBypassed[(size_t) slot] = false;
+    ext->setEnabled (true);
+
+    sendChangeMessage();
+    return {};
+}
+
+void TrackerEngine::removeMasterEffect (int slot)
+{
+    if (! juce::isPositiveAndBelow (slot, maxEffects))
+        return;
+
+    auto& fx = masterEffects[(size_t) slot];
+
+    if (fx == nullptr)
+        return;
+
+    fx->hideWindowForShutdown();
+    fx->deleteFromParent();
+    fx = nullptr;
+    masterEffectBypassed[(size_t) slot] = false;
+    sendChangeMessage();
+}
+
+te::ExternalPlugin* TrackerEngine::getMasterEffect (int slot) const
+{
+    return juce::isPositiveAndBelow (slot, maxEffects) ? masterEffects[(size_t) slot].get() : nullptr;
+}
+
+int TrackerEngine::getNumMasterEffects() const
+{
+    int n = 0;
+
+    for (auto& fx : masterEffects)
+        n += fx != nullptr ? 1 : 0;
+
+    return n;
+}
+
+bool TrackerEngine::isMasterEffectBypassed (int slot) const
+{
+    return juce::isPositiveAndBelow (slot, maxEffects) && masterEffectBypassed[(size_t) slot];
+}
+
+void TrackerEngine::setMasterEffectBypassed (int slot, bool shouldBypass)
+{
+    if (! juce::isPositiveAndBelow (slot, maxEffects))
+        return;
+
+    masterEffectBypassed[(size_t) slot] = shouldBypass;
+
+    if (auto& fx = masterEffects[(size_t) slot]; fx != nullptr)
+        fx->setEnabled (! shouldBypass);
+
+    sendChangeMessage();
+}
+
+void TrackerEngine::showMasterEffectEditor (int slot)
+{
+    showPluginEditor (getMasterEffect (slot));
+}
+
+//==============================================================================
 int TrackerEngine::getChannelOf (const te::Plugin& p) const
 {
     for (int i = 0; i < numChannels; ++i)
@@ -687,6 +929,9 @@ void TrackerEngine::timerCallback()
             check (fx.get());
     }
 
+    for (auto& fx : masterEffects)
+        check (fx.get());
+
     pluginErrors = std::move (errors);
 }
 
@@ -784,6 +1029,8 @@ void TrackerEngine::resetToDefaults()
         auto& c = channels[(size_t) i];
         c.track->setMute (false);
         c.track->setSolo (false);
+        setChannelGainDb (i, 0.0f);
+        setChannelPan (i, 0.0f);
         c.sliceKeys = false;
         setMidiChannel (i, i + 1);
         setSliceCC (i, SlicerSamplerPlugin::sliceSelectCC);
@@ -792,6 +1039,10 @@ void TrackerEngine::resetToDefaults()
         setMode (i, Mode::sampler);
     }
 
+    for (int slot = 0; slot < maxEffects; ++slot)
+        removeMasterEffect (slot);
+
+    setMasterGainDb (defaultMasterGainDb);
     loadDefaultSamples();
     setBpm (136.0);
     sendChangeMessage();
@@ -1009,6 +1260,11 @@ bool TrackerEngine::renderToFile (const juce::File& file, double seconds)
                 DBG ("Cmajor patch not built in time: " << fx->getName());
     }
 
+    for (auto& fx : masterEffects)
+        if (fx != nullptr && ! cmajor::waitUntilPlayable (*fx))
+            DBG ("Cmajor patch not built in time: " << fx->getName());
+
+    // (usePlugins = true also renders the master FX and the master volume)
     return te::Renderer::renderToFile ("Render", file, *edit,
                                        { tracktion::TimePosition(), tracktion::TimeDuration::fromSeconds (seconds) },
                                        tracksToDo, true, false, {}, false);

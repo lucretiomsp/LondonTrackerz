@@ -17,7 +17,7 @@ namespace
         LT_ID (length)  LT_ID (format)  LT_ID (data)  LT_ID (hash)
         LT_ID (Channels)  LT_ID (Channel)  LT_ID (index)  LT_ID (mode)  LT_ID (midiChannel)  LT_ID (muted)  LT_ID (solo)
         LT_ID (sliceKeys)  LT_ID (sliceCC)  LT_ID (rollCC)  LT_ID (crushBits)  LT_ID (sample)  LT_ID (slices)
-        LT_ID (sampleStart)  LT_ID (sampleEnd)
+        LT_ID (sampleStart)  LT_ID (sampleEnd)  LT_ID (gain)  LT_ID (pan)  LT_ID (Master)
         LT_ID (Instrument)  LT_ID (Effect)  LT_ID (slot)  LT_ID (bypassed)  LT_ID (state)  LT_ID (PLUGIN)
         LT_ID (Patterns)  LT_ID (Pattern)  LT_ID (Step)  LT_ID (track)  LT_ID (row)  LT_ID (note)  LT_ID (vel)
         LT_ID (fx1)  LT_ID (fx2)  LT_ID (Parameters)  LT_ID (P)  LT_ID (v)  LT_ID (CCMap)  LT_ID (Map)  LT_ID (cc)
@@ -377,7 +377,11 @@ namespace
         if (auto match = known.getTypeForIdentifierString (saved.createIdentifierString()))
             return *match;
 
-        for (const auto& d : known.getTypes())
+        // (the de-duplicated lists, so a patch that moved resolves to the copy in the app)
+        auto candidates = engine.getAvailableInstruments();
+        candidates.addArray (engine.getAvailableEffects());
+
+        for (const auto& d : candidates)
             if (d.pluginFormatName == saved.pluginFormatName && d.name == saved.name
                  && d.manufacturerName == saved.manufacturerName)
                 return d;
@@ -469,6 +473,8 @@ juce::ValueTree createState (TrackerEngine& engine, bool includeAudio)
         c.setProperty (ids::slices, slices.joinIntoString (" "), nullptr);
         c.setProperty (ids::sampleStart, engine.getSampleStart (i), nullptr);
         c.setProperty (ids::sampleEnd, engine.getSampleEnd (i), nullptr);
+        c.setProperty (ids::gain, engine.getChannelGainDb (i), nullptr);
+        c.setProperty (ids::pan, engine.getChannelPan (i), nullptr);
 
         if (auto* instrument = engine.getInstrument (i))
             c.appendChild (pluginToTree (engine, ids::Instrument, *instrument), nullptr);
@@ -488,6 +494,23 @@ juce::ValueTree createState (TrackerEngine& engine, bool includeAudio)
     }
 
     root.appendChild (channels, nullptr);
+
+    // --- master bus: fader + insert FX
+    juce::ValueTree master (ids::Master);
+    master.setProperty (ids::gain, engine.getMasterGainDb(), nullptr);
+
+    for (int slot = 0; slot < TrackerEngine::maxEffects; ++slot)
+    {
+        if (auto* fx = engine.getMasterEffect (slot))
+        {
+            auto t = pluginToTree (engine, ids::Effect, *fx);
+            t.setProperty (ids::slot, slot, nullptr);
+            t.setProperty (ids::bypassed, engine.isMasterEffectBypassed (slot), nullptr);
+            master.appendChild (t, nullptr);
+        }
+    }
+
+    root.appendChild (master, nullptr);
 
     // --- patterns (only the used ones, only the filled steps)
     juce::ValueTree patterns (ids::Patterns);
@@ -599,6 +622,8 @@ LoadResult restoreState (TrackerEngine& engine, const juce::ValueTree& root)
         engine.setSliceCC (i, c.getProperty (ids::sliceCC, SlicerSamplerPlugin::sliceSelectCC));
         engine.setRollCC (i, c.getProperty (ids::rollCC, TrackerSequencerPlugin::defaultRollCC));
         engine.setCrushBits (i, c[ids::crushBits]);
+        engine.setChannelGainDb (i, c.getProperty (ids::gain, 0.0f));   // (absent in older files: 0 dB, centre)
+        engine.setChannelPan (i, c.getProperty (ids::pan, 0.0f));
 
         if (const auto t = c.getChildWithName (ids::Instrument); t.isValid())
         {
@@ -643,6 +668,33 @@ LoadResult restoreState (TrackerEngine& engine, const juce::ValueTree& root)
             mode = Mode::sampler;
 
         engine.setMode (i, mode);
+    }
+
+    // --- master bus (absent in older files: the default level, no FX)
+    if (const auto master = root.getChildWithName (ids::Master); master.isValid())
+    {
+        engine.setMasterGainDb (master.getProperty (ids::gain, TrackerEngine::defaultMasterGainDb));
+
+        for (const auto& t : master)
+        {
+            const int slot = t[ids::slot];
+
+            if (! t.hasType (ids::Effect) || ! juce::isPositiveAndBelow (slot, TrackerEngine::maxEffects))
+                continue;
+
+            const auto desc = findPlugin (engine, t);
+            const auto error = desc ? engine.loadMasterEffect (slot, *desc) : juce::String ("no plugin description");
+
+            if (error.isEmpty())
+            {
+                setPluginState (*engine.getMasterEffect (slot), t);
+                engine.setMasterEffectBypassed (slot, t[ids::bypassed]);
+            }
+            else
+            {
+                result.warnings.add ("Master FX " + juce::String (slot + 1) + " \"" + t[ids::name].toString() + "\" - " + error);
+            }
+        }
     }
 
     // --- MIDI output port, if this machine has it (by id, else by name)

@@ -91,6 +91,20 @@ public:
         (e.g. dragging the LENGTH box). */
     void performUndoable (const std::function<void()>& edit, int patternIndex = -1, int mergeId = 0);
 
+    /** Fill > Expression...: opens the prompt once the current event (the menu) has finished. */
+    void openFillPromptAsync (juce::Point<int> near);
+    FillPrompt* getFillPrompt() const noexcept      { return fillPrompt.get(); }   // nullptr when closed (also the transpose prompt)
+
+    /** Transpose...: opens the semitones prompt once the current event (the menu) has finished. */
+    void openTransposePromptAsync (juce::Point<int> near);
+
+    /** Shifts every note in the selection (or the cursor step) by semitones, clamped to MIDI 0..127.
+        Empty steps and note-offs are left alone. Not wrapped in an undo step. */
+    void transposeSelection (int semitones);
+
+    /** The transpose prompt's handler: parses an integer ("+12", "-5", "7"); returns an error or "". */
+    juce::String transposeWithText (const juce::String&);
+
     /** Takes a scope snapshot now instead of at the next scope tick (self-tests). */
     void refreshScopes()                            { updateScopes(); }
 
@@ -113,6 +127,7 @@ public:
     void mouseUp (const juce::MouseEvent&) override;
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
     void focusLost (FocusChangeType) override;
+    void focusGained (FocusChangeType) override;     // hands the focus on to an open fill prompt
 
     // Track header buttons (public for the self-tests)
     juce::Rectangle<int> getPluginUIButton (int track) const;    // "UI" button: reopen the track's plugin windows
@@ -224,10 +239,13 @@ private:
     void fillWithCycle (const std::vector<bool>&);  // C-3 on the onsets, cycle repeated over the rows
     juce::String fillWithExpression (const juce::String&);   // FillExpression.h; returns an error
     void showFillPrompt (juce::Point<int> near);
+    void showTransposePrompt (juce::Point<int> near);
+    void showPrompt (std::unique_ptr<FillPrompt>, juce::Point<int> near);
     void showContextMenu();
 
     std::unique_ptr<FillPrompt> fillPrompt;
-    juce::String lastFillExpression { "#(5 16)" };
+    juce::String lastFillExpression { "#(5 16) euclidean" };
+    juce::String lastTransposeText { "12" };
 
     // Undo
     struct UndoState

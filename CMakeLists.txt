@@ -38,6 +38,7 @@ target_sources(LondonTracker PRIVATE
     Source/TrackerSequencerPlugin.cpp
     Source/SlicerSamplerPlugin.cpp
     Source/SliceEditor.cpp
+    Source/MixerView.cpp
     Source/PatternEditor.cpp
     Source/MainComponent.cpp
     Source/PluginWindow.cpp
