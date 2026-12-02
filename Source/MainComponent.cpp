@@ -11,7 +11,7 @@ MainComponent::MainComponent (TrackerEngine& e)
     // Popup menus (and other top-level windows) don't inherit a component's LAF — they use the default one.
     juce::LookAndFeel::setDefaultLookAndFeel (&lookAndFeel);
 
-    for (auto* b : { &playButton, &playRowButton, &stopButton, &editButton, &clearButton, &loadButton,
+    for (auto* b : { &playButton, &playRowButton, &stopButton, &editButton, &clearButton, &duplicateButton, &loadButton,
                      &sliceButton, &audioButton, &trackButton, &instrumentButton, &fxButton, &mixerButton, &helpButton })
     {
         b->setWantsKeyboardFocus (false);
@@ -19,7 +19,7 @@ MainComponent::MainComponent (TrackerEngine& e)
         addAndMakeVisible (b);
     }
 
-    for (auto* v : { &bpmBox, &lengthBox, &octaveBox, &stepBox, &velocityBox })
+    for (auto* v : { &bpmBox, &lengthBox, &octaveBox, &velocityBox })
         addAndMakeVisible (v);
 
     for (auto* i : { &trackBox, &statusBox })
@@ -39,6 +39,12 @@ MainComponent::MainComponent (TrackerEngine& e)
     stopButton.onClick    = [this] { engine.stop(); syncFromEditor(); };
     editButton.onClick    = [this] { patternEditor.setEditMode (! patternEditor.isEditMode()); syncFromEditor(); };
     clearButton.onClick   = [this] { patternEditor.performUndoable ([this] { engine.getPattern().clear(); }, engine.getCurrentPattern()); };
+    duplicateButton.onClick = [this]
+    {
+        // 32 rows -> 64: the pattern followed by a copy of itself (one undo step)
+        patternEditor.performUndoable ([this] { engine.getPattern().duplicate(); }, engine.getCurrentPattern());
+        syncFromEditor();
+    };
     loadButton.onClick    = [this] { browseForSample (currentTrack()); };
     audioButton.onClick   = [this] { showAudioSettings(); };
     sliceButton.onClick   = [this] { showView (view == View::slice ? View::pattern : View::slice); };
@@ -69,7 +75,6 @@ MainComponent::MainComponent (TrackerEngine& e)
     };
 
     octaveBox.onValueChange = [this] (int v) { patternEditor.setOctave (v); };
-    stepBox.onValueChange   = [this] (int v) { patternEditor.setEditStep (v); };
 
     // Velocity 00-7F, hex like in the pattern (upscaled to 16-bit on the MIDI 2.0 wire)
     velocityBox.formatter = [] (int v) { return hex2 (v); };
@@ -186,7 +191,7 @@ void MainComponent::resized()
     controls.removeFromLeft (4);
 
     auto col3 = controls.removeFromLeft (230);
-    stepBox.setBounds (col3.removeFromTop (rowH).reduced (1));
+    duplicateButton.setBounds (col3.removeFromTop (rowH).reduced (1));
     velocityBox.setBounds (col3.removeFromTop (rowH).reduced (1));
     split (col3.removeFromTop (rowH), loadButton, sliceButton, 3, 5);
 
@@ -495,7 +500,6 @@ juce::ValueTree MainComponent::createEditorState() const
 {
     juce::ValueTree t (ProjectFile::editorType);
     t.setProperty ("octave", patternEditor.getOctave(), nullptr);
-    t.setProperty ("editStep", patternEditor.getEditStep(), nullptr);
     t.setProperty ("velocity", patternEditor.getDefaultVelocity(), nullptr);
     t.setProperty ("midiVelocity", patternEditor.isUsingMidiVelocity(), nullptr);
     t.setProperty ("track", patternEditor.getCursorTrack(), nullptr);
@@ -508,11 +512,9 @@ void MainComponent::restoreEditorState (const juce::ValueTree& t)
         return;
 
     patternEditor.setOctave (t.getProperty ("octave", patternEditor.getOctave()));
-    patternEditor.setEditStep (t.getProperty ("editStep", patternEditor.getEditStep()));
     patternEditor.setDefaultVelocity (t.getProperty ("velocity", patternEditor.getDefaultVelocity()));
     patternEditor.setUsingMidiVelocity (t.getProperty ("midiVelocity", patternEditor.isUsingMidiVelocity()));
     patternEditor.setCursorTrack (juce::jlimit (0, TrackerEngine::numChannels - 1, (int) t.getProperty ("track", 0)));
-    stepBox.setValue (patternEditor.getEditStep(), juce::dontSendNotification);
 }
 
 ProjectFile::LoadResult MainComponent::loadProjectFile (const juce::File& file)

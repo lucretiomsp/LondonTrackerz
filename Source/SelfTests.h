@@ -36,8 +36,11 @@
                                             the playing tracks' scopes show a trace, the empty ones stay flat
       LondonTracker --undotest <out.txt>    10-level undo / redo of pattern edits
       LondonTracker --transposetest <out.txt>  Transpose...: semitone shift of the selection, clamped to 0..127, undo
+      LondonTracker --duplicatetest <out.txt>  DUPLICATE: pattern + copy of itself (32 -> 64, capped at 256), undo
       LondonTracker --melodictest <out.txt> Y chance / I loop condition / J arpeggio / S slide / V vibrato: the MIDI
                                             a stand-alone sequencer produces (offline), bend range per track
+      LondonTracker --midifxtest <out.txt>  J arpeggio / S slide / V vibrato on a MIDI OUT track, through the IAC
+                                            loopback (live playback)
       LondonTracker --filltest <out.txt>    Fill > Expression prompt: keeps the focus through the menu closing,
                                             typed "#(5 16) euclidean" fills a Euclidean rhythm (opens a window briefly)
       LondonTracker --rangetest <out.png>
@@ -484,6 +487,61 @@ inline bool runTransposeTest (TrackerEngine& engine, const juce::File& txt)
     check (p.getSnapshot() == before, "3 undos restore the original notes (" + notes (0) + ")");
 
     log << (ok ? "TRANSPOSE TEST PASSED" : "TRANSPOSE TEST FAILED") << "\n";
+    std::cout << log;
+    txt.replaceWithText (log);
+    return ok;
+}
+
+inline bool runDuplicateTest (TrackerEngine& engine, const juce::File& txt)
+{
+    engine.resetToDefaults();
+    MainComponent mc (engine);
+    auto& editor = mc.getPatternEditor();
+    auto& p = engine.getPattern();
+
+    juce::String log;
+    bool ok = true;
+
+    auto check = [&] (bool condition, const juce::String& what)
+    {
+        log << (condition ? "  ok      " : "  FAILED  ") << what << "\n";
+        ok = ok && condition;
+    };
+
+    // same call as the DUPLICATE button
+    auto duplicate = [&] { editor.performUndoable ([&] { p.duplicate(); }, engine.getCurrentPattern()); };
+
+    p.setLength (32);
+    p.setStep (0, 0, makeStep (60, 0x40, { Fx::controlChange, 0x4a, 0x10 }));
+    p.setStep (2, 31, makeStep (Step::noteOff, 0));
+    p.setStep (7, 17, makeStep (72, 0x7f));
+    const auto before = p.getSnapshot();
+
+    duplicate();
+    check (p.getLength() == 64, "32 rows -> 64 (" + juce::String (p.getLength()) + ")");
+    bool same = true;
+    for (int t = 0; t < Pattern::numTracks; ++t)
+        for (int r = 0; r < 32; ++r)
+            same = same && p.getStep (t, r).pack() == p.getStep (t, r + 32).pack();
+    check (same && p.getStep (0, 32).note == 60 && p.getStep (0, 32).fx[0].command == Fx::controlChange
+             && p.getStep (2, 63).isNoteOff() && p.getStep (7, 49).note == 72, "rows 32-63 = copy of rows 0-31 (notes, FX, note-offs)");
+
+    duplicate();
+    duplicate();
+    check (p.getLength() == 256 && p.getStep (7, 241).note == 72, "64 -> 128 -> 256");
+    check (! p.duplicate() && p.getLength() == 256, "full pattern: no change");
+
+    p.setLength (200);
+    p.setStep (1, 199, makeStep (50, 0x7f));
+    check (p.duplicate() && p.getLength() == 256 && p.getStep (0, 200).note == 60 && p.getStep (1, 255).isEmpty(),
+           "200 rows: capped at 256, only the rows that fit are copied");
+
+    p.restore (before);
+    duplicate();
+    editor.keyPressed (juce::KeyPress ('Z', juce::ModifierKeys (juce::ModifierKeys::commandModifier), 0));
+    check (p.getSnapshot() == before, "undo restores the 32-row pattern");
+
+    log << (ok ? "DUPLICATE TEST PASSED" : "DUPLICATE TEST FAILED") << "\n";
     std::cout << log;
     txt.replaceWithText (log);
     return ok;
@@ -2117,6 +2175,241 @@ private:
     {
         outFile.replaceWithText (text);
         std::cout << text.upToFirstOccurrenceOf ("\n", false, false) << std::endl;
+
+        if (input != nullptr)
+            input->stop();
+
+        if (onDone)
+            juce::MessageManager::callAsync (onDone);
+    }
+};
+
+//==============================================================================
+/** Melodic FX on a MIDI OUT track, end to end through the IAC loopback (live playback): track 3
+    on MIDI channel 3, bend range 12, 120 BPM (row = 125 ms, tick = 20.8 ms). Checks what arrives
+    back at the bus: the J 04 07 arpeggio (one note-on per tick), the S -- 0C slide (bend sent
+    before the slid note, rising to the centre), the V 10 10 vibrato (+/- 1 semitone, then back
+    at rest), everything on channel 3. Times are relative to the first note-on (row 0, tick 0). */
+class MidiOutFxTest  : private juce::MidiInputCallback,
+                       private juce::Timer
+{
+public:
+    MidiOutFxTest (TrackerEngine& e, juce::File out, std::function<void()> done)
+        : engine (e), outFile (std::move (out)), onDone (std::move (done))
+    {
+        startTimer (1500);   // let Tracktion finish opening its devices
+    }
+
+private:
+    static constexpr int track = 2, midiChannel = 3, bendRange = 12;
+    static constexpr double rowMs = 125.0, tickMs = rowMs / Fx::ticksPerRow;
+
+    TrackerEngine& engine;
+    juce::File outFile;
+    std::function<void()> onDone;
+    std::unique_ptr<juce::MidiInput> input;
+    int stage = 0, attempts = 0;
+    double playStartMs = 0;
+
+    struct Msg { double ms; juce::MidiMessage m; };
+    juce::CriticalSection lock;
+    std::vector<Msg> received;
+
+    void handleIncomingMidiMessage (juce::MidiInput*, const juce::MidiMessage& m) override
+    {
+        const double now = juce::Time::getMillisecondCounterHiRes();
+        const juce::ScopedLock sl (lock);
+        received.push_back ({ now - playStartMs, m });
+    }
+
+    void timerCallback() override
+    {
+        stopTimer();
+
+        if (stage == 0)
+        {
+            juce::String id, portName;
+
+            for (auto& port : engine.getMidiOutputPorts())
+                if (port.name.startsWith ("IAC"))
+                {
+                    id = port.id;
+                    portName = port.name;
+                    break;
+                }
+
+            for (auto& d : juce::MidiInput::getAvailableDevices())
+                if (d.name == portName && portName.isNotEmpty())
+                    input = juce::MidiInput::openDevice (d.identifier, this);
+
+            if (input != nullptr)
+                input->start();
+            else
+                id = {};
+
+            if (id.isEmpty() && ++attempts < 20)   // Tracktion scans MIDI devices asynchronously
+            {
+                startTimer (500);
+                return;
+            }
+
+            if (id.isEmpty())
+            {
+                finish ("MIDI OUT FX TEST FAILED: no IAC loopback port available\n");
+                return;
+            }
+
+            auto& p = engine.getPattern();
+            p.clear();
+            p.setLength (16);
+            p.setStep (track, 0, makeStep (60, 0x7f, { Fx::arpeggio, 0x04, 0x07 }));       // C-3 J 04 07
+            p.setStep (track, 2, makeStep (62, 0x7f));                                     // D-3
+            p.setStep (track, 4, makeStep (67, 0x7f, { Fx::slide, 0, 0x0c }));             // G-3 S -- 0C: from D-3 over 2 rows
+            p.setStep (track, 8, makeStep (60, 0x7f, { Fx::vibrato, 0x10, 0x10 }));        // C-3 V 10 10: 1 cycle / row, +/-1 semi
+            p.setStep (track, 9, makeStep (Step::empty, 0, { Fx::vibrato, 0x10, 0x10 }));
+            p.setStep (track, 14, makeStep (Step::noteOff, 0));
+
+            engine.setBpm (120.0);
+            engine.setMode (track, TrackerEngine::Mode::midiOut);
+            engine.setMidiChannel (track, midiChannel);
+            engine.setBendRange (track, bendRange);
+            engine.setMidiOutputPort (id);
+            stage = 1;
+            startTimer (1500);
+        }
+        else if (stage == 1)
+        {
+            playStartMs = juce::Time::getMillisecondCounterHiRes();
+            engine.play (0);
+            stage = 2;
+            startTimer (2600);   // one 16-row pass = 2 s
+        }
+        else if (stage == 2)
+        {
+            engine.stop();
+            stage = 3;
+            startTimer (500);
+        }
+        else
+        {
+            evaluate();
+        }
+    }
+
+    void evaluate()
+    {
+        const juce::ScopedLock sl (lock);
+        juce::String log;
+        bool ok = true;
+
+        auto check = [&] (bool condition, const juce::String& what)
+        {
+            log << (condition ? "  ok      " : "  FAILED  ") << what << "\n";
+            ok = ok && condition;
+        };
+
+        const auto firstOn = std::find_if (received.begin(), received.end(), [] (const Msg& e) { return e.m.isNoteOn(); });
+        check (firstOn != received.end(), "notes came back through the loopback (" + juce::String ((int) received.size()) + " messages)");
+
+        if (firstOn != received.end())
+        {
+            const double t0 = firstOn->ms;
+            auto rowOf = [&] (const Msg& e) { return (e.ms - t0) / rowMs; };
+            // Only the first pass (the pattern loops at row 16)
+            auto inRows = [&] (const Msg& e, double from, double to) { return rowOf (e) >= from - 0.05 && rowOf (e) < to - 0.05; };
+
+            bool allOnChannel = true;
+
+            for (auto& e : received)
+                if (e.m.getChannel() > 0 && rowOf (e) < 15.9)
+                    allOnChannel = allOnChannel && e.m.getChannel() == midiChannel;
+
+            check (allOnChannel, "every message on MIDI channel " + juce::String (midiChannel));
+
+            // Arpeggio: 60 64 67 60 64 67, one per tick
+            std::vector<Msg> arp;
+
+            for (auto& e : received)
+                if (e.m.isNoteOn() && inRows (e, 0, 1))
+                    arp.push_back (e);
+
+            juce::String arpText;
+            double maxTickError = 0;
+
+            for (size_t i = 0; i < arp.size(); ++i)
+            {
+                arpText << arp[i].m.getNoteNumber() << " ";
+                maxTickError = std::max (maxTickError, std::abs (arp[i].ms - t0 - (double) i * tickMs));
+            }
+
+            check (arpText.trim() == "60 64 67 60 64 67", "J 04 07 arpeggio notes: " + arpText.trim());
+            check (arp.size() == 6 && maxTickError < 8.0,
+                   "arpeggio steps one tick (" + juce::String (tickMs, 1) + " ms) apart, max error " + juce::String (maxTickError, 1) + " ms");
+
+            // Slide: G-3 starts 5 semitones down and rises to the centre within ~2 rows
+            std::vector<Msg> slide;
+
+            for (auto& e : received)
+                if (e.m.isPitchWheel() && inRows (e, 4, 8))
+                    slide.push_back (e);
+
+            const int expectedStart = juce::roundToInt (8192.0 - 5.0 / bendRange * 8192.0);
+            bool rising = ! slide.empty();
+
+            for (size_t i = 1; i < slide.size(); ++i)
+                rising = rising && slide[i].m.getPitchWheelValue() >= slide[i - 1].m.getPitchWheelValue();
+
+            check (! slide.empty() && slide.front().m.getPitchWheelValue() == expectedStart,
+                   "S 0C: first bend at the previous note's pitch (" + juce::String (slide.empty() ? -1 : slide.front().m.getPitchWheelValue())
+                     + ", expected " + juce::String (expectedStart) + ")");
+
+            const auto slideBend = std::find_if (received.begin(), received.end(), [&] (const Msg& e) { return e.m.isPitchWheel() && inRows (e, 4, 8); });
+            const auto slideNote = std::find_if (received.begin(), received.end(), [&] (const Msg& e) { return e.m.isNoteOn() && e.m.getNoteNumber() == 67 && inRows (e, 4, 5); });
+            check (slideBend != received.end() && slideNote != received.end() && slideBend < slideNote,
+                   "the bend arrives before the slid G-3 note-on");
+            check (rising && ! slide.empty() && slide.back().m.getPitchWheelValue() == 8192 && std::abs (rowOf (slide.back()) - 6.0) < 0.3,
+                   "slide rises to the centre in 2 rows (" + juce::String ((int) slide.size()) + " bends, last at row "
+                     + juce::String (slide.empty() ? 0.0 : rowOf (slide.back()), 2) + ")");
+
+            // Vibrato: +/- 1 semitone (683 at range 12) for 2 rows, then at rest
+            int lo = 16383, hi = 0;
+            const Msg* lastVib = nullptr;
+
+            for (auto& e : received)
+                if (e.m.isPitchWheel() && inRows (e, 8, 11))
+                {
+                    lo = std::min (lo, e.m.getPitchWheelValue());
+                    hi = std::max (hi, e.m.getPitchWheelValue());
+                    lastVib = &e;
+                }
+
+            check (std::abs (hi - (8192 + 683)) < 40 && std::abs (lo - (8192 - 683)) < 40,
+                   "V 10 10 swings +/- 1 semitone (" + juce::String (lo) + " .. " + juce::String (hi) + ")");
+            check (lastVib != nullptr && lastVib->m.getPitchWheelValue() == 8192 && rowOf (*lastVib) < 10.3,
+                   "vibrato stops after 2 rows with the bend back at the centre");
+
+            int bendsAtRest = 0;
+
+            for (auto& e : received)
+                if (e.m.isPitchWheel() && inRows (e, 11, 16))
+                    ++bendsAtRest;
+
+            check (bendsAtRest == 0, "no bends while nothing modulates (" + juce::String (bendsAtRest) + ")");
+        }
+
+        log << (ok ? "MIDI OUT FX TEST PASSED" : "MIDI OUT FX TEST FAILED") << "\n\nreceived:\n";
+
+        for (auto& e : received)
+            log << juce::String (e.ms, 1) << " ms  " << e.m.getDescription() << "\n";
+
+        juce::JUCEApplication::getInstance()->setApplicationReturnValue (ok ? 0 : 1);
+        finish (log);
+    }
+
+    void finish (const juce::String& text)
+    {
+        outFile.replaceWithText (text);
+        std::cout << text.upToFirstOccurrenceOf ("\n\nreceived:", false, false) << std::endl;
 
         if (input != nullptr)
             input->stop();

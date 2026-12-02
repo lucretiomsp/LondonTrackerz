@@ -16,6 +16,7 @@ public:
                 || cl.contains ("--plugintest") || cl.contains ("--fxtest") || cl.contains ("--projecttest")
                 || cl.contains ("--cctest") || cl.contains ("--mutesolotest") || cl.contains ("--rangetest")
                 || cl.contains ("--scopetest") || cl.contains ("--projectload") || cl.contains ("--undotest") || cl.contains ("--transposetest")
+                || cl.contains ("--duplicatetest")
                 || cl.contains ("--filltest") || cl.contains ("--mixertest") || cl.contains ("--monotest")
                 || cl.contains ("--melodictest");
     }
@@ -48,6 +49,7 @@ public:
     void shutdown() override
     {
         midiTest = nullptr;
+        midiFxTest = nullptr;
         midiInTest = nullptr;
         bankTest = nullptr;
         mainWindow = nullptr;
@@ -104,6 +106,7 @@ private:
     std::unique_ptr<lt::TrackerEngine> trackerEngine;
     std::unique_ptr<MainWindow> mainWindow;
     std::unique_ptr<lt::selftest::MidiOutTest> midiTest;
+    std::unique_ptr<lt::selftest::MidiOutFxTest> midiFxTest;
     std::unique_ptr<lt::selftest::MidiInTest> midiInTest;
     std::unique_ptr<lt::selftest::PatternBankTest> bankTest;
 
@@ -163,9 +166,24 @@ private:
         {
             lt::MainComponent mc (*trackerEngine);   // installs the tracker look-and-feel as default
             lt::HelpWindow hw;
-            lt::selftest::writePng (hw.getTextComponent(), argFile (i));
-            std::cout << "Help snapshot " << argFile (i).getFullPathName()
-                      << "  (" << hw.getTextComponent().getHeight() << " px)" << std::endl;
+            auto& help = hw.getContent();
+            const auto out = argFile (i);
+
+            // One PNG per tab, each with the tab strip and the whole page:
+            // out.png = START, out_<tab>.png for the others
+            for (int p = 0; p < help.getNumPages(); ++p)
+            {
+                help.showPage (p);
+                help.setSize (help.getWidth(), help.getFullHeight());
+
+                const auto file = p == 0 ? out
+                                         : out.getSiblingFile (out.getFileNameWithoutExtension() + "_"
+                                                                 + help.getPageName (p).toLowerCase().replaceCharacter (' ', '-')
+                                                                 + out.getFileExtension());
+                lt::selftest::writePng (help, file);
+                std::cout << "Help snapshot " << file.getFullPathName()
+                          << "  (" << help.getPageName (p) << ", " << help.getHeight() << " px)" << std::endl;
+            }
             quit();
             return true;
         }
@@ -271,6 +289,14 @@ private:
             return true;
         }
 
+        if (auto i = args.indexOf ("--duplicatetest"); i >= 0)
+        {
+            const bool ok = lt::selftest::runDuplicateTest (*trackerEngine, argFile (i));
+            setApplicationReturnValue (ok ? 0 : 1);
+            quit();
+            return true;
+        }
+
         if (auto i = args.indexOf ("--transposetest"); i >= 0)
         {
             const bool ok = lt::selftest::runTransposeTest (*trackerEngine, argFile (i));
@@ -312,6 +338,12 @@ private:
         if (auto i = args.indexOf ("--miditest"); i >= 0)
         {
             midiTest = std::make_unique<lt::selftest::MidiOutTest> (*trackerEngine, argFile (i), [this] { quit(); });
+            return true;
+        }
+
+        if (auto i = args.indexOf ("--midifxtest"); i >= 0)
+        {
+            midiFxTest = std::make_unique<lt::selftest::MidiOutFxTest> (*trackerEngine, argFile (i), [this] { quit(); });
             return true;
         }
 

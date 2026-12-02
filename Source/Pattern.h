@@ -187,6 +187,25 @@ public:
         sendChangeMessage();
     }
 
+    /** Appends a copy of the pattern to itself (32 rows -> 64), capped at maxLength:
+        only the rows that fit are copied. Returns false if the pattern is already full. */
+    bool duplicate()
+    {
+        const int len = getLength();
+        const int newLength = juce::jmin (maxLength, len * 2);
+
+        if (newLength == len)
+            return false;
+
+        for (auto& track : steps)
+            for (int r = len; r < newLength; ++r)
+                track[(size_t) r].store (track[(size_t) (r - len)].load (std::memory_order_acquire), std::memory_order_release);
+
+        length.store (newLength, std::memory_order_release);
+        sendChangeMessage();
+        return true;
+    }
+
     /** True if no step holds a note or an effect (the length doesn't count). */
     bool isEmpty() const noexcept
     {
