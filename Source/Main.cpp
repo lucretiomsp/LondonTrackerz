@@ -16,7 +16,7 @@ public:
                 || cl.contains ("--plugintest") || cl.contains ("--fxtest") || cl.contains ("--projecttest")
                 || cl.contains ("--cctest") || cl.contains ("--mutesolotest") || cl.contains ("--rangetest")
                 || cl.contains ("--scopetest") || cl.contains ("--projectload") || cl.contains ("--undotest") || cl.contains ("--transposetest")
-                || cl.contains ("--duplicatetest")
+                || cl.contains ("--duplicatetest") || cl.contains ("--cmajorviewtest")
                 || cl.contains ("--filltest") || cl.contains ("--mixertest") || cl.contains ("--monotest")
                 || cl.contains ("--melodictest");
     }
@@ -206,6 +206,42 @@ private:
         if (auto i = args.indexOf ("--plugintest"); i >= 0)
         {
             const bool ok = lt::selftest::runPluginTest (*trackerEngine, argFile (i), argFile (i + 1));
+            setApplicationReturnValue (ok ? 0 : 1);
+            quit();
+            return true;
+        }
+
+        if (auto i = args.indexOf ("--cmajorviewtest"); i >= 0)
+        {
+            // Patches without a GUI get the app's generic view (cmajorViews/generic-patch-view.js)
+            // in place of Cmajor's; Cmajor's other web assets are left alone
+            namespace cm = lt::cmajor;
+            const auto patches = cm::getBundledPatchesFolder();
+            const auto generic = juce::String ("cmaj_api/cmaj-generic-patch-view.js");
+            const auto ours = cm::getViewsFolder().getChildFile ("generic-patch-view.js").loadFileAsString();
+            juce::StringArray report;
+            bool ok = true;
+
+            auto check = [&] (bool condition, const juce::String& what)
+            {
+                report.add ((condition ? "ok    " : "FAIL  ") + what);
+                ok = ok && condition;
+            };
+
+            check (ours.contains ("lt-generic-patch-view"), "CmajorViews/generic-patch-view.js is bundled");
+            check (cm::readWebResource (generic) == ours, "generic view = the app's (no patch)");
+            check (cm::readWebResource (generic, patches.getChildFile ("StereoDelay/StereoDelay.cmajorpatch")) == ours,
+                   "generic view = the app's (StereoDelay)");
+            check (cm::readWebResource ("cmaj_api/cmaj-patch-view.js").contains ("createPatchView"),
+                   "cmaj_api/cmaj-patch-view.js is still Cmajor's");
+            check (cm::readWebResource ("cmaj_api/assets/cmajor-logo.svg").contains ("<svg"),
+                   "Cmajor logo still served");
+            check (cm::readWebResource ("gui/index.js", patches.getChildFile ("TX81Z/TX81Z.cmajorpatch")).contains ("TX81ZView"),
+                   "a patch's own GUI (TX81Z) is untouched");
+
+            report.add (ok ? "cmajorviewtest PASSED" : "cmajorviewtest FAILED");
+            argFile (i).replaceWithText (report.joinIntoString ("\n") + "\n");
+            std::cout << report.joinIntoString ("\n") << std::endl;
             setApplicationReturnValue (ok ? 0 : 1);
             quit();
             return true;

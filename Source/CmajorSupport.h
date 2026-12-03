@@ -41,6 +41,15 @@ namespace lt::cmajor
     /** Contents/Resources/CmajorPatches in the running app (may not exist). */
     juce::File getBundledPatchesFolder();
 
+    /** Contents/Resources/CmajorViews (copied from the repo's cmajorViews/ folder): the app's own
+        patch GUIs. generic-patch-view.js is shown, in the app's style, for every patch that has
+        no "view" in its manifest, instead of Cmajor's generic view (see initialise()). */
+    juce::File getViewsFolder();
+
+    /** What a patch GUI gets when it asks for `path` (e.g. "cmaj_api/cmaj-generic-patch-view.js"),
+        as served for the patch whose manifest is given (or none). {} if nothing. For tests. */
+    juce::String readWebResource (const juce::String& path, const juce::File& patchManifest = {});
+
     /** The .cmajorpatch manifest a patch description refers to, or {} if it isn't one. */
     juce::File getPatchFile (const juce::PluginDescription&);
 

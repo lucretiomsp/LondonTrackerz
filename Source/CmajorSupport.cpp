@@ -31,8 +31,30 @@ namespace
 
 bool isCompiledIn()     { return true; }
 
+namespace
+{
+    /** Patch GUIs ask for Cmajor's web assets (cmaj_api/...); hand out the app's own versions
+        where it has one. Patches without a view of their own load cmaj_api/cmaj-generic-patch-view.js,
+        so they get LondonTracker's styled view. (A patch's own files are still looked up first.)
+        Read on every request: the file is small, and editing it shows on the next window open. */
+    std::optional<std::string> getResourceOverride (const std::string& path)
+    {
+        if (path == "cmaj_api/cmaj-generic-patch-view.js")
+        {
+            const auto f = getViewsFolder().getChildFile ("generic-patch-view.js");
+
+            if (f.existsAsFile())
+                return f.loadFileAsString().toStdString();
+        }
+
+        return {};
+    }
+}
+
 bool initialise()
 {
+    ::cmaj::londonTrackerResourceOverride = getResourceOverride;
+
     if (isAvailable())
         return true;
 
@@ -53,6 +75,23 @@ bool initialise()
 bool isAvailable()              { return ::cmaj::Library::getSharedLibraryPtr() != nullptr; }
 juce::String getVersion()       { return isAvailable() ? juce::String (::cmaj::Library::getVersion()) : juce::String(); }
 
+juce::String readWebResource (const juce::String& path, const juce::File& patchManifest)
+{
+    try
+    {
+        ::cmaj::PatchManifest manifest;
+
+        if (patchManifest.existsAsFile())
+            manifest.initialiseWithFile (patchManifest.getFullPathName().toStdString());
+
+        if (auto content = ::cmaj::readJavascriptResource (path.toStdString(), patchManifest.existsAsFile() ? &manifest : nullptr))
+            return juce::String::fromUTF8 (content->data(), (int) content->size());
+    }
+    catch (...) {}
+
+    return {};
+}
+
 bool isPlayable (te::Plugin& p)
 {
     if (auto ext = dynamic_cast<te::ExternalPlugin*> (&p))
@@ -69,6 +108,7 @@ bool initialise()               { return false; }
 bool isAvailable()              { return false; }
 juce::String getVersion()       { return {}; }
 bool isPlayable (te::Plugin&)   { return true; }
+juce::String readWebResource (const juce::String&, const juce::File&)   { return {}; }
 
 #endif
 
@@ -100,6 +140,12 @@ juce::File getBundledPatchesFolder()
 {
     return juce::File::getSpecialLocation (juce::File::currentApplicationFile)
              .getChildFile ("Contents/Resources/CmajorPatches");
+}
+
+juce::File getViewsFolder()
+{
+    return juce::File::getSpecialLocation (juce::File::currentApplicationFile)
+             .getChildFile ("Contents/Resources/CmajorViews");
 }
 
 juce::File getPatchFile (const juce::PluginDescription& d)

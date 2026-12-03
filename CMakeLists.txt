@@ -114,6 +114,27 @@ if (LT_ENABLE_CMAJOR AND EXISTS "${CMAJOR_DIR}/include/cmajor/helpers/cmaj_JUCEP
         "${CMAJ_DLL_HOOK}\n            if (cmaj::Library::getSharedLibraryPtr() != nullptr)   // LondonTracker: already loaded\n                return initialised = true;\n"
         CMAJ_PLUGIN_SRC "${CMAJ_PLUGIN_SRC}")
     file(WRITE "${CMAJ_PLUGIN_H}" "${CMAJ_PLUGIN_SRC}")
+
+    # Patch the copy: let the app replace Cmajor's built-in web assets (cmaj_api/...), so patches
+    # without a GUI of their own get LondonTracker's generic view (cmajorViews/) instead of
+    # Cmajor's. A patch's own files still come first. The hook is set in CmajorSupport.cpp.
+    set(CMAJ_HELPERS_H "${CMAJOR_INCLUDE_DIR}/cmajor/helpers/cmaj_PatchHelpers.h")
+    file(READ "${CMAJ_HELPERS_H}" CMAJ_HELPERS_SRC)
+    set(CMAJ_RES_FN "inline std::optional<std::string> readJavascriptResource (std::string_view path, const PatchManifest* manifest)\n{\n")
+    set(CMAJ_RES_HOOK "    if (choc::text::startsWith (pathToFind, \"cmaj_api/\"))\n    {\n")
+    string(FIND "${CMAJ_HELPERS_SRC}" "${CMAJ_RES_FN}" CMAJ_RES_FN_POS)
+    string(FIND "${CMAJ_HELPERS_SRC}" "${CMAJ_RES_HOOK}" CMAJ_RES_HOOK_POS)
+    if (CMAJ_RES_FN_POS EQUAL -1 OR CMAJ_RES_HOOK_POS EQUAL -1)
+        message(FATAL_ERROR "Can't patch ${CMAJ_HELPERS_H}: readJavascriptResource() changed - update CMakeLists.txt")
+    endif()
+    string(REPLACE "${CMAJ_RES_FN}"
+        "/// [LondonTracker patch] Host override for cmaj_api/ resources: return a file's content, or nothing to use Cmajor's own.\ninline std::function<std::optional<std::string> (const std::string&)> londonTrackerResourceOverride;\n\n${CMAJ_RES_FN}"
+        CMAJ_HELPERS_SRC "${CMAJ_HELPERS_SRC}")
+    string(REPLACE "${CMAJ_RES_HOOK}"
+        "    if (londonTrackerResourceOverride && choc::text::startsWith (pathToFind, \"cmaj_api/\"))   // [LondonTracker patch]\n        if (auto content = londonTrackerResourceOverride (pathToFind))\n            return content;\n\n${CMAJ_RES_HOOK}"
+        CMAJ_HELPERS_SRC "${CMAJ_HELPERS_SRC}")
+    file(WRITE "${CMAJ_HELPERS_H}" "${CMAJ_HELPERS_SRC}")
+
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAJOR_DIR}/include/cmajor")
 
     message(STATUS "Cmajor support ON (headers: ${CMAJOR_DIR}/include, choc: ${CMAJOR_CHOC_DIR})")
@@ -150,6 +171,19 @@ if (LT_ENABLE_CMAJOR AND EXISTS "${CMAJOR_DIR}/include/cmajor/helpers/cmaj_JUCEP
                 COMMENT "Syncing bundled Cmajor patches"
                 VERBATIM)
             add_dependencies(LondonTrackerCmajorPatches LondonTracker)
+        endif()
+
+        # The app's own patch views (generic-patch-view.js replaces Cmajor's generic view) ->
+        # Contents/Resources/CmajorViews, re-synced every build like the patches
+        set(LT_CMAJOR_VIEWS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/cmajorViews")
+        if (EXISTS "${LT_CMAJOR_VIEWS_DIR}")
+            add_custom_target(LondonTrackerCmajorViews ALL
+                COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_BUNDLE_CONTENT_DIR:LondonTracker>/Resources/CmajorViews"
+                COMMAND rsync -a --delete --exclude .DS_Store "${LT_CMAJOR_VIEWS_DIR}/"
+                        "$<TARGET_BUNDLE_CONTENT_DIR:LondonTracker>/Resources/CmajorViews/"
+                COMMENT "Syncing Cmajor patch views"
+                VERBATIM)
+            add_dependencies(LondonTrackerCmajorViews LondonTracker)
         endif()
     endif()
 else()
