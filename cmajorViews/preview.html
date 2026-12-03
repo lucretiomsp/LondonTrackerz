@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<!--
+  Browser preview of generic-patch-view.js with a fake patch - no app build needed.
+  ES modules don't load from file://, so serve the folder:
+
+      cd cmajorViews && python3 -m http.server 8000
+      open http://localhost:8000/preview.html
+
+  Edit the fake parameters below to try out units, steps, groups, lists, booleans...
+  (The Cmajor logo is blank here: cmaj_api/assets/ is only served inside the app.)
+  Not copied into the app bundle (excluded in CMakeLists.txt).
+-->
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Cmajor generic view preview</title>
+  <style>
+    body   { margin: 0; background: #222; }
+    #host  { width: 640px; height: 480px; margin: 20px; resize: both; overflow: hidden; }
+  </style>
+</head>
+<body>
+<div id="host"></div>
+<script type="module">
+import createPatchView from "./generic-patch-view.js";
+
+const manifest = { name: "Preview Synth", manufacturer: "LondonTracker", version: "1.0", isInstrument: true };
+
+// Same shape as the endpoint list Cmajor sends in status.details.inputs
+const inputs =
+[
+    { endpointID: "cutoff",  purpose: "parameter", annotation: { name: "Cutoff", min: 20, max: 20000, init: 2000, unit: "Hz", group: "Filter" } },
+    { endpointID: "res",     purpose: "parameter", annotation: { name: "Resonance", min: 0, max: 1, init: 0.3, group: "Filter" } },
+    { endpointID: "mode",    purpose: "parameter", annotation: { name: "Mode", text: "LP|BP|HP|Notch", group: "Filter" } },
+    { endpointID: "attack",  purpose: "parameter", annotation: { name: "Attack", min: 0, max: 5, step: 0.01, init: 0.01, unit: "s", group: "Envelope" } },
+    { endpointID: "release", purpose: "parameter", annotation: { name: "Release", min: 0, max: 5, step: 0.01, init: 0.5, unit: "s", group: "Envelope" } },
+    { endpointID: "voices",  purpose: "parameter", annotation: { name: "Voices", min: 1, max: 16, step: 1, init: 8, group: "Global" } },
+    { endpointID: "mono",    purpose: "parameter", annotation: { name: "Mono", boolean: true, group: "Global" } },
+    { endpointID: "secret",  purpose: "parameter", annotation: { name: "Hidden one", hidden: true } },
+];
+
+const values = Object.fromEntries (inputs.map (e => [e.endpointID, e.annotation.init ?? e.annotation.min ?? 0]));
+const statusListeners = new Set(), paramListeners = new Map();
+
+const patchConnection =
+{
+    manifest,
+    addStatusListener (fn)          { statusListeners.add (fn); },
+    removeStatusListener (fn)       { statusListeners.delete (fn); },
+    requestStatusUpdate()           { for (const fn of statusListeners) fn ({ manifest, details: { inputs } }); },
+    addParameterListener (id, fn)   { paramListeners.set (id, [...(paramListeners.get (id) ?? []), fn]); },
+    removeParameterListener (id, fn){ paramListeners.set (id, (paramListeners.get (id) ?? []).filter (f => f !== fn)); },
+    requestParameterValue (id)      { for (const fn of paramListeners.get (id) ?? []) fn (values[id]); },
+    sendEventOrValue (id, v)        { values[id] = v; console.log ("set", id, v); },
+    sendParameterGestureStart (id)  {},
+    sendParameterGestureEnd (id)    {},
+};
+
+document.getElementById ("host").appendChild (createPatchView (patchConnection));
+</script>
+</body>
+</html>

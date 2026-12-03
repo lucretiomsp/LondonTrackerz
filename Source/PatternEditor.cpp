@@ -205,13 +205,17 @@ void PatternEditor::clearUndoHistory()
 //==============================================================================
 int PatternEditor::getCentreRow() const
 {
+    // Frozen while a mouse drag is in progress (even while playing), so the rows stay under the mouse
+    if (dragStartRow >= 0)
+        return dragCentreRow;
+
     const auto playing = engine.getPlayingRow();
 
     // Plain play: the view follows the play position.  Rec (edit) mode: the view stays on the cursor.
     if (playing >= 0 && ! editMode)
         return playing;
 
-    return dragStartRow >= 0 ? dragCentreRow : cursorRow;   // frozen while a mouse drag is in progress
+    return cursorRow;
 }
 
 //==============================================================================
@@ -1504,7 +1508,7 @@ bool PatternEditor::handleKey (const juce::KeyPress& key)
     if (cmd && code == 'V')    { paste();         return true; }
     if (cmd && code == 'A')    { selectAll();     return true; }
 
-    if (shift && ! cmd && (! playing || editMode))
+    if (shift && ! cmd)   // block selection works while playing too
     {
         if (code == juce::KeyPress::upKey)        { extendSelection (-1, 0);  return true; }
         if (code == juce::KeyPress::downKey)      { extendSelection (1, 0);   return true; }
@@ -1732,7 +1736,7 @@ void PatternEditor::mouseDown (const juce::MouseEvent& e)
     if (e.mods.isPopupMenu())
     {
         // Right-click outside the selection: act on the clicked step
-        if (! engine.isPlaying() && rowValid && track >= 0
+        if (rowValid && track >= 0
              && ! (hasSelection() && getSelectedRows().contains (row) && getSelectedTracks().contains (track)))
         {
             clearSelection();
@@ -1745,7 +1749,9 @@ void PatternEditor::mouseDown (const juce::MouseEvent& e)
         return;
     }
 
-    if (engine.isPlaying() || ! rowValid || track < 0)
+    // Clicks & drags work while playing too. In plain play the cursor row rides the play
+    // position, so a click there only picks the track / column; in rec mode it moves the cursor.
+    if (! rowValid || track < 0)
         return;
 
     if (e.mods.isShiftDown())
@@ -1811,12 +1817,6 @@ void PatternEditor::mouseDrag (const juce::MouseEvent& e)
 {
     if (! e.mods.isLeftButtonDown() || dragStartRow < 0)
         return;
-
-    if (engine.isPlaying())
-    {
-        dragStartRow = -1;
-        return;
-    }
 
     lastDragPos = e.getPosition();
 

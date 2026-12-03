@@ -179,7 +179,7 @@ if (LT_ENABLE_CMAJOR AND EXISTS "${CMAJOR_DIR}/include/cmajor/helpers/cmaj_JUCEP
         if (EXISTS "${LT_CMAJOR_VIEWS_DIR}")
             add_custom_target(LondonTrackerCmajorViews ALL
                 COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_BUNDLE_CONTENT_DIR:LondonTracker>/Resources/CmajorViews"
-                COMMAND rsync -a --delete --exclude .DS_Store "${LT_CMAJOR_VIEWS_DIR}/"
+                COMMAND rsync -a --delete --exclude .DS_Store --exclude "*.md" --exclude preview.html "${LT_CMAJOR_VIEWS_DIR}/"
                         "$<TARGET_BUNDLE_CONTENT_DIR:LondonTracker>/Resources/CmajorViews/"
                 COMMENT "Syncing Cmajor patch views"
                 VERBATIM)
