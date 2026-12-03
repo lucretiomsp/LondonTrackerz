@@ -1,8 +1,8 @@
 #!/bin/bash
-# Sign LondonTracker.app with Developer ID + hardened runtime, notarize, staple.
+# Sign "Soft Computing Tracker.app" with Developer ID + hardened runtime, notarize, staple.
 #
 # One-time setup of notarization credentials (stored in the login keychain):
-#   xcrun notarytool store-credentials LondonTrackerNotary \
+#   xcrun notarytool store-credentials SoftComputingTrackerNotary \
 #       --apple-id <your-apple-id> --team-id 942QZZDHJ8 \
 #       --password <app-specific-password from appleid.apple.com>
 #
@@ -14,9 +14,14 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 IDENTITY="${SIGN_IDENTITY:-Developer ID Application: Domenico Cipriani (942QZZDHJ8)}"
-PROFILE="${NOTARY_PROFILE:-LondonTrackerNotary}"
-APP="${APP:-build/LondonTracker_artefacts/Release/LondonTracker.app}"
-ENT="Packaging/LondonTracker.entitlements"
+PROFILE="${NOTARY_PROFILE:-SoftComputingTrackerNotary}"
+# Credentials stored before the rename (profile "LondonTrackerNotary") still work
+if [ -z "${NOTARY_PROFILE:-}" ] && ! xcrun notarytool history --keychain-profile "$PROFILE" >/dev/null 2>&1 \
+   && xcrun notarytool history --keychain-profile LondonTrackerNotary >/dev/null 2>&1; then
+    PROFILE=LondonTrackerNotary
+fi
+APP="${APP:-build/SoftComputingTracker_artefacts/Release/Soft Computing Tracker.app}"
+ENT="Packaging/SoftComputingTracker.entitlements"
 DIST="dist"
 
 [ -d "$APP" ] || { echo "App not found: $APP (build Release first)"; exit 1; }
@@ -38,7 +43,7 @@ if [ "${1:-}" = "--sign-only" ]; then
 fi
 
 mkdir -p "$DIST"
-ZIP="$DIST/LondonTracker-$VERSION-notarize.zip"
+ZIP="$DIST/SoftComputingTracker-$VERSION-notarize.zip"
 rm -f "$ZIP"
 ditto -c -k --keepParent "$APP" "$ZIP"
 
@@ -59,7 +64,7 @@ xcrun stapler validate "$APP"
 spctl --assess --type execute --verbose=4 "$APP"
 
 # Final distributable zip (with stapled ticket)
-OUT="$DIST/LondonTracker-$VERSION-macOS.zip"
+OUT="$DIST/SoftComputingTracker-$VERSION-macOS.zip"
 rm -f "$OUT" "$ZIP"
 ditto -c -k --keepParent "$APP" "$OUT"
 echo "==> Done: $OUT"

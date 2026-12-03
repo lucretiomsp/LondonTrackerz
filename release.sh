@@ -1,6 +1,6 @@
 #!/bin/bash
 # One-shot release: build Release -> codesign (Developer ID, hardened runtime)
-# -> notarize with Apple -> staple -> dist/LondonTracker-<version>-macOS.zip
+# -> notarize with Apple -> staple -> dist/SoftComputingTracker-<version>-macOS.zip
 #
 #   ./release.sh              full build + sign + notarize
 #   ./release.sh --sign-only  build + sign, skip notarization
@@ -9,13 +9,18 @@
 # The first run asks for your Apple ID and an app-specific password
 # (create one at https://account.apple.com -> Sign-In and Security ->
 # App-Specific Passwords) and stores them in the login keychain as the
-# profile "LondonTrackerNotary". Later runs need no input.
+# profile "SoftComputingTrackerNotary" (an existing "LondonTrackerNotary" profile
+# from before the rename is reused). Later runs need no input.
 set -euo pipefail
 
 cd "$(dirname "$0")"
 export PATH=/opt/homebrew/bin:$PATH
 
-PROFILE="${NOTARY_PROFILE:-LondonTrackerNotary}"
+PROFILE="${NOTARY_PROFILE:-SoftComputingTrackerNotary}"
+if [ -z "${NOTARY_PROFILE:-}" ] && ! xcrun notarytool history --keychain-profile "$PROFILE" >/dev/null 2>&1 \
+   && xcrun notarytool history --keychain-profile LondonTrackerNotary >/dev/null 2>&1; then
+    PROFILE=LondonTrackerNotary
+fi
 TEAM_ID="942QZZDHJ8"
 
 BUILD=1

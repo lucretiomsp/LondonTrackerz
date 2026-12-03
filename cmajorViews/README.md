@@ -1,6 +1,6 @@
 # Modifying the Cmajor generic view
 
-`generic-patch-view.js` is the GUI LondonTracker shows for every Cmajor patch that has **no GUI of
+`generic-patch-view.js` is the GUI Soft Computing Tracker shows for every Cmajor patch that has **no GUI of
 its own** (no `"view"` in its `.cmajorpatch` manifest). It replaces Cmajor's built-in generic view.
 Patches with their own GUI (e.g. TX81Z, Pro54) are not affected.
 
@@ -29,14 +29,14 @@ sizes.
 export PATH=/opt/homebrew/bin:$PATH; cmake --build build -j10
 ```
 
-Every build rsyncs `cmajorViews/` into `LondonTracker.app/Contents/Resources/CmajorViews/`
-(target `LondonTrackerCmajorViews`; `*.md` and `preview.html` are excluded). Then load a
+Every build rsyncs `cmajorViews/` into `Soft Computing Tracker.app/Contents/Resources/CmajorViews/`
+(target `SoftComputingTrackerCmajorViews`; `*.md` and `preview.html` are excluded). Then load a
 GUI-less Cmajor patch (e.g. bundled *StereoDelay*) as instrument/FX and open its window.
 
 ### Check nothing broke
 
 ```sh
-build/LondonTracker_artefacts/Release/LondonTracker.app/Contents/MacOS/LondonTracker --cmajorviewtest /tmp/cv.txt
+build/SoftComputingTracker_artefacts/Release/Soft\ Computing\ Tracker.app/Contents/MacOS/Soft\ Computing\ Tracker --cmajorviewtest /tmp/cv.txt
 ```
 
 It checks the file is bundled and served in place of Cmajor's. **Keep the string
@@ -376,14 +376,14 @@ else                              control = this.createBar (param);
 To give one patch its own look while reusing all of this:
 
 1. Export the class at the bottom of `generic-patch-view.js`:
-   `export { LondonTrackerGenericView, Parameter };`
+   `export { SoftComputingTrackerGenericView, Parameter };`
 2. In the patch folder, add `myView.js` and declare it in the manifest:
    `"view": { "src": "myView.js", "width": 600, "height": 400, "resizable": true }`
 
 ```js
-import { LondonTrackerGenericView } from "/cmaj_api/cmaj-generic-patch-view.js";
+import { SoftComputingTrackerGenericView } from "/cmaj_api/cmaj-generic-patch-view.js";
 
-class MyView extends LondonTrackerGenericView
+class MyView extends SoftComputingTrackerGenericView
 {
     getHTML()
     {
@@ -406,7 +406,7 @@ export default function createPatchView (patchConnection) { return new MyView (p
 
 Overriding `getHTML()` (styles), `createRow()` / `createBar()` (controls) and
 `Parameter.prototype.format` (numbers) covers most changes. Not yet verified in the app: whether
-the `/cmaj_api/cmaj-generic-patch-view.js` import gets LondonTracker's file for a patch that has its
+the `/cmaj_api/cmaj-generic-patch-view.js` import gets Soft Computing Tracker's file for a patch that has its
 own view. Check with the browser dev tools / `--cmajorviewtest`.
 
 Smaller changes don't need a separate view at all: use annotations (§7).

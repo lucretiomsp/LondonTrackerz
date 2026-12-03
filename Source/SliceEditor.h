@@ -11,6 +11,7 @@ namespace lt
     Double-click: add a slice (or delete the line under the mouse).
     Drag a line: move it.  Click anywhere: play from that point while the button is held.
     Drag the S / E markers: start / end points (only that part plays); double-click one: reset it.
+    A thin white playhead follows every note the sampler is playing (pattern, keys or click).
     Mouse wheel: zoom around the pointer.  Horizontal wheel / trackpad: scroll.
 */
 class SliceWaveform  : public juce::Component,
@@ -64,6 +65,16 @@ private:
     int clickMarkerSample = -1;
     float clickMarkerAlpha = 0.0f;
     void timerCallback() override;
+
+    // Playheads: a thin line per sounding sampler voice (pattern, keyboard or click), polled by the timer
+    std::vector<int> playheadSamples;
+    void updatePlayheads();
+
+public:
+    /** Polls the sampler right away (tests); the timer does it ~40 times a second. */
+    const std::vector<int>& refreshPlayheads()      { updatePlayheads(); return playheadSamples; }
+
+private:
 
     // Visible range in samples
     double viewStart = 0.0, viewLength = 1.0;

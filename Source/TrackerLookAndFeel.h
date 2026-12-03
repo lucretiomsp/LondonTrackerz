@@ -80,6 +80,32 @@ inline void drawPanel (juce::Graphics& g, juce::Rectangle<int> r)
 }
 
 //==============================================================================
+inline constexpr const char* appDisplayName = "SOFT COMPUTING TRACKER";
+
+/** The Soft Computing logo (assets/SoftComputing-logo-640.png, embedded as binary data). */
+inline juce::Image getSoftComputingLogo()
+{
+    return juce::ImageCache::getFromMemory (BinaryData::SoftComputinglogo640_png, BinaryData::SoftComputinglogo640_pngSize);
+}
+
+/** The logo fitted (aspect kept) into r. */
+inline void drawSoftComputingLogo (juce::Graphics& g, juce::Rectangle<int> r)
+{
+    const juce::Graphics::ScopedSaveState state (g);
+    g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
+    g.drawImage (getSoftComputingLogo(), r.toFloat(), juce::RectanglePlacement::centred);
+}
+
+/** The logo in a small black sunken well, as used in the title strip. */
+inline void drawLogoBadge (juce::Graphics& g, juce::Rectangle<int> r)
+{
+    g.setColour (Palette::patternBg);
+    g.fillRect (r);
+    drawAmigaBevel (g, r, true, 1);
+    drawSoftComputingLogo (g, r.reduced (2, 1));
+}
+
+//==============================================================================
 class TrackerLookAndFeel  : public juce::LookAndFeel_V4
 {
 public:

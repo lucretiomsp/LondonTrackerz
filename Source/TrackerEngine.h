@@ -138,6 +138,19 @@ public:
     void auditionFrom (int channel, int startSample);
     void stopAuditionFrom (int channel);
 
+    /** Where the channel's sampler voices are in the sample right now (slice screen playheads):
+        pattern, keyboard and click-preview notes alike. Empty when silent or not in sampler mode. */
+    std::vector<int> getPlayPositions (int channel) const
+    {
+        std::vector<int> positions;
+        const auto& c = channels[(size_t) channel];
+
+        if (c.mode == Mode::sampler)
+            c.slicer->getPlayPositions (positions);
+
+        return positions;
+    }
+
     /** Plays a note immediately through the channel's MIDI 2.0 path (velocity 0..127). */
     void auditionNoteOn (int channel, int note, uint8_t velocity);
     void auditionNoteOff (int channel, int note);

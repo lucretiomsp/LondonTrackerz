@@ -11,7 +11,7 @@ namespace
 
     // Clipboard: a header line, then one line per row with one packed step (16 hex digits)
     // per track, separated by spaces. Version 1 (single column) pastes fine too.
-    const juce::String clipboardHeaderPrefix = "LONDONTRACKER-STEPS";
+    const juce::String clipboardHeaderPrefix = "SOFTCOMPUTINGTRACKER-STEPS";
 }
 
 //==============================================================================
@@ -63,6 +63,14 @@ PatternEditor::~PatternEditor()
 void PatternEditor::setOctave (int o)
 {
     octave = juce::jlimit (0, 8, o);
+}
+
+juce::String PatternEditor::describeScale() const
+{
+    if (scaleIndex == Scales::chromatic)
+        return "OFF";
+
+    return juce::String (Scales::rootName (scaleRoot)) + " " + juce::String (Scales::get (scaleIndex).name).toUpperCase();
 }
 
 void PatternEditor::setEditMode (bool shouldEdit)
@@ -821,7 +829,7 @@ void PatternEditor::enterNote (int note, int keyCode, bool writeToPattern)
         return;
     }
 
-    note = juce::jlimit (0, 127, note);
+    note = quantiseToScale (note);   // scale lock (chromatic: unchanged)
     auditionSlice = -1;
 
     // Audition through the track's MIDI 2.0 path (skip auto-repeats of a held key)
@@ -939,8 +947,11 @@ void PatternEditor::midiNoteOn (int note, int velocity, bool writeToPattern)
     }
     else
     {
-        engine.auditionNoteOn (cursorTrack, note, vel);
-        s.note = note;
+        // Scale lock: the key stays the played note (for its note off), the sound / pattern get the scale note
+        const int scaled = quantiseToScale (note);
+        engine.auditionNoteOn (cursorTrack, scaled, vel);
+        held.sounding = scaled;
+        s.note = (uint8_t) scaled;
     }
 
     heldMidiNotes.push_back (held);
@@ -962,10 +973,17 @@ void PatternEditor::midiNoteOff (int note)
     {
         if (it->key == note)
         {
-            if (it->slice)  engine.auditionSlice (it->track, 0, false);
-            else            engine.auditionNoteOff (it->track, it->sounding);
-
+            const auto released = *it;
             it = heldMidiNotes.erase (it);
+
+            // With the scale lock two keys can sound the same note: keep it while the other is held
+            const bool stillHeld = std::any_of (heldMidiNotes.begin(), heldMidiNotes.end(), [&] (const HeldMidiNote& h)
+            {
+                return ! h.slice && ! released.slice && h.track == released.track && h.sounding == released.sounding;
+            });
+
+            if (released.slice)  engine.auditionSlice (released.track, 0, false);
+            else if (! stillHeld) engine.auditionNoteOff (released.track, released.sounding);
         }
         else
         {

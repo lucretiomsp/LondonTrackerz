@@ -3,13 +3,16 @@
 namespace lt
 {
 
-const char* SlicerSamplerPlugin::xmlTypeName = "londonTrackerSlicer";
+const char* SlicerSamplerPlugin::xmlTypeName = "softComputingTrackerSlicer";
 
 SlicerSamplerPlugin::SlicerSamplerPlugin (te::PluginCreationInfo info)
     : te::Plugin (info)
 {
     slices.reserve (maxSlices);
     slices.push_back (0);
+
+    for (auto& p : playPositions)
+        p.store (-1);
 }
 
 SlicerSamplerPlugin::~SlicerSamplerPlugin()
@@ -109,6 +112,16 @@ void SlicerSamplerPlugin::applyToBuffer (const te::PluginRenderContext& fc)
         render (dest, start + done, num - done);
 
     crush (dest, start, num);
+    publishPlayPositions();
+}
+
+void SlicerSamplerPlugin::publishPlayPositions()
+{
+    for (size_t i = 0; i < voices.size(); ++i)
+    {
+        const auto& v = voices[i];
+        playPositions[i].store (v.active && v.releaseLeft != 0 ? (int) v.pos : -1, std::memory_order_relaxed);
+    }
 }
 
 void SlicerSamplerPlugin::crush (juce::AudioBuffer<float>& dest, int startSample, int numSamples)
@@ -257,6 +270,8 @@ void SlicerSamplerPlugin::killAllVoices()
 {
     for (auto& v : voices)
         v.active = false;
+
+    publishPlayPositions();
 }
 
 void SlicerSamplerPlugin::render (juce::AudioBuffer<float>& dest, int startSample, int numSamples)

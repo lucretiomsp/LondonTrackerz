@@ -4,7 +4,10 @@
 namespace lt::ProjectFile
 {
 
-const juce::Identifier rootType   { "LondonTrackerProject" };
+const juce::Identifier rootType   { "SoftComputingTrackerProject" };
+const juce::Identifier legacyRootType { "LondonTrackerProject" };   // projects saved before the rename
+
+static bool isProjectTree (const juce::ValueTree& t)    { return t.hasType (rootType) || t.hasType (legacyRootType); }
 const juce::Identifier editorType { "Editor" };
 
 namespace
@@ -547,14 +550,14 @@ LoadResult restoreState (TrackerEngine& engine, const juce::ValueTree& root)
 {
     LoadResult result;
 
-    if (! root.hasType (rootType))
+    if (! isProjectTree (root))
     {
-        result.error = "Not a LondonTracker project";
+        result.error = "Not a Soft Computing Tracker project";
         return result;
     }
 
     if ((int) root[ids::version] > currentVersion)
-        result.warnings.add ("Saved by a newer LondonTracker (format " + root[ids::version].toString()
+        result.warnings.add ("Saved by a newer Soft Computing Tracker (format " + root[ids::version].toString()
                                + ") - some settings may not load");
 
     engine.resetToDefaults();
@@ -751,8 +754,8 @@ juce::String readFile (const juce::File& file, juce::ValueTree& result)
 
     result = juce::ValueTree::fromXml (*xml);
 
-    if (! result.hasType (rootType))
-        return "Not a LondonTracker project: " + file.getFileName();
+    if (! isProjectTree (result))
+        return "Not a Soft Computing Tracker project: " + file.getFileName();
 
     return {};
 }

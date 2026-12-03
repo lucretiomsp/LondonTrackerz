@@ -222,7 +222,7 @@ public:
     //==============================================================================
     /** Whole-pattern clipboard text: a header line with the length, then one line per row
         with one packed step (16 hex digits) per track, separated by spaces. */
-    static inline const juce::String clipboardHeaderPrefix = "LONDONTRACKER-PATTERN";
+    static inline const juce::String clipboardHeaderPrefix = "SOFTCOMPUTINGTRACKER-PATTERN";
 
     juce::String toClipboardText() const
     {

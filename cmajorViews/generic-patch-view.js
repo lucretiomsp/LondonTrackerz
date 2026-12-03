@@ -1,5 +1,5 @@
 //
-//  LondonTracker's generic Cmajor patch view
+//  Soft Computing Tracker's generic Cmajor patch view
 //  ------------------------------------------
 //  Shown for every Cmajor patch that has no GUI of its own (no "view" in its manifest), in place
 //  of Cmajor's built-in generic view (cmaj_api/cmaj-generic-patch-view.js). The app serves this
@@ -114,7 +114,7 @@ class Parameter
 }
 
 //==============================================================================
-class LondonTrackerGenericView extends HTMLElement
+class SoftComputingTrackerGenericView extends HTMLElement
 {
     constructor (patchConnection)
     {
@@ -269,7 +269,7 @@ class LondonTrackerGenericView extends HTMLElement
     showIdle()
     {
         const manifest = this.status?.manifest ?? {};
-        this.displayName.textContent = String (manifest.manufacturer ?? "").toUpperCase();
+        this.displayName.textContent = "MADE WITH PHARO AND CMAJOR";
         this.displayValue.textContent = manifest.version ? "V" + manifest.version : "";
         this.displayValue.classList.add ("idle");
     }
@@ -970,11 +970,11 @@ class LondonTrackerGenericView extends HTMLElement
 }
 
 if (! window.customElements.get ("lt-generic-patch-view"))
-    window.customElements.define ("lt-generic-patch-view", LondonTrackerGenericView);
+    window.customElements.define ("lt-generic-patch-view", SoftComputingTrackerGenericView);
 
 //==============================================================================
 /** Cmajor's patch-view loader calls this to create the view. */
 export default function createPatchView (patchConnection)
 {
-    return new LondonTrackerGenericView (patchConnection);
+    return new SoftComputingTrackerGenericView (patchConnection);
 }

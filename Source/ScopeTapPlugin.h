@@ -26,8 +26,8 @@ public:
     ScopeTapPlugin (te::PluginCreationInfo info) : te::Plugin (info) {}
     ~ScopeTapPlugin() override                               { notifyListenersOfDeletion(); }
 
-    static const char* getPluginName()                       { return "LondonTracker Scope"; }
-    static inline const char* xmlTypeName = "londonTrackerScope";
+    static const char* getPluginName()                       { return "Soft Computing Tracker Scope"; }
+    static inline const char* xmlTypeName = "softComputingTrackerScope";
 
     //==============================================================================
     /** Message thread: copies the latest `n` samples (n <= ringSize - 64), oldest first. */

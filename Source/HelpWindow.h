@@ -23,7 +23,7 @@ inline std::vector<HelpPage> getHelpPages()
 
     //==========================================================================
     pages.push_back ({ "START",
-        "LONDONTRACKER\n"
+        "SOFT COMPUTING TRACKER\n"
         "\n"
         "A ProTracker-style pattern sequencer. 8 tracks, each one plays its own sample (sampler\n"
         "with slices), a VST3 / AU / Cmajor instrument, or an external synth over MIDI.\n"
@@ -86,6 +86,10 @@ inline std::vector<HelpPage> getHelpPages()
         "  1  `  \\            note off (===)\n"
         "  Z / X  (F1 / F2)   octave down / up\n"
         "  C / V              default velocity down / up by 20\n"
+        "  SCALE button       scale lock: root + scale (modes, pentatonics, blues, bebop,\n"
+        "                     Japanese, Chinese, Arabic, Java/Bali...). Typed and MIDI IN\n"
+        "                     notes outside it go to the nearest scale note (tie: lower).\n"
+        "                     Chromatic = off. Not applied to slice keys tracks\n"
         "\n"
         "VELOCITY / FX INDEX / FX VALUE COLUMNS\n"
         "  0-9 A-F            hex digits (00-7F)\n"
@@ -214,7 +218,8 @@ inline std::vector<HelpPage> getHelpPages()
         "  Note entry         MIDI keyboard: all inputs (default), one device or none.\n"
         "                     Notes play on the current track as played (no octave\n"
         "                     offset, chords sound) and, in EDIT, are written at the\n"
-        "                     cursor with the played velocity (or the VELOCITY box)\n"
+        "                     cursor with the played velocity (or the VELOCITY box);\n"
+        "                     with a SCALE set, wrong keys snap to the nearest scale note\n"
         "  Slice keys tracks  C-3 = slice 00\n"
         "  Controllers        CCs from it turn mapped plugin knobs (see MIDI LEARN)\n"
         "                     The selection is remembered between runs\n";
@@ -252,6 +257,8 @@ inline std::vector<HelpPage> getHelpPages()
         "  Double-click       add a slice;  on a line: delete it\n"
         "  S / E markers      drag: start / end point - only that part plays (slices are\n"
         "                     clipped to it, AUTO SLICE works inside it);  double-click: reset\n"
+        "  White line         playhead: follows every note the sampler is playing - from\n"
+        "                     the pattern, the keyboard or a click (one line per voice)\n"
         "\n"
         "VIEW\n"
         "  Wheel              zoom around the pointer;  sideways: scroll\n"
@@ -318,11 +325,13 @@ public:
 
     HelpText()      { setSize (defaultWidth, margin * 2); }
 
-    void setText (const juce::String& text)
+    /** withLogo: the Soft Computing logo as a banner above the text (the START page). */
+    void setText (const juce::String& text, bool withLogo = false)
     {
         lines.clear();
         lines.addLines (text);
-        setSize (getWidth(), margin * 2 + lines.size() * lineHeight);
+        top = margin + (withLogo ? logoBannerHeight : 0);
+        setSize (getWidth(), top + margin + lines.size() * lineHeight);
         repaint();
     }
 
@@ -334,9 +343,12 @@ public:
         const auto headingFont = trackerFont (13.0f, true);
         const auto clip = g.getClipBounds();
 
+        if (top > margin)
+            drawSoftComputingLogo (g, { margin, margin, getWidth() - margin * 2, logoBannerHeight - margin });
+
         for (int i = 0; i < lines.size(); ++i)
         {
-            const juce::Rectangle<int> r (margin, margin + i * lineHeight, getWidth() - margin * 2, lineHeight);
+            const juce::Rectangle<int> r (margin, top + i * lineHeight, getWidth() - margin * 2, lineHeight);
 
             if (! r.intersects (clip))
                 continue;
@@ -358,7 +370,9 @@ public:
 
 private:
     static constexpr int margin = 10;
+    static constexpr int logoBannerHeight = 200;
     juce::StringArray lines;
+    int top = margin;
 };
 
 //==============================================================================
@@ -404,7 +418,7 @@ public:
             scrollPositions[(size_t) current] = viewport.getViewPositionY();
 
         current = index;
-        text.setText (pages[(size_t) index].text);
+        text.setText (pages[(size_t) index].text, index == 0);
 
         for (int i = 0; i < tabs.size(); ++i)
             tabs[i]->setToggleState (i == index, juce::dontSendNotification);
@@ -479,7 +493,7 @@ class HelpWindow  : public juce::DocumentWindow
 {
 public:
     HelpWindow()
-        : juce::DocumentWindow ("LondonTracker Help", Palette::panel, juce::DocumentWindow::closeButton)
+        : juce::DocumentWindow ("Soft Computing Tracker Help", Palette::panel, juce::DocumentWindow::closeButton)
     {
         setContentNonOwned (&content, true);
         setUsingNativeTitleBar (true);

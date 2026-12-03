@@ -3,6 +3,7 @@
 #include "TrackerEngine.h"
 #include "TrackerLookAndFeel.h"
 #include "FillPrompt.h"
+#include "Scales.h"
 #include <deque>
 
 namespace lt
@@ -69,6 +70,14 @@ public:
     /** Write the played velocity (true, default) or the VELOCITY box value. */
     bool isUsingMidiVelocity() const noexcept       { return useMidiVelocity; }
     void setUsingMidiVelocity (bool b) noexcept     { useMidiVelocity = b; }
+
+    /** Scale lock (Scales.h): typed and MIDI IN notes outside the scale are forced to the
+        nearest scale note (ties: the lower one). Chromatic = off. Slice keys tracks are not affected. */
+    int getScale() const noexcept                   { return scaleIndex; }
+    int getScaleRoot() const noexcept               { return scaleRoot; }
+    void setScale (int index, int root)             { scaleIndex = juce::jlimit (0, Scales::numScales() - 1, index); scaleRoot = ((root % 12) + 12) % 12; }
+    int quantiseToScale (int note) const            { return Scales::quantise (note, scaleIndex, scaleRoot); }
+    juce::String describeScale() const;             ///< "OFF" or e.g. "D DORIAN"
 
     //==============================================================================
     /** Undo / redo of pattern edits (Cmd+Z / Cmd+Shift+Z), maxUndoLevels deep. Each step
@@ -169,6 +178,7 @@ private:
     struct HeldMidiNote { int key, track, sounding; bool slice; };
     std::vector<HeldMidiNote> heldMidiNotes;
     bool useMidiVelocity = true;
+    int scaleIndex = Scales::chromatic, scaleRoot = 0;
 
     // Selection: a block of whole steps (rows x tracks), inclusive. anchorRow < 0 = none.
     int anchorRow = -1, anchorTrack = 0, endRow = -1, endTrack = 0;

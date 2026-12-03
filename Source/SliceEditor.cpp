@@ -13,7 +13,9 @@ namespace
     const juce::Colour clickMarker  { 0xff4488ff };
     const juce::Colour rangeMarker  { 0xff55ddff };
     const juce::Colour outsideShade { 0xa0000000 };   // dims what's outside the start / end points
-    constexpr float clickMarkerFadePerTick = 1.0f / 12.0f;   // ~400 ms at 30 Hz
+    const juce::Colour playhead     { 0xe0ffffff };
+    constexpr int timerHz = 40;                              // playhead polling + marker fade
+    constexpr float clickMarkerFadePerTick = 1.0f / 16.0f;   // ~400 ms at 40 Hz
 }
 
 //==============================================================================
@@ -23,6 +25,7 @@ SliceWaveform::SliceWaveform (TrackerEngine& e) : engine (e)
     setOpaque (true);
     lastBuffer = engine.getSampleBuffer (channel).get();
     viewLength = juce::jmax (1, getLength());
+    startTimerHz (timerHz);
 }
 
 void SliceWaveform::setChannel (int newChannel)
@@ -37,7 +40,7 @@ void SliceWaveform::setChannel (int newChannel)
     hoverSlice = draggingSlice = auditioningSlice = clickMarkerSample = -1;
     hoverMarker = draggingMarker = Marker::none;
     clickMarkerAlpha = 0.0f;
-    stopTimer();
+    playheadSamples.clear();
     lastBuffer = engine.getSampleBuffer (channel).get();
     zoomAll();
 }
@@ -314,6 +317,13 @@ void SliceWaveform::paint (juce::Graphics& g)
         }
     }
 
+    // Playheads: one thin line per sounding voice
+    g.setColour (playhead);
+
+    for (auto s : playheadSamples)
+        if (const int x = sampleToX (s); x >= r.getX() && x < r.getRight())
+            g.fillRect (x, r.getY(), 1, r.getHeight());
+
     // Start / end points: dim what never plays, S / E flags at the bottom
     if (len > 0)
     {
@@ -398,7 +408,6 @@ void SliceWaveform::mouseDown (const juce::MouseEvent& e)
         auditioningSlice = findSliceAt (e.x);
         clickMarkerSample = juce::jlimit (0, getLength() - 1, xToSample (e.x));
         clickMarkerAlpha = 1.0f;
-        stopTimer();
         engine.auditionFrom (channel, clickMarkerSample);   // play from the click
         repaint();
     }
@@ -438,8 +447,7 @@ void SliceWaveform::mouseUp (const juce::MouseEvent&)
     if (auditioningSlice >= 0)
     {
         engine.stopAuditionFrom (channel);
-        auditioningSlice = -1;
-        startTimerHz (30);   // fade the click marker out
+        auditioningSlice = -1;   // the timer fades the click marker out
         repaint();
     }
 
@@ -454,16 +462,42 @@ void SliceWaveform::mouseUp (const juce::MouseEvent&)
 
 void SliceWaveform::timerCallback()
 {
-    clickMarkerAlpha -= clickMarkerFadePerTick;
+    if (! isShowing())
+        return;
 
-    if (clickMarkerAlpha <= 0.0f)
+    // Click marker: solid while the button is held, then fades out
+    if (clickMarkerSample >= 0 && auditioningSlice < 0)
     {
-        clickMarkerAlpha = 0.0f;
-        clickMarkerSample = -1;
-        stopTimer();
+        clickMarkerAlpha -= clickMarkerFadePerTick;
+
+        if (clickMarkerAlpha <= 0.0f)
+        {
+            clickMarkerAlpha = 0.0f;
+            clickMarkerSample = -1;
+        }
+
+        repaint();
     }
 
-    repaint();
+    updatePlayheads();
+}
+
+void SliceWaveform::updatePlayheads()
+{
+    auto positions = engine.getPlayPositions (channel);
+    std::sort (positions.begin(), positions.end());
+
+    if (positions == playheadSamples)
+        return;
+
+    // Repaint only the thin columns the lines leave and enter
+    const auto r = getWaveArea();
+    auto dirty = [this, &r] (int sample) { repaint (sampleToX (sample) - 1, r.getY(), 3, r.getHeight()); };
+
+    for (auto s : playheadSamples)  dirty (s);
+    for (auto s : positions)        dirty (s);
+
+    playheadSamples = std::move (positions);
 }
 
 void SliceWaveform::mouseDoubleClick (const juce::MouseEvent& e)

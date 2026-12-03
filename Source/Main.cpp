@@ -2,7 +2,7 @@
 #include "SelfTests.h"
 
 //==============================================================================
-class LondonTrackerApplication  : public juce::JUCEApplication
+class SoftComputingTrackerApplication  : public juce::JUCEApplication
 {
 public:
     const juce::String getApplicationName() override       { return ProjectInfo::projectName; }
@@ -16,9 +16,9 @@ public:
                 || cl.contains ("--plugintest") || cl.contains ("--fxtest") || cl.contains ("--projecttest")
                 || cl.contains ("--cctest") || cl.contains ("--mutesolotest") || cl.contains ("--rangetest")
                 || cl.contains ("--scopetest") || cl.contains ("--projectload") || cl.contains ("--undotest") || cl.contains ("--transposetest")
-                || cl.contains ("--duplicatetest") || cl.contains ("--cmajorviewtest")
+                || cl.contains ("--duplicatetest") || cl.contains ("--cmajorviewtest") || cl.contains ("--scaletest")
                 || cl.contains ("--filltest") || cl.contains ("--mixertest") || cl.contains ("--monotest")
-                || cl.contains ("--melodictest");
+                || cl.contains ("--melodictest") || cl.contains ("--playheadtest");
     }
 
     static bool isPluginScanProcess (const juce::String& commandLine)
@@ -26,18 +26,34 @@ public:
         return commandLine.contains ("PluginScan");   // = PluginScanHelpers::commandLineUID (private to Tracktion)
     }
 
+    /** The app used to be called LondonTracker: on the first run under the new name, carry over its
+        settings (audio device, plugin list, MIDI input) from Tracktion's old prefs folder. */
+    static void migrateSettingsFromOldName()
+    {
+        const auto appData = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory);
+        const auto oldSettings = appData.getChildFile ("LondonTracker").getChildFile ("Settings.xml");
+        const auto newSettings = appData.getChildFile (ProjectInfo::projectName).getChildFile ("Settings.xml");
+
+        if (oldSettings.existsAsFile() && ! newSettings.exists())
+        {
+            newSettings.getParentDirectory().createDirectory();
+            oldSettings.copyFileTo (newSettings);
+        }
+    }
+
     void initialise (const juce::String& commandLine) override
     {
         if (isPluginScanProcess (commandLine) && te::PluginManager::startChildProcessPluginScan (commandLine))
             return;
 
+        migrateSettingsFromOldName();
         trackerEngine = std::make_unique<lt::TrackerEngine>();
 
         if (runSelfTest (juce::StringArray::fromTokens (commandLine, true)))
             return;
 
         mainWindow = std::make_unique<MainWindow> (getApplicationName(), *trackerEngine);
-        openProjectsIn (commandLine);   // LondonTracker song.ltproj
+        openProjectsIn (commandLine);   // "Soft Computing Tracker" song.ltproj
     }
 
     /** macOS sends documents opened from the Finder (double-click, dropped on the Dock icon) here too. */
@@ -333,6 +349,14 @@ private:
             return true;
         }
 
+        if (auto i = args.indexOf ("--scaletest"); i >= 0)
+        {
+            const bool ok = lt::selftest::runScaleTest (*trackerEngine, argFile (i));
+            setApplicationReturnValue (ok ? 0 : 1);
+            quit();
+            return true;
+        }
+
         if (auto i = args.indexOf ("--transposetest"); i >= 0)
         {
             const bool ok = lt::selftest::runTransposeTest (*trackerEngine, argFile (i));
@@ -360,6 +384,14 @@ private:
         if (auto i = args.indexOf ("--rangetest"); i >= 0)
         {
             const bool ok = lt::selftest::runRangeTest (*trackerEngine, argFile (i));
+            setApplicationReturnValue (ok ? 0 : 1);
+            quit();
+            return true;
+        }
+
+        if (auto i = args.indexOf ("--playheadtest"); i >= 0)
+        {
+            const bool ok = lt::selftest::runPlayheadTest (*trackerEngine, argFile (i));
             setApplicationReturnValue (ok ? 0 : 1);
             quit();
             return true;
@@ -393,4 +425,4 @@ private:
     }
 };
 
-START_JUCE_APPLICATION (LondonTrackerApplication)
+START_JUCE_APPLICATION (SoftComputingTrackerApplication)

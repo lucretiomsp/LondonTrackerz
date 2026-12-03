@@ -3,7 +3,7 @@
 namespace lt
 {
 
-const char* TrackerSequencerPlugin::xmlTypeName = "londonTrackerSequencer";
+const char* TrackerSequencerPlugin::xmlTypeName = "softComputingTrackerSequencer";
 
 TrackerSequencerPlugin::TrackerSequencerPlugin (te::PluginCreationInfo info)
     : te::Plugin (info)

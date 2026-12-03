@@ -29,7 +29,7 @@ public:
     SlicerSamplerPlugin (te::PluginCreationInfo);
     ~SlicerSamplerPlugin() override;
 
-    static const char* getPluginName()      { return "LondonTracker Slicer"; }
+    static const char* getPluginName()      { return "Soft Computing Tracker Slicer"; }
     static const char* xmlTypeName;
 
     //==============================================================================
@@ -60,6 +60,16 @@ public:
 
     /** Any thread. Channel pitch bend range in semitones (default 2). */
     void setBendRange (int semitones)                        { bendRange.store (juce::jlimit (1, 48, semitones)); }
+
+    /** Any thread (the slice screen's playheads). Appends where each sounding voice (notes from
+        the pattern / keyboard and the click preview) is in the sample, in samples, as of the
+        last rendered block. Empty when nothing plays. */
+    void getPlayPositions (std::vector<int>& positions) const
+    {
+        for (auto& p : playPositions)
+            if (const int pos = p.load (std::memory_order_relaxed); pos >= 0)
+                positions.push_back (pos);
+    }
 
     //==============================================================================
     juce::String getName() const override                    { return getPluginName(); }
@@ -117,6 +127,10 @@ private:
     std::atomic<int> bendRange { 2 };
     double crushPhase = 1.0;                   // sample & hold rate reduction state
     float crushHeld[2] {};
+
+    // Voice positions published for the UI after each block (-1 = voice silent)
+    std::array<std::atomic<int>, numVoices> playPositions;
+    void publishPlayPositions();
 
     void crush (juce::AudioBuffer<float>&, int startSample, int numSamples);
 

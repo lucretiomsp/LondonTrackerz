@@ -82,7 +82,7 @@ private:
                      editButton { "EDIT" }, clearButton { "CLEAR" }, duplicateButton { "DUPLICATE" },
                      loadButton { "LOAD SAMPLE" }, sliceButton { "SLICE" }, audioButton { "AUDIO/MIDI" },
                      trackButton { "TRACK" }, instrumentButton { "INSTR" },
-                     fxButton { "FX" }, mixerButton { "MIXER" }, helpButton { "HELP" };
+                     fxButton { "FX" }, mixerButton { "MIXER" }, helpButton { "HELP" }, scaleButton { "SCALE OFF" };
 
     ValueBox bpmBox      { "BPM",      20, 999, 136, 1, 10 };
     ValueBox lengthBox   { "LENGTH",    1, Pattern::maxLength, Pattern::defaultLength, 1, 16 };
@@ -100,7 +100,7 @@ private:
     std::unique_ptr<HelpWindow> helpWindow;
     MidiInputHandler midiInput;   // after the editors: its callbacks use them
 
-    juce::Rectangle<int> titleArea, footerArea, versionArea;
+    juce::Rectangle<int> titleArea, footerArea, versionArea, logoArea, titleTextArea;
 
     juce::File projectFile;          // empty = never saved ("Untitled")
     juce::String savedFingerprint;   // project state (without audio data) at the last save / load / new
@@ -124,6 +124,7 @@ private:
     void browseForSample (int track);
     void showTrackMenu (int track);
     void showAudioSettings();   ///< AUDIO/MIDI dialog: MIDI OUT port, MIDI IN, audio device
+    void showScaleMenu();       ///< SCALE button: root + scale lock for typed / MIDI IN notes
     void showInstrumentMenu (int track);
     void addInstrumentItems (juce::PopupMenu&, int track);
     void loadInstrument (int track, const juce::PluginDescription&);

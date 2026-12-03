@@ -5,46 +5,48 @@
 
 /*  Headless self-tests, run from the command line:
 
-      LondonTracker --render <out.wav>      offline render of the demo pattern (all sampler tracks)
-      LondonTracker --snapshot <out.png>    UI image with the demo pattern
-      LondonTracker --helpsnapshot <out.png>  the help window's content
-      LondonTracker --slicetest <dir>       auto-slice accuracy + CC20 slice playback + slice screen PNG
-      LondonTracker --miditest <out.txt>    MIDI OUT end to end through a virtual CoreMIDI port (live playback)
-      LondonTracker --banktest <out.txt>    pattern banks: queued switches land at the pattern end (live playback) + <out.png>
-      LondonTracker --slicekeystest <out.png>  slice keys mode: typed keys -> C-3 + C14 xx
-      LondonTracker --midiintest <out.txt>  MIDI IN note entry through the IAC loopback
-      LondonTracker --plugintest <plugin.vst3> <out.wav>
+      <app>         --render <out.wav>      offline render of the demo pattern (all sampler tracks)
+      <app>         --snapshot <out.png>    UI image with the demo pattern
+      <app>         --helpsnapshot <out.png>  the help window's content
+      <app>         --slicetest <dir>       auto-slice accuracy + CC20 slice playback + slice screen PNG
+      <app>         --miditest <out.txt>    MIDI OUT end to end through a virtual CoreMIDI port (live playback)
+      <app>         --banktest <out.txt>    pattern banks: queued switches land at the pattern end (live playback) + <out.png>
+      <app>         --slicekeystest <out.png>  slice keys mode: typed keys -> C-3 + C14 xx
+      <app>         --midiintest <out.txt>  MIDI IN note entry through the IAC loopback
+      <app>         --plugintest <plugin.vst3> <out.wav>
                                             VST3/AU instrument on tracks 1-3, offline render, checks it isn't silent
-      LondonTracker --fxtest <instrument.vst3> <effect.vst3> <out.wav>
+      <app>         --fxtest <instrument.vst3> <effect.vst3> <out.wav>
                                             instrument + insert FX: chain order, and wet render differs from dry (FX bypassed)
-      LondonTracker --monotest <out.wav> [instrument]
+      <app>         --monotest <out.wav> [instrument]
                                             mono policy: a mono-output instrument (default: bundled TX81Z) renders centred
                                             (L == R, neither silent) and the mixer pan still places it
-      LondonTracker --projecttest <out.ltproj> [instrument.vst3 [effect.vst3]]
+      <app>         --projecttest <out.ltproj> [instrument.vst3 [effect.vst3]]
                                             .ltproj save -> reset -> load round trip: state, sample audio, plugin params, render
-      LondonTracker --projectload <in.ltproj> <out.wav>
+      <app>         --projectload <in.ltproj> <out.wav>
                                             loads an existing project: all plugins back, Cmajor patches found (e.g. bundled
                                             ones saved by an app copy elsewhere), render not silent
-      LondonTracker --cctest <instrument.vst3> <out.png>
+      <app>         --cctest <instrument.vst3> <out.png>
                                             MIDI CC -> plugin parameter mappings: pattern + MIDI IN, project round trip, plugin window
-      LondonTracker --mutesolotest <out.png>
+      <app>         --mutesolotest <out.png>
                                             track mute / solo: header M / S clicks, render honours solo, project round trip
-      LondonTracker --mixertest <out.png> [effect.vst3]
+      <app>         --mixertest <out.png> [effect.vst3]
                                             mixer: track / master faders and pan in the render, MIXER strip clicks + keys,
                                             optional effect on master FX 1, project round trip, mixer snapshot
-      LondonTracker --scopetest <out.png>   header scopes: a short render feeds the scope taps, then a UI snapshot;
+      <app>         --scopetest <out.png>   header scopes: a short render feeds the scope taps, then a UI snapshot;
                                             the playing tracks' scopes show a trace, the empty ones stay flat
-      LondonTracker --undotest <out.txt>    10-level undo / redo of pattern edits
-      LondonTracker --transposetest <out.txt>  Transpose...: semitone shift of the selection, clamped to 0..127, undo
-      LondonTracker --duplicatetest <out.txt>  DUPLICATE: pattern + copy of itself (32 -> 64, capped at 256), undo
-      LondonTracker --melodictest <out.txt> Y chance / I loop condition / J arpeggio / S slide / V vibrato: the MIDI
+      <app>         --undotest <out.txt>    10-level undo / redo of pattern edits
+      <app>         --transposetest <out.txt>  Transpose...: semitone shift of the selection, clamped to 0..127, undo
+      <app>         --duplicatetest <out.txt>  DUPLICATE: pattern + copy of itself (32 -> 64, capped at 256), undo
+      <app>         --melodictest <out.txt> Y chance / I loop condition / J arpeggio / S slide / V vibrato: the MIDI
                                             a stand-alone sequencer produces (offline), bend range per track
-      LondonTracker --midifxtest <out.txt>  J arpeggio / S slide / V vibrato on a MIDI OUT track, through the IAC
+      <app>         --midifxtest <out.txt>  J arpeggio / S slide / V vibrato on a MIDI OUT track, through the IAC
                                             loopback (live playback)
-      LondonTracker --filltest <out.txt>    Fill > Expression prompt: keeps the focus through the menu closing,
+      <app>         --filltest <out.txt>    Fill > Expression prompt: keeps the focus through the menu closing,
                                             typed "#(5 16) euclidean" fills a Euclidean rhythm (opens a window briefly)
-      LondonTracker --rangetest <out.png>
+      <app>         --rangetest <out.png>
                                             sample start / end points: clamping, renders, S / E marker drag, project round trip
+      <app>         --playheadtest <out.png> SLICE screen playheads: sampler voice positions after offline renders
+                                            (pattern notes, click preview), drawn on the waveform
 */
 
 namespace lt::selftest
@@ -487,6 +489,89 @@ inline bool runTransposeTest (TrackerEngine& engine, const juce::File& txt)
     check (p.getSnapshot() == before, "3 undos restore the original notes (" + notes (0) + ")");
 
     log << (ok ? "TRANSPOSE TEST PASSED" : "TRANSPOSE TEST FAILED") << "\n";
+    std::cout << log;
+    txt.replaceWithText (log);
+    return ok;
+}
+
+//==============================================================================
+/** Scale lock: Scales::quantise snaps to the nearest scale note (ties down, clamped 0..127);
+    typed keys and MIDI IN notes are written snapped; chromatic leaves them alone; slice keys
+    tracks are not affected; the scale is saved / restored with the editor state. */
+inline bool runScaleTest (TrackerEngine& engine, const juce::File& txt)
+{
+    engine.resetToDefaults();
+    MainComponent mc (engine);
+    auto& editor = mc.getPatternEditor();
+    auto& p = engine.getPattern();
+
+    juce::String log;
+    bool ok = true;
+
+    auto check = [&] (bool condition, const juce::String& what)
+    {
+        log << (condition ? "  ok      " : "  FAILED  ") << what << "\n";
+        ok = ok && condition;
+    };
+
+    // table sanity: ascending degrees from 0, below 12, unique names
+    bool tableOk = true;
+    for (int i = 0; i < Scales::numScales(); ++i)
+    {
+        const auto& s = Scales::get (i);
+        tableOk = tableOk && ! s.degrees.empty() && s.degrees.front() == 0 && Scales::indexOf (s.name) == i;
+        for (size_t d = 1; d < s.degrees.size(); ++d)
+            tableOk = tableOk && s.degrees[d] > s.degrees[d - 1] && s.degrees[d] < 12;
+    }
+    check (tableOk, juce::String (Scales::numScales()) + " scales: degrees ascending from 0, names unique");
+
+    const int major = Scales::indexOf ("Ionian (Major)"), hira = Scales::indexOf ("Hirajoshi"), dorian = Scales::indexOf ("Dorian");
+    check (major > 0 && hira > 0 && dorian > 0, "Ionian / Hirajoshi / Dorian found");
+    check (Scales::quantise (61, major, 0) == 60 && Scales::quantise (63, major, 0) == 62 && Scales::quantise (66, major, 0) == 65
+             && Scales::quantise (64, major, 0) == 64, "C major: C# -> C, D# -> D, F# -> F (ties down), E stays");
+    // C hirajoshi = C D Eb G Ab: E -> Eb, F -> G (G is 2 away, Eb 2 away: tie down -> Eb), F# -> G, B -> C
+    check (Scales::quantise (64, hira, 0) == 63 && Scales::quantise (65, hira, 0) == 63 && Scales::quantise (66, hira, 0) == 67
+             && Scales::quantise (71, hira, 0) == 72, "C hirajoshi: E -> Eb, F -> Eb, F# -> G, B -> C");
+    check (Scales::quantise (63, major, 2) == 62 && Scales::quantise (60, major, 2) == 59 && Scales::quantise (61, major, 2) == 61,
+           "D major: D# -> D, C -> B (ties down), C# stays");
+    check (Scales::quantise (200, Scales::chromatic, 0) == 127 && Scales::quantise (-5, major, 0) == 0
+             && Scales::quantise (127, major, 1) == 126, "clamped to 0..127");
+
+    // Typed keys (octave 3: A = C-3 = 60, W = C#3, E = D#3)
+    editor.setScale (major, 0);
+    editor.setEditMode (true);
+    editor.keyPressed (juce::KeyPress ('w', {}, 'w'));
+    editor.releaseNoteKey (true);
+    editor.keyPressed (juce::KeyPress ('e', {}, 'e'));
+    editor.releaseNoteKey (true);
+    check (p.getStep (0, 0).note == 60 && p.getStep (0, 1).note == 62, "C major, typed W (C#3) -> C-3, E (D#3) -> D-3 ("
+             + NoteNames::toString (p.getStep (0, 0)) + " " + NoteNames::toString (p.getStep (0, 1)) + ")");
+
+    // MIDI IN: snapped, written, and the note off of the played key releases it
+    editor.midiNoteOn (66, 100);
+    editor.midiNoteOn (65, 100);   // F# and F both sound F: releasing one keeps it held
+    editor.midiNoteOff (66);
+    editor.midiNoteOff (65);
+    check (p.getStep (0, 2).note == 65 && p.getStep (0, 3).note == 65, "MIDI F#3 -> F-3 written");
+
+    editor.setScale (Scales::chromatic, 0);
+    editor.midiNoteOn (61, 100);
+    editor.midiNoteOff (61);
+    check (p.getStep (0, 4).note == 61, "chromatic: C#3 stays");
+    check (editor.describeScale() == "OFF", "chromatic shows OFF");
+
+    editor.setScale (dorian, 14);
+    check (editor.getScaleRoot() == 2 && editor.describeScale() == "D DORIAN", "root wraps (14 -> D), \"D DORIAN\"");
+
+    // Saved with the project's editor state
+    const auto file = txt.getSiblingFile ("scaletest.ltproj");
+    check (mc.writeProjectFile (file).isEmpty(), "project written");
+    editor.setScale (Scales::chromatic, 0);
+    check (mc.loadProjectFile (file).error.isEmpty() && editor.getScale() == dorian && editor.getScaleRoot() == 2,
+           "scale restored from the project (" + editor.describeScale() + ")");
+    file.deleteFile();
+
+    log << (ok ? "SCALE TEST PASSED" : "SCALE TEST FAILED") << "\n";
     std::cout << log;
     txt.replaceWithText (log);
     return ok;
@@ -1913,6 +1998,93 @@ inline bool runMuteSoloTest (TrackerEngine& engine, const juce::File& png)
     engine.setMuted (5, false);
 
     std::cout << "mutesolotest " << (ok ? "PASSED" : "FAILED") << std::endl;
+    return ok;
+}
+
+//==============================================================================
+/** SLICE screen playheads on track 1 (a 1 s sine): after rendering part of a note offline, the
+    sampler reports where its voice is (pattern note at original pitch, an octave up, the click
+    preview) and the waveform picks it up. Writes <out.png> (the SLICE screen with a playhead). */
+inline bool runPlayheadTest (TrackerEngine& engine, const juce::File& png)
+{
+    bool ok = true;
+    auto check = [&ok] (bool cond, const juce::String& what)
+    {
+        std::cout << (cond ? "  ok      " : "  FAILED  ") << what << std::endl;
+        ok = ok && cond;
+    };
+
+    const double sr = 44100.0;
+    const int len = (int) sr;
+    auto sine = std::make_shared<juce::AudioBuffer<float>> (1, len);
+
+    for (int i = 0; i < len; ++i)
+        sine->setSample (0, i, 0.5f * (float) std::sin (juce::MathConstants<double>::twoPi * 440.0 * i / sr));
+
+    engine.setSample (0, sine, sr, "sine");
+
+    for (int i = 1; i < TrackerEngine::numChannels; ++i)
+        engine.setMuted (i, true);
+
+    check (engine.getPlayPositions (0).empty(), "nothing playing: no playhead");
+
+    const auto dir = png.getParentDirectory();
+    const auto wav = dir.getChildFile (png.getFileNameWithoutExtension() + "_render.wav");
+    auto& p = engine.getPattern();
+    const double tolerance = sr * 0.06;   // renders round up to whole blocks (and C-4 runs twice as fast)
+
+    auto positionAfter = [&] (int note, double seconds) -> int
+    {
+        p.clear();
+
+        if (note >= 0)
+            p.setStep (0, 0, makeStep (note, 0x7f, {}));
+
+        if (! engine.renderToFile (wav, seconds))
+            return -2;
+
+        const auto pos = engine.getPlayPositions (0);
+        return pos.size() == 1 ? pos[0] : -1;
+    };
+
+    const int c3 = positionAfter (60, 0.3);
+    check (std::abs (c3 - 0.3 * sr) < tolerance, "C-3 after 0.3 s: playhead at " + juce::String (c3) + " (~" + juce::String ((int) (0.3 * sr)) + ")");
+
+    const int c4 = positionAfter (72, 0.3);
+    check (std::abs (c4 - 0.6 * sr) < tolerance, "C-4 (double speed) after 0.3 s: playhead at " + juce::String (c4) + " (~" + juce::String ((int) (0.6 * sr)) + ")");
+
+    const int ended = positionAfter (72, 0.7);
+    check (ended == -1, "the note has played to the end: no playhead (" + juce::String (ended) + ")");
+
+    // Slice-screen click preview from 0.5 s: the live device plays it (only if audio is running)
+    engine.auditionFrom (0, len / 2);
+    juce::Thread::sleep (100);
+    const auto first = engine.getPlayPositions (0);
+    juce::Thread::sleep (100);
+    const auto second = engine.getPlayPositions (0);
+    engine.stopAuditionFrom (0);
+
+    if (first.empty() && second.empty())
+        std::cout << "  skipped click preview (no live audio device)" << std::endl;
+    else
+        check (first.size() == 1 && second.size() == 1 && first[0] >= len / 2 && second[0] > first[0],
+               "click preview from 0.5 s moves: " + juce::String (first.empty() ? -1 : first[0]) + " -> " + juce::String (second.empty() ? -1 : second[0]));
+
+    // The SLICE screen shows a voice in the middle of the sample
+    positionAfter (60, 0.5);
+    MainComponent mc (engine);
+    mc.showSliceScreen (true);
+    auto& wave = mc.getSliceEditor().getWaveform();
+    wave.setChannel (0);
+    wave.zoomAll();
+    const auto& heads = wave.refreshPlayheads();
+    check (heads.size() == 1 && std::abs (heads[0] - 0.5 * sr) < tolerance, "the waveform has the playhead at " + juce::String (heads.empty() ? -1 : heads[0]));
+    writePng (mc, png);
+
+    for (int i = 1; i < TrackerEngine::numChannels; ++i)
+        engine.setMuted (i, false);
+
+    std::cout << "playheadtest " << (ok ? "PASSED" : "FAILED") << std::endl;
     return ok;
 }
 

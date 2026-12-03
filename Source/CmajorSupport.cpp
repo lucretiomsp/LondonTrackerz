@@ -35,7 +35,7 @@ namespace
 {
     /** Patch GUIs ask for Cmajor's web assets (cmaj_api/...); hand out the app's own versions
         where it has one. Patches without a view of their own load cmaj_api/cmaj-generic-patch-view.js,
-        so they get LondonTracker's styled view. (A patch's own files are still looked up first.)
+        so they get Soft Computing Tracker's styled view. (A patch's own files are still looked up first.)
         Read on every request: the file is small, and editing it shows on the next window open. */
     std::optional<std::string> getResourceOverride (const std::string& path)
     {
@@ -53,7 +53,7 @@ namespace
 
 bool initialise()
 {
-    ::cmaj::londonTrackerResourceOverride = getResourceOverride;
+    ::cmaj::softComputingTrackerResourceOverride = getResourceOverride;
 
     if (isAvailable())
         return true;

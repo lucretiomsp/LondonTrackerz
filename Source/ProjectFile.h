@@ -9,7 +9,7 @@ namespace lt
 /**
     The .ltproj project file: one self-contained ValueTree written as XML.
 
-        <LondonTrackerProject version="1" bpm="136" pattern="0" midiOutId=".." midiOutName="..">
+        <SoftComputingTrackerProject version="1" bpm="136" pattern="0" midiOutId=".." midiOutName="..">
           <Samples>                        audio pool, each distinct buffer once (FLAC 24 bit, base64)
             <Sample id="0" name="kick" sampleRate="44100" numChannels="1" length="12345" format="flac" data="..."/>
           </Samples>
@@ -34,7 +34,7 @@ namespace lt
             </Pattern>
           </Patterns>
           <Editor .../>                    UI settings, added by MainComponent
-        </LondonTrackerProject>
+        </SoftComputingTrackerProject>
 
     Step: note = MIDI note number or "off" (absent = empty), vel = hex, fx1/fx2 = command letter
     + index + value in hex (absent = empty), exactly as shown in the pattern.

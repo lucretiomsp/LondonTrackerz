@@ -84,7 +84,7 @@ public:
     TrackerSequencerPlugin (te::PluginCreationInfo);
     ~TrackerSequencerPlugin() override;
 
-    static const char* getPluginName()      { return "LondonTracker Sequencer"; }
+    static const char* getPluginName()      { return "Soft Computing Tracker Sequencer"; }
     static const char* xmlTypeName;
 
     //==============================================================================

@@ -103,7 +103,7 @@ public:
     }
 
 private:
-    static constexpr const char* settingsKey = "londonTrackerMidiInput";
+    static constexpr const char* settingsKey = "londonTrackerMidiInput";   // pre-rename name, kept so saved settings still apply
 
     juce::PropertiesFile* settings;
     juce::String selection, excludedName;

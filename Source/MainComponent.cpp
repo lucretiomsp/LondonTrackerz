@@ -12,7 +12,7 @@ MainComponent::MainComponent (TrackerEngine& e)
     juce::LookAndFeel::setDefaultLookAndFeel (&lookAndFeel);
 
     for (auto* b : { &playButton, &playRowButton, &stopButton, &editButton, &clearButton, &duplicateButton, &loadButton,
-                     &sliceButton, &audioButton, &trackButton, &instrumentButton, &fxButton, &mixerButton, &helpButton })
+                     &sliceButton, &audioButton, &trackButton, &instrumentButton, &fxButton, &mixerButton, &helpButton, &scaleButton })
     {
         b->setWantsKeyboardFocus (false);
         b->setMouseClickGrabsKeyboardFocus (false);
@@ -56,6 +56,7 @@ MainComponent::MainComponent (TrackerEngine& e)
     instrumentButton.onClick = [this] { showInstrumentMenu (currentTrack()); };
     fxButton.onClick         = [this] { showEffectsMenu (currentTrack()); };
     helpButton.onClick       = [this] { showHelp(); };
+    scaleButton.onClick      = [this] { showScaleMenu(); };
 
     // --- mixer
     mixerView.onClose       = [this] { showView (View::pattern); };
@@ -137,7 +138,8 @@ void MainComponent::paint (juce::Graphics& g)
     drawPanel (g, titleArea);
     g.setFont (trackerFont (18.0f));
     g.setColour (Palette::panelText);
-    g.drawText ("LONDONTRACKER", titleArea.reduced (10, 0), juce::Justification::centredLeft);
+    drawLogoBadge (g, logoArea);
+    g.drawText (appDisplayName, titleTextArea, juce::Justification::centredLeft);
     g.setFont (trackerFont (13.0f));
     g.drawFittedText (getProjectName().toUpperCase() + "     v0.2  -  8 CHANNELS  -  TRACKTION ENGINE  -  MIDI 2.0",
                       versionArea, juce::Justification::centredRight, 1, 1.0f);
@@ -159,9 +161,12 @@ void MainComponent::resized()
     titleArea = r.removeFromTop (30);
     footerArea = r.removeFromBottom (44);
 
-    // Title strip: LONDONTRACKER | bank / pattern buttons | version (if there's room)
-    versionArea = titleArea.reduced (10, 0);
-    versionArea.removeFromLeft (180);
+    // Title strip: logo + SOFT COMPUTING TRACKER | bank / pattern buttons | version (if there's room)
+    versionArea = titleArea.reduced (6, 0);
+    logoArea = versionArea.removeFromLeft (40).reduced (0, 3);
+    versionArea.removeFromLeft (8);
+    titleTextArea = versionArea.removeFromLeft (juce::GlyphArrangement::getStringWidthInt (trackerFont (18.0f), appDisplayName) + 4);
+    versionArea.removeFromLeft (12);
     bankBar.setBounds (versionArea.removeFromLeft (PatternBankBar::getIdealWidth()).reduced (0, 2));
     versionArea.removeFromLeft (10);
 
@@ -191,7 +196,7 @@ void MainComponent::resized()
     controls.removeFromLeft (4);
 
     auto col3 = controls.removeFromLeft (230);
-    duplicateButton.setBounds (col3.removeFromTop (rowH).reduced (1));
+    split (col3.removeFromTop (rowH), duplicateButton, scaleButton, 2, 5);
     velocityBox.setBounds (col3.removeFromTop (rowH).reduced (1));
     split (col3.removeFromTop (rowH), loadButton, sliceButton, 3, 5);
 
@@ -222,6 +227,8 @@ void MainComponent::syncFromEditor()
     lengthBox.setValue (engine.getPattern().getLength(), juce::dontSendNotification);
     velocityBox.setValue (patternEditor.getDefaultVelocity(), juce::dontSendNotification);
     editButton.setToggleState (patternEditor.isEditMode(), juce::dontSendNotification);
+    scaleButton.setButtonText ("SCALE " + patternEditor.describeScale());
+    scaleButton.setToggleState (patternEditor.getScale() != Scales::chromatic, juce::dontSendNotification);
     playButton.setToggleState (engine.isPlaying(), juce::dontSendNotification);
     sliceEditor.setChannel (t);
     mixerView.setSelectedTrack (t);
@@ -377,6 +384,63 @@ void MainComponent::showTrackMenu (int track)
     m.showMenuAsync (juce::PopupMenu::Options().withMousePosition(), [this] (int) { restorePatternFocus(); });
 }
 
+void MainComponent::showScaleMenu()
+{
+    const int current = patternEditor.getScale();
+    const int root = patternEditor.getScaleRoot();
+
+    auto pick = [this] (int scale, int newRoot)
+    {
+        patternEditor.setScale (scale, newRoot);
+        syncFromEditor();
+    };
+
+    juce::PopupMenu rootMenu;
+
+    for (int r = 0; r < 12; ++r)
+        rootMenu.addItem (Scales::rootName (r), true, root == r, [pick, current, r] { pick (current, r); });
+
+    juce::PopupMenu m;
+    m.addSectionHeader ("SCALE LOCK  (keys outside the scale go to the nearest scale note)");
+    m.addSubMenu ("Root: " + juce::String (Scales::rootName (root)), rootMenu);
+    m.addSeparator();
+
+    // One submenu per group, in table order; ungrouped scales (Chromatic = off) at the top level
+    juce::StringArray groups;
+
+    for (auto& s : Scales::all())
+        groups.addIfNotAlreadyThere (s.group);
+
+    for (auto& group : groups)
+    {
+        juce::PopupMenu sub;
+        bool containsCurrent = false;
+
+        for (int i = 0; i < Scales::numScales(); ++i)
+        {
+            if (group != Scales::all()[(size_t) i].group)
+                continue;
+
+            juce::String name (Scales::all()[(size_t) i].name);
+
+            if (i == Scales::chromatic)
+                name << "  (off)";
+
+            containsCurrent = containsCurrent || i == current;
+
+            if (group.isEmpty())
+                m.addItem (name, true, i == current, [pick, i, root] { pick (i, root); });
+            else
+                sub.addItem (name, true, i == current, [pick, i, root] { pick (i, root); });
+        }
+
+        if (group.isNotEmpty())
+            m.addSubMenu (group, sub, true, nullptr, containsCurrent);
+    }
+
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&scaleButton), [this] (int) { restorePatternFocus(); });
+}
+
 void MainComponent::showHelp()
 {
     if (helpWindow == nullptr)
@@ -476,7 +540,7 @@ void MainComponent::updateWindowTitle()
 {
     if (auto* window = findParentComponentOfClass<juce::DocumentWindow>())
     {
-        window->setName (getProjectName() + " - LondonTracker");
+        window->setName (getProjectName() + " - Soft Computing Tracker");
 
         if (auto* peer = window->getPeer())
             peer->setRepresentedFile (projectFile);   // macOS: title bar proxy icon
@@ -503,6 +567,8 @@ juce::ValueTree MainComponent::createEditorState() const
     t.setProperty ("velocity", patternEditor.getDefaultVelocity(), nullptr);
     t.setProperty ("midiVelocity", patternEditor.isUsingMidiVelocity(), nullptr);
     t.setProperty ("track", patternEditor.getCursorTrack(), nullptr);
+    t.setProperty ("scale", Scales::get (patternEditor.getScale()).name, nullptr);
+    t.setProperty ("scaleRoot", patternEditor.getScaleRoot(), nullptr);
     return t;
 }
 
@@ -515,6 +581,9 @@ void MainComponent::restoreEditorState (const juce::ValueTree& t)
     patternEditor.setDefaultVelocity (t.getProperty ("velocity", patternEditor.getDefaultVelocity()));
     patternEditor.setUsingMidiVelocity (t.getProperty ("midiVelocity", patternEditor.isUsingMidiVelocity()));
     patternEditor.setCursorTrack (juce::jlimit (0, TrackerEngine::numChannels - 1, (int) t.getProperty ("track", 0)));
+
+    // Older projects have no scale: off (unknown names too)
+    patternEditor.setScale (juce::jmax (0, Scales::indexOf (t.getProperty ("scale").toString())), t.getProperty ("scaleRoot", 0));
 }
 
 ProjectFile::LoadResult MainComponent::loadProjectFile (const juce::File& file)
@@ -604,7 +673,7 @@ void MainComponent::openProject()
     {
         const auto start = projectFile.existsAsFile() ? projectFile
                                                       : juce::File::getSpecialLocation (juce::File::userDocumentsDirectory);
-        chooser = std::make_shared<juce::FileChooser> ("Open a LondonTracker project...", start, ProjectFile::fileWildcard);
+        chooser = std::make_shared<juce::FileChooser> ("Open a Soft Computing Tracker project...", start, ProjectFile::fileWildcard);
         chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
                               [this] (const juce::FileChooser& fc)
                               {

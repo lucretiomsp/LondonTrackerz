@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(LondonTracker VERSION 0.1.0)
+project(SoftComputingTracker VERSION 0.1.0)
 
 # Location of the Tracktion Engine checkout (contains modules/juce as well)
 set(TRACKTION_ENGINE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../tracktion_engine"
@@ -21,18 +21,23 @@ endif()
 add_subdirectory("${TRACKTION_ENGINE_DIR}/modules/juce" ./juce)
 add_subdirectory("${TRACKTION_ENGINE_DIR}/modules" ./tracktion)
 
-juce_add_gui_app(LondonTracker
-    PRODUCT_NAME "LondonTracker"
+juce_add_gui_app(SoftComputingTracker
+    PRODUCT_NAME "Soft Computing Tracker"
     COMPANY_NAME "SoftComputing"
-    BUNDLE_ID "com.softcomputing.londontracker"
+    BUNDLE_ID "com.softcomputing.softcomputingtracker"
+    ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/assets/AppIcon.png"
     MICROPHONE_PERMISSION_ENABLED TRUE
     DOCUMENT_EXTENSIONS ltproj
     NEEDS_CURL FALSE
     NEEDS_WEB_BROWSER FALSE)
 
-juce_generate_juce_header(LondonTracker)
+juce_generate_juce_header(SoftComputingTracker)
 
-target_sources(LondonTracker PRIVATE
+# Images compiled into the app (BinaryData::...): the Soft Computing logo, downscaled from
+# assets/SoftComputing-logo.png (AppIcon.png = the same logo on the macOS icon tile)
+juce_add_binary_data(SoftComputingTrackerData SOURCES assets/SoftComputing-logo-640.png)
+
+target_sources(SoftComputingTracker PRIVATE
     Source/Main.cpp
     Source/TrackerEngine.cpp
     Source/TrackerSequencerPlugin.cpp
@@ -44,9 +49,9 @@ target_sources(LondonTracker PRIVATE
     Source/PluginWindow.cpp
     Source/ProjectFile.cpp)
 
-target_include_directories(LondonTracker PRIVATE Source)
+target_include_directories(SoftComputingTracker PRIVATE Source)
 
-target_compile_definitions(LondonTracker PRIVATE
+target_compile_definitions(SoftComputingTracker PRIVATE
     JUCE_PLUGINHOST_AU=1
     JUCE_PLUGINHOST_VST3=1
     JUCE_MODAL_LOOPS_PERMITTED=1
@@ -55,7 +60,8 @@ target_compile_definitions(LondonTracker PRIVATE
     JUCE_WEB_BROWSER=0
     JUCE_DISPLAY_SPLASH_SCREEN=0)
 
-target_link_libraries(LondonTracker PRIVATE
+target_link_libraries(SoftComputingTracker PRIVATE
+    SoftComputingTrackerData
     tracktion::tracktion_core
     tracktion::tracktion_engine
     tracktion::tracktion_graph
@@ -66,7 +72,7 @@ target_link_libraries(LondonTracker PRIVATE
     juce::juce_recommended_lto_flags)
 
 if (APPLE)
-    target_compile_options(LondonTracker PRIVATE "-fno-aligned-allocation")
+    target_compile_options(SoftComputingTracker PRIVATE "-fno-aligned-allocation")
 endif()
 
 #==============================================================================
@@ -80,7 +86,7 @@ option(LT_ENABLE_CMAJOR "Host Cmajor patches" ON)
 set(CMAJOR_PERFORMER_DYLIB "$ENV{HOME}/Library/Audio/Plug-Ins/VST3/libCmajPerformer.dylib"
     CACHE FILEPATH "libCmajPerformer.dylib to bundle into the app (empty = don't bundle)")
 
-target_sources(LondonTracker PRIVATE Source/CmajorSupport.cpp)
+target_sources(SoftComputingTracker PRIVATE Source/CmajorSupport.cpp)
 
 if (LT_ENABLE_CMAJOR AND EXISTS "${CMAJOR_DIR}/include/cmajor/helpers/cmaj_JUCEPluginFormat.h")
     # Cmajor's headers include "../../choc/..." next to include/cmajor. A source snapshot may lack
@@ -111,12 +117,12 @@ if (LT_ENABLE_CMAJOR AND EXISTS "${CMAJOR_DIR}/include/cmajor/helpers/cmaj_JUCEP
         message(FATAL_ERROR "Can't patch ${CMAJ_PLUGIN_H}: initialiseDLL() changed - update CMakeLists.txt")
     endif()
     string(REPLACE "${CMAJ_DLL_HOOK}"
-        "${CMAJ_DLL_HOOK}\n            if (cmaj::Library::getSharedLibraryPtr() != nullptr)   // LondonTracker: already loaded\n                return initialised = true;\n"
+        "${CMAJ_DLL_HOOK}\n            if (cmaj::Library::getSharedLibraryPtr() != nullptr)   // Soft Computing Tracker: already loaded\n                return initialised = true;\n"
         CMAJ_PLUGIN_SRC "${CMAJ_PLUGIN_SRC}")
     file(WRITE "${CMAJ_PLUGIN_H}" "${CMAJ_PLUGIN_SRC}")
 
     # Patch the copy: let the app replace Cmajor's built-in web assets (cmaj_api/...), so patches
-    # without a GUI of their own get LondonTracker's generic view (cmajorViews/) instead of
+    # without a GUI of their own get Soft Computing Tracker's generic view (cmajorViews/) instead of
     # Cmajor's. A patch's own files still come first. The hook is set in CmajorSupport.cpp.
     set(CMAJ_HELPERS_H "${CMAJOR_INCLUDE_DIR}/cmajor/helpers/cmaj_PatchHelpers.h")
     file(READ "${CMAJ_HELPERS_H}" CMAJ_HELPERS_SRC)
@@ -128,29 +134,29 @@ if (LT_ENABLE_CMAJOR AND EXISTS "${CMAJOR_DIR}/include/cmajor/helpers/cmaj_JUCEP
         message(FATAL_ERROR "Can't patch ${CMAJ_HELPERS_H}: readJavascriptResource() changed - update CMakeLists.txt")
     endif()
     string(REPLACE "${CMAJ_RES_FN}"
-        "/// [LondonTracker patch] Host override for cmaj_api/ resources: return a file's content, or nothing to use Cmajor's own.\ninline std::function<std::optional<std::string> (const std::string&)> londonTrackerResourceOverride;\n\n${CMAJ_RES_FN}"
+        "/// [SoftComputingTracker patch] Host override for cmaj_api/ resources: return a file's content, or nothing to use Cmajor's own.\ninline std::function<std::optional<std::string> (const std::string&)> softComputingTrackerResourceOverride;\n\n${CMAJ_RES_FN}"
         CMAJ_HELPERS_SRC "${CMAJ_HELPERS_SRC}")
     string(REPLACE "${CMAJ_RES_HOOK}"
-        "    if (londonTrackerResourceOverride && choc::text::startsWith (pathToFind, \"cmaj_api/\"))   // [LondonTracker patch]\n        if (auto content = londonTrackerResourceOverride (pathToFind))\n            return content;\n\n${CMAJ_RES_HOOK}"
+        "    if (softComputingTrackerResourceOverride && choc::text::startsWith (pathToFind, \"cmaj_api/\"))   // [SoftComputingTracker patch]\n        if (auto content = softComputingTrackerResourceOverride (pathToFind))\n            return content;\n\n${CMAJ_RES_HOOK}"
         CMAJ_HELPERS_SRC "${CMAJ_HELPERS_SRC}")
     file(WRITE "${CMAJ_HELPERS_H}" "${CMAJ_HELPERS_SRC}")
 
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAJOR_DIR}/include/cmajor")
 
     message(STATUS "Cmajor support ON (headers: ${CMAJOR_DIR}/include, choc: ${CMAJOR_CHOC_DIR})")
-    target_include_directories(LondonTracker PRIVATE "${CMAJOR_INCLUDE_DIR}")
-    target_compile_definitions(LondonTracker PRIVATE TRACKTION_ENABLE_CMAJOR=1 CMAJOR_DLL=1)
+    target_include_directories(SoftComputingTracker PRIVATE "${CMAJOR_INCLUDE_DIR}")
+    target_compile_definitions(SoftComputingTracker PRIVATE TRACKTION_ENABLE_CMAJOR=1 CMAJOR_DLL=1)
 
     if (APPLE)
-        target_link_libraries(LondonTracker PRIVATE "-framework WebKit")   # patch GUIs (choc::ui::WebView)
+        target_link_libraries(SoftComputingTracker PRIVATE "-framework WebKit")   # patch GUIs (choc::ui::WebView)
 
         if (CMAJOR_PERFORMER_DYLIB AND EXISTS "${CMAJOR_PERFORMER_DYLIB}")
             message(STATUS "Bundling Cmajor runtime: ${CMAJOR_PERFORMER_DYLIB}")
             # Copied with its own (Cmajor Software Developer ID) signature intact
-            add_custom_command(TARGET LondonTracker POST_BUILD
-                COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_BUNDLE_CONTENT_DIR:LondonTracker>/Frameworks"
+            add_custom_command(TARGET SoftComputingTracker POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_BUNDLE_CONTENT_DIR:SoftComputingTracker>/Frameworks"
                 COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAJOR_PERFORMER_DYLIB}"
-                        "$<TARGET_BUNDLE_CONTENT_DIR:LondonTracker>/Frameworks/libCmajPerformer.dylib"
+                        "$<TARGET_BUNDLE_CONTENT_DIR:SoftComputingTracker>/Frameworks/libCmajPerformer.dylib"
                 VERBATIM)
         else()
             message(STATUS "Cmajor runtime not bundled (set CMAJOR_PERFORMER_DYLIB) - an installed one is used if found")
@@ -164,26 +170,26 @@ if (LT_ENABLE_CMAJOR AND EXISTS "${CMAJOR_DIR}/include/cmajor/helpers/cmaj_JUCEP
         set(LT_CMAJOR_PATCHES_DIR "${CMAKE_CURRENT_SOURCE_DIR}/cmajorPatches")
         if (EXISTS "${LT_CMAJOR_PATCHES_DIR}")
             message(STATUS "Bundling Cmajor patches from ${LT_CMAJOR_PATCHES_DIR}")
-            add_custom_target(LondonTrackerCmajorPatches ALL
-                COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_BUNDLE_CONTENT_DIR:LondonTracker>/Resources/CmajorPatches"
+            add_custom_target(SoftComputingTrackerCmajorPatches ALL
+                COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_BUNDLE_CONTENT_DIR:SoftComputingTracker>/Resources/CmajorPatches"
                 COMMAND rsync -a --delete --exclude .DS_Store "${LT_CMAJOR_PATCHES_DIR}/"
-                        "$<TARGET_BUNDLE_CONTENT_DIR:LondonTracker>/Resources/CmajorPatches/"
+                        "$<TARGET_BUNDLE_CONTENT_DIR:SoftComputingTracker>/Resources/CmajorPatches/"
                 COMMENT "Syncing bundled Cmajor patches"
                 VERBATIM)
-            add_dependencies(LondonTrackerCmajorPatches LondonTracker)
+            add_dependencies(SoftComputingTrackerCmajorPatches SoftComputingTracker)
         endif()
 
         # The app's own patch views (generic-patch-view.js replaces Cmajor's generic view) ->
         # Contents/Resources/CmajorViews, re-synced every build like the patches
         set(LT_CMAJOR_VIEWS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/cmajorViews")
         if (EXISTS "${LT_CMAJOR_VIEWS_DIR}")
-            add_custom_target(LondonTrackerCmajorViews ALL
-                COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_BUNDLE_CONTENT_DIR:LondonTracker>/Resources/CmajorViews"
+            add_custom_target(SoftComputingTrackerCmajorViews ALL
+                COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_BUNDLE_CONTENT_DIR:SoftComputingTracker>/Resources/CmajorViews"
                 COMMAND rsync -a --delete --exclude .DS_Store --exclude "*.md" --exclude preview.html "${LT_CMAJOR_VIEWS_DIR}/"
-                        "$<TARGET_BUNDLE_CONTENT_DIR:LondonTracker>/Resources/CmajorViews/"
+                        "$<TARGET_BUNDLE_CONTENT_DIR:SoftComputingTracker>/Resources/CmajorViews/"
                 COMMENT "Syncing Cmajor patch views"
                 VERBATIM)
-            add_dependencies(LondonTrackerCmajorViews LondonTracker)
+            add_dependencies(SoftComputingTrackerCmajorViews SoftComputingTracker)
         endif()
     endif()
 else()

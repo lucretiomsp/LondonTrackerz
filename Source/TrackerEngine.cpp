@@ -61,7 +61,7 @@ TrackerEngine::TrackerEngine()
     }
 
     loadDefaultSamples();
-    setBpm (136.0);   // LondonTracker default tempo
+    setBpm (136.0);   // default tempo
     updateOutputRouting();
     edit->getTransport().ensureContextAllocated();
 
@@ -1287,7 +1287,7 @@ bool TrackerEngine::renderToFile (const juce::File& file, double seconds)
 juce::File TrackerEngine::createDefaultSample()
 {
     auto dir = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
-                   .getChildFile ("LondonTracker");
+                   .getChildFile (ProjectInfo::projectName);
     dir.createDirectory();
 
     auto file = dir.getChildFile ("default_pluck_C3.wav");

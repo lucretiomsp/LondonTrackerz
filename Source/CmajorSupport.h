@@ -10,13 +10,13 @@ namespace te = tracktion::engine;
     plugin list with format "Cmajor" and load as te::ExternalPlugin, exactly like VST3 / AU.
     What this adds is the JIT runtime, libCmajPerformer.dylib, which has to be loaded before
     any patch can be instantiated. It is looked for, in order:
-        1. LondonTracker.app/Contents/Frameworks   (bundled by the build)
+        1. Soft Computing Tracker.app/Contents/Frameworks   (bundled by the build)
         2. ~/Library/Audio/Plug-Ins/VST3, /Library/Audio/Plug-Ins/VST3   (Cmajor's installer)
         3. /usr/local/lib, /opt/homebrew/lib
     Without it the app runs as before, just without Cmajor patches.
 
     Patches are picked up from ~/Library/Audio/Plug-Ins/Cmajor, /Library/Audio/Plug-Ins/Cmajor and
-    the ones bundled in LondonTracker.app/Contents/Resources/CmajorPatches (copied from the repo's
+    the ones bundled in Soft Computing Tracker.app/Contents/Resources/CmajorPatches (copied from the repo's
     cmajorPatches/ folder by the build) - searched recursively, scanned at startup; other folders
     can be added in the plugin list.
 
