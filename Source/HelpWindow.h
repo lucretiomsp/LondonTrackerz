@@ -313,6 +313,39 @@ inline std::vector<HelpPage> getHelpPages()
         "  MIDI OUT           the port used by MIDI out tracks\n"
         "  MIDI IN            keyboard / controller input (see the TRACKS tab)\n" });
 
+    //==========================================================================
+    pages.push_back ({ "LICENSE",
+        "SOFT COMPUTING TRACKER\n"
+        "  Copyright (C) 2026 Domenico Cipriani / Soft Computing\n"
+        "\n"
+        "  This program is free software: you can redistribute it and/or modify it\n"
+        "  under the terms of the GNU General Public License as published by the Free\n"
+        "  Software Foundation, either version 3 of the License, or (at your option)\n"
+        "  any later version.\n"
+        "\n"
+        "  It comes with ABSOLUTELY NO WARRANTY; without even the implied warranty of\n"
+        "  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.\n"
+        "\n"
+        "SOURCE CODE\n"
+        "  https://github.com/lucretiomsp/LondonTrackerz\n"
+        "\n"
+        "LICENSE TEXTS\n"
+        "  Inside the app: Contents/Resources/Licenses  (LICENSE = GNU GPL v3,\n"
+        "  LICENSING.md, THIRD_PARTY_NOTICES.md, licenses/)\n"
+        "  Online: https://www.gnu.org/licenses/gpl-3.0.html\n"
+        "\n"
+        "BUILT WITH\n"
+        "  Tracktion Engine   (C) Tracktion Software Corp. - GPLv3 (modified)\n"
+        "  JUCE 9             (C) Raw Material Software Ltd - AGPLv3\n"
+        "  Cmajor             (C) Cmajor Software Ltd - GPLv3 + Cmajor EULA\n"
+        "                     runtime libCmajPerformer, patches Pro54, TX81Z, StereoDelay\n"
+        "  VST3 SDK           (C) Steinberg Media Technologies GmbH - MIT\n"
+        "  FLAC, Ogg Vorbis, zlib, libpng and others - see THIRD_PARTY_NOTICES.md\n"
+        "\n"
+        "  Cmajor is a trademark of Cmajor Software Ltd. VST is a registered\n"
+        "  trademark of Steinberg Media Technologies GmbH. The Soft Computing name\n"
+        "  and logo are not licensed under the GPL (GPLv3 section 7e).\n" });
+
     return pages;
 }
 

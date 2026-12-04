@@ -195,3 +195,18 @@ if (LT_ENABLE_CMAJOR AND EXISTS "${CMAJOR_DIR}/include/cmajor/helpers/cmaj_JUCEP
 else()
     message(STATUS "Cmajor support OFF")
 endif()
+
+# License texts (GPLv3 + third-party notices) -> Contents/Resources/Licenses, every build.
+# The Help window's LICENSE tab points here.
+add_custom_target(SoftComputingTrackerLicenses ALL
+    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_BUNDLE_CONTENT_DIR:SoftComputingTracker>/Resources/Licenses/licenses"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE"
+            "${CMAKE_CURRENT_SOURCE_DIR}/LICENSING.md"
+            "${CMAKE_CURRENT_SOURCE_DIR}/THIRD_PARTY_NOTICES.md"
+            "$<TARGET_BUNDLE_CONTENT_DIR:SoftComputingTracker>/Resources/Licenses/"
+    COMMAND rsync -a --delete --exclude .DS_Store "${CMAKE_CURRENT_SOURCE_DIR}/licenses/"
+            "$<TARGET_BUNDLE_CONTENT_DIR:SoftComputingTracker>/Resources/Licenses/licenses/"
+    COMMENT "Copying license files"
+    VERBATIM)
+add_dependencies(SoftComputingTrackerLicenses SoftComputingTracker)

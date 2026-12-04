@@ -1,0 +1,67 @@
+diff --git a/modules/tracktion_engine/model/export/tracktion_Archive.cpp b/modules/tracktion_engine/model/export/tracktion_Archive.cpp
+index 5cb68f8cb1c..a0d543e5646 100644
+--- a/modules/tracktion_engine/model/export/tracktion_Archive.cpp
++++ b/modules/tracktion_engine/model/export/tracktion_Archive.cpp
+@@ -363,7 +363,7 @@ bool ArchiveJob::copyToTempDir()
+                                                                 f.itemDescription,
+                                                                 f.itemCategory,
+                                                                 true);
+-                    exportablesToUpdate.push_back (ExportableUpdate (f.oldRef, destItem->getProjectItemRef()));
++                    exportablesToUpdate.push_back (ExportableUpdate { f.oldRef, destItem->getProjectItemRef() });
+                 }
+ 
+                 progress = 0.1f + (0.2f * (float) (i + 1) / (float) totalFiles);
+diff --git a/modules/tracktion_engine/playback/graph/tracktion_EditNodeBuilder.cpp b/modules/tracktion_engine/playback/graph/tracktion_EditNodeBuilder.cpp
+index e46f6c79169..265ca0167c9 100644
+--- a/modules/tracktion_engine/playback/graph/tracktion_EditNodeBuilder.cpp
++++ b/modules/tracktion_engine/playback/graph/tracktion_EditNodeBuilder.cpp
+@@ -1270,9 +1270,9 @@ std::unique_ptr<tracktion::graph::Node> createSidechainInputNodeForPlugin (Plugi
+             const int destIndex = w->destChannelIndex;
+ 
+             if (sourceIndex < trackChannels)
+-                directChannelMap.entries.emplace_back (sourceIndex, destIndex);
++                directChannelMap.entries.push_back ({ sourceIndex, destIndex });
+             else
+-                sidechainChannelMap.entries.emplace_back (sourceIndex - trackChannels, destIndex);
++                sidechainChannelMap.entries.push_back ({ sourceIndex - trackChannels, destIndex });
+         }
+     }
+ 
+@@ -1350,6 +1350,18 @@ std::unique_ptr<tracktion::graph::Node> createNodeForPlugin (Plugin& plugin, con
+                                                                  ChannelMap::conversion (incomingChannels, pluginInputChannels));
+     }
+ 
++    // [LondonTracker patch] A mono plugin (one output channel, e.g. a mono synth or a
++    // mono-in/mono-out effect) on a stereo track: feed it the L+R average and spread its
++    // single output back over both channels, so it sits in the centre instead of leaving
++    // the right channel as an unprocessed pass-through (left-only mono plugins).
++    const bool monoPluginOnStereoTrack = ! usesSidechain
++                                          && incomingChannels == 2
++                                          && effectivePluginChannels == 1
++                                          && pluginInputChannels <= 1;
++
++    if (monoPluginOnStereoTrack && pluginInputChannels == 1)
++        node = tracktion::graph::makeNode<ChannelRemappingNode> (std::move (node), ChannelMap::stereoToMono());
++
+     node = createSidechainInputNodeForPlugin (plugin, std::move (node));
+ 
+     // Create the PluginNode
+@@ -1360,6 +1372,9 @@ std::unique_ptr<tracktion::graph::Node> createNodeForPlugin (Plugin& plugin, con
+                                                               params.forRendering, params.includeBypassedPlugins,
+                                                               maxNumChannels);
+ 
++    if (monoPluginOnStereoTrack)
++        return tracktion::graph::makeNode<ChannelRemappingNode> (std::move (pluginNode), ChannelMap::monoToStereo());
++
+     // If input has more channels than the plugin handles, wrap output in passthrough mode
+     // so extra channels pass through unprocessed
+     if (incomingChannels > effectivePluginChannels
+@@ -1916,7 +1931,7 @@ std::unique_ptr<tracktion::graph::Node> createNodeForDevice (EditPlaybackContext
+         for (const auto& channel : waveDevice->getChannels())
+         {
+             if (channel.indexInDevice != -1)
+-                channelMap.entries.emplace_back (sourceIndex, channel.indexInDevice);
++                channelMap.entries.push_back ({ sourceIndex, channel.indexInDevice });
+ 
+             ++sourceIndex;
+         }
