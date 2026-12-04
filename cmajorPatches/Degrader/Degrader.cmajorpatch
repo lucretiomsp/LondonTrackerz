@@ -1,0 +1,10 @@
+
+{"CmajorVersion":	1,
+"ID":	"pharo.Degrader",
+"version":	"1.0",
+"name":	"Degrader",
+"description":	"A Degrader generated in Pharo using Phausto",
+"manufacturer":	"Soft Computing",
+"isInstrument":	false,
+"source":	[ "Degrader.cmajor" ]
+}
