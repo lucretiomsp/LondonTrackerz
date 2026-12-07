@@ -64,6 +64,7 @@ TrackerEngine::TrackerEngine()
     setBpm (136.0);   // default tempo
     updateOutputRouting();
     edit->getTransport().ensureContextAllocated();
+    recorder = std::make_unique<OutputRecorder> (engine.getDeviceManager());
 
     if (cmajor::isAvailable())
         startTimer (500);
@@ -73,6 +74,7 @@ TrackerEngine::~TrackerEngine()
 {
     stopTimer();
     onLearnCC = nullptr;
+    recorder = nullptr;   // closes a running take, removes the output tap
     detachMeters();
     edit->getTransport().stop (false, true);
 
@@ -129,6 +131,11 @@ void TrackerEngine::play (int fromRow)
 
     patterns.resetLatch();
     transport.setPosition (tracktion::TimePosition());
+
+    // REC armed: a new take starts right before the transport does
+    if (auto error = recorder->transportStarted(); error.isNotEmpty() && onPluginError != nullptr)
+        onPluginError (error);
+
     transport.play (false);
 }
 
@@ -139,6 +146,7 @@ void TrackerEngine::stop()
         patterns.setRequested (channels[0].sequencer->getPlayingPattern());
 
     edit->getTransport().stop (false, false);
+    recorder->transportStopped();   // a running take rings out for its tail, then closes
 }
 
 int TrackerEngine::getCurrentPattern() const

@@ -11,6 +11,8 @@
       <app>         --slicetest <dir>       auto-slice accuracy + CC20 slice playback + slice screen PNG
       <app>         --miditest <out.txt>    MIDI OUT end to end through a virtual CoreMIDI port (live playback)
       <app>         --banktest <out.txt>    pattern banks: queued switches land at the pattern end (live playback) + <out.png>
+      <app>         --rectest <out.txt>     REC: take opens on PLAY, closes 5 s after STOP (WAV checked), PLAY in the
+                                            tail = new take, disarm closes at once (live playback, takes in <out>_takes/)
       <app>         --slicekeystest <out.png>  slice keys mode: typed keys -> C-3 + C14 xx
       <app>         --midiintest <out.txt>  MIDI IN note entry through the IAC loopback
       <app>         --plugintest <plugin.vst3> <out.wav>
@@ -2897,6 +2899,208 @@ private:
         stopTimer();
         engine.stop();
         log.add (juce::String ("banktest ") + (ok ? "PASSED" : "FAILED"));
+        outFile.replaceWithText (log.joinIntoString ("\n"));
+        std::cout << log.joinIntoString ("\n") << std::endl;
+
+        if (onDone)
+            juce::MessageManager::callAsync (onDone);
+    }
+};
+
+//==============================================================================
+/** REC, live playback: armed, PLAY opens a take, STOP keeps it going for the 5 s tail and then
+    closes it (a stereo WAV at the device rate, ~2 s + 5 s long, sound in the played part);
+    PLAY during the tail starts a new take; disarming closes a running take at once.
+    Takes go to <out>_takes/ (emptied first). */
+class RecordTest  : private juce::Timer
+{
+public:
+    RecordTest (TrackerEngine& e, juce::File out, std::function<void()> done)
+        : engine (e), outFile (std::move (out)), onDone (std::move (done)),
+          takesDir (outFile.getSiblingFile (outFile.getFileNameWithoutExtension() + "_takes"))
+    {
+        takesDir.deleteRecursively();
+        takesDir.createDirectory();
+
+        auto& rec = engine.getRecorder();
+        rec.setFolder (takesDir);
+        rec.onTakeFinished = [this] (const juce::File& f) { finished.add (f); };
+
+        auto& p = engine.getPattern (0);
+        p.clear();
+        p.setLength (16);
+
+        for (int row = 0; row < 16; row += 2)
+            p.setStep (row, 0, makeStep (60 + (row % 8), 0x30));   // moderate: overlapping plucks at 7F clip
+
+        engine.selectPattern (0);
+        engine.setBpm (136.0);
+        startTimer (1500);   // let Tracktion open its devices
+    }
+
+    ~RecordTest() override
+    {
+        stopTimer();
+        engine.getRecorder().onTakeFinished = nullptr;
+    }
+
+private:
+    TrackerEngine& engine;
+    juce::File outFile;
+    std::function<void()> onDone;
+    juce::File takesDir;
+    juce::Array<juce::File> finished;
+
+    juce::StringArray log;
+    bool ok = true;
+    int stage = 0;
+    double t0 = 0;
+
+    void check (bool cond, const juce::String& what)
+    {
+        log.add ((cond ? "ok      " : "FAILED  ") + what);
+        ok = ok && cond;
+    }
+
+    void timerCallback() override
+    {
+        auto& rec = engine.getRecorder();
+        const auto now = juce::Time::getMillisecondCounterHiRes();
+        const double elapsed = (now - t0) / 1000.0;
+
+        switch (stage)
+        {
+            case 0:
+                log.add ("device " + juce::String (engine.getEngine().getDeviceManager().getSampleRate()) + " Hz, takes in "
+                         + takesDir.getFullPathName());
+                check (! rec.isArmed() && ! rec.isRecording(), "starts disarmed, not recording");
+                engine.play (0);
+                check (! rec.isRecording(), "disarmed: PLAY doesn't record");
+                engine.stop();
+                check (! rec.isRecording(), "disarmed: STOP leaves nothing open");
+
+                rec.setArmed (true);
+                check (rec.isArmed() && ! rec.isRecording(), "armed: waits for PLAY");
+                engine.play (0);
+                check (rec.isRecording() && ! rec.isInTail(), "armed: PLAY opens a take");
+                check (rec.getLastTake().existsAsFile(), "take file created: " + rec.getLastTake().getFileName());
+                t0 = now;
+                stage = 1;
+                startTimer (50);
+                break;
+
+            case 1:   // 2 s of playback, then stop
+                if (elapsed >= 2.0)
+                {
+                    engine.stop();
+                    check (rec.isRecording() && rec.isInTail(), "STOP: take keeps going (tail)");
+                    t0 = now;
+                    stage = 2;
+                }
+                break;
+
+            case 2:
+                if (elapsed >= 4.5 && stage == 2)
+                {
+                    check (rec.isRecording() && finished.isEmpty(), "4.5 s after STOP: still in the tail");
+                    stage = 3;
+                }
+                break;
+
+            case 3:
+                if (! rec.isRecording() || elapsed > 9.0)
+                {
+                    check (! rec.isRecording() && finished.size() == 1, "take closed after the tail ("
+                           + juce::String (elapsed, 2) + " s after STOP)");
+                    check (elapsed >= 4.9 && elapsed < 6.5, "tail length ~5 s");
+                    checkTake (finished.isEmpty() ? juce::File() : finished[0], 7.0);
+                    check (rec.isArmed(), "still armed after the take");
+
+                    // PLAY during the tail: a new take
+                    engine.play (0);
+                    t0 = now;
+                    stage = 4;
+                }
+                break;
+
+            case 4:
+                if (elapsed >= 0.5)
+                {
+                    engine.stop();
+                    t0 = now;
+                    stage = 5;
+                }
+                break;
+
+            case 5:
+                if (elapsed >= 1.0)
+                {
+                    const auto firstTake = rec.getLastTake();
+                    engine.play (0);
+                    check (finished.size() == 2 && finished[1] == firstTake, "PLAY in the tail closes that take");
+                    check (rec.isRecording() && rec.getLastTake() != firstTake, "... and starts a new one");
+
+                    if (finished.size() == 2)
+                        checkTake (finished[1], 1.5);
+
+                    t0 = now;
+                    stage = 6;
+                }
+                break;
+
+            case 6:
+                if (elapsed >= 0.5)
+                {
+                    rec.setArmed (false);
+                    check (! rec.isRecording() && finished.size() == 3, "disarming closes the running take at once");
+                    engine.stop();
+                    check (! rec.isRecording(), "disarmed: STOP opens nothing");
+                    check (takesDir.findChildFiles (juce::File::findFiles, false, "*.wav").size() == 3, "3 takes in the folder");
+                    finish();
+                }
+                break;
+
+            default:
+                break;
+        }
+    }
+
+    /** Opens a take: stereo, device rate, ~expectedSeconds long, not silent at the start. */
+    void checkTake (const juce::File& f, double expectedSeconds)
+    {
+        juce::AudioFormatManager fm;
+        fm.registerBasicFormats();
+        std::unique_ptr<juce::AudioFormatReader> reader (fm.createReaderFor (f));
+
+        check (reader != nullptr, "take readable: " + f.getFileName());
+
+        if (reader == nullptr)
+            return;
+
+        const double secs = (double) reader->lengthInSamples / reader->sampleRate;
+        const double deviceRate = engine.getEngine().getDeviceManager().getSampleRate();
+        log.add ("        " + f.getFileName() + ": " + juce::String (secs, 3) + " s, " + juce::String (reader->sampleRate)
+                 + " Hz, " + juce::String ((int) reader->numChannels) + " ch, " + juce::String ((int) reader->bitsPerSample) + " bit, "
+                 + juce::String (f.getSize() / 1024) + " KB");
+
+        check (reader->numChannels == 2 && reader->bitsPerSample == 24, "stereo 24-bit");
+        check (std::abs (reader->sampleRate - deviceRate) < 1.0, "at the device sample rate");
+        check (std::abs (secs - expectedSeconds) < 0.35, "length ~" + juce::String (expectedSeconds, 1) + " s");
+
+        const auto played = (int) juce::jmin ((juce::int64) (reader->sampleRate * 1.0), reader->lengthInSamples);
+        juce::AudioBuffer<float> buf (2, played);
+        reader->read (&buf, 0, played, 0, true, true);
+        const float peak = buf.getMagnitude (0, played);
+        log.add ("        peak in the first second: " + juce::String (juce::Decibels::gainToDecibels (peak), 1) + " dB");
+        check (peak > 0.01f, "sound in the played part");
+        check (peak < 0.99f, "no clipping (the tap doesn't double / overload the signal)");
+    }
+
+    void finish()
+    {
+        stopTimer();
+        engine.stop();
+        log.add (juce::String ("rectest ") + (ok ? "PASSED" : "FAILED"));
         outFile.replaceWithText (log.joinIntoString ("\n"));
         std::cout << log.joinIntoString ("\n") << std::endl;
 

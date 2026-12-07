@@ -68,6 +68,7 @@ public:
         midiFxTest = nullptr;
         midiInTest = nullptr;
         bankTest = nullptr;
+        recordTest = nullptr;
         mainWindow = nullptr;
         trackerEngine = nullptr;
     }
@@ -125,6 +126,7 @@ private:
     std::unique_ptr<lt::selftest::MidiOutFxTest> midiFxTest;
     std::unique_ptr<lt::selftest::MidiInTest> midiInTest;
     std::unique_ptr<lt::selftest::PatternBankTest> bankTest;
+    std::unique_ptr<lt::selftest::RecordTest> recordTest;
 
     /** Opens the first .ltproj named on a command line (asks to save changes first). */
     void openProjectsIn (const juce::String& commandLine)
@@ -400,6 +402,12 @@ private:
         if (auto i = args.indexOf ("--banktest"); i >= 0)
         {
             bankTest = std::make_unique<lt::selftest::PatternBankTest> (*trackerEngine, argFile (i), [this] { quit(); });
+            return true;
+        }
+
+        if (auto i = args.indexOf ("--rectest"); i >= 0)
+        {
+            recordTest = std::make_unique<lt::selftest::RecordTest> (*trackerEngine, argFile (i), [this] { quit(); });
             return true;
         }
 

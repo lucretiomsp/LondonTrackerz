@@ -3,6 +3,7 @@
 #include "TrackerSequencerPlugin.h"
 #include "SlicerSamplerPlugin.h"
 #include "ScopeTapPlugin.h"
+#include "OutputRecorder.h"
 #include "PluginHosting.h"
 
 namespace lt
@@ -59,6 +60,10 @@ public:
     void play (int fromRow = 0);
     void stop();
     bool isPlaying() const;
+
+    /** REC: when armed, play() starts a WAV take of the device output and stop() ends it
+        after a 5 s tail (see OutputRecorder). */
+    OutputRecorder& getRecorder() noexcept          { return *recorder; }
 
     void setBpm (double bpm);
     double getBpm() const;
@@ -317,6 +322,7 @@ private:
                         std::make_unique<TrackerEngineBehaviour>() };
     PatternBank patterns;
     std::unique_ptr<te::Edit> edit;
+    std::unique_ptr<OutputRecorder> recorder;
     std::array<Channel, numChannels> channels;
     juce::String midiOutputId;
     std::map<te::Plugin*, juce::String> pluginErrors;   // last error seen per loaded Cmajor patch

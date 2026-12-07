@@ -12,7 +12,7 @@ MainComponent::MainComponent (TrackerEngine& e)
     juce::LookAndFeel::setDefaultLookAndFeel (&lookAndFeel);
 
     for (auto* b : { &playButton, &playRowButton, &stopButton, &editButton, &clearButton, &duplicateButton, &loadButton,
-                     &sliceButton, &audioButton, &trackButton, &instrumentButton, &fxButton, &mixerButton, &helpButton, &scaleButton })
+                     &sliceButton, &audioButton, &trackButton, &instrumentButton, &fxButton, &mixerButton, &helpButton, &scaleButton, &recButton })
     {
         b->setWantsKeyboardFocus (false);
         b->setMouseClickGrabsKeyboardFocus (false);
@@ -37,6 +37,15 @@ MainComponent::MainComponent (TrackerEngine& e)
     playButton.onClick    = [this] { engine.play (0); syncFromEditor(); };
     playRowButton.onClick = [this] { engine.play (patternEditor.getCursorRow()); syncFromEditor(); };
     stopButton.onClick    = [this] { engine.stop(); syncFromEditor(); };
+    recButton.onClick     = [this]
+    {
+        if (std::exchange (recRightClick, false))
+            return showRecordMenu();
+
+        auto& rec = engine.getRecorder();
+        rec.setArmed (! rec.isArmed());
+        updateRecButton();
+    };
     editButton.onClick    = [this] { patternEditor.setEditMode (! patternEditor.isEditMode()); syncFromEditor(); };
     clearButton.onClick   = [this] { patternEditor.performUndoable ([this] { engine.getPattern().clear(); }, engine.getCurrentPattern()); };
     duplicateButton.onClick = [this]
@@ -100,6 +109,13 @@ MainComponent::MainComponent (TrackerEngine& e)
     midiInput.onController = [this] (int cc, int) { if (engine.onLearnCC) engine.onLearnCC (cc); };
     midiInput.setExcludedName (engine.getMidiOutputPortName());
     midiInput.refresh();
+
+    recButton.addMouseListener (this, false);   // mouseDown: tells a right-click from a click
+
+    // REC takes folder (a machine setting, like the MIDI ports)
+    if (auto* props = &engine.getEngine().getPropertyStorage().getPropertiesFile())
+        if (auto saved = props->getValue (recFolderKey); saved.isNotEmpty() && juce::File::isAbsolutePath (saved))
+            engine.getRecorder().setFolder (juce::File (saved));
 
     engine.addChangeListener (this);
     engine.onPluginError = [this] (const juce::String& error) { showError (error); };
@@ -182,7 +198,13 @@ void MainComponent::resized()
     // Column 1: transport buttons (ProTracker keeps them stacked on the left)
     auto col1 = controls.removeFromLeft (220);
     split (col1.removeFromTop (rowH), playButton, playRowButton);
-    split (col1.removeFromTop (rowH), stopButton, editButton);
+    {
+        auto row = col1.removeFromTop (rowH);
+        const int w = row.getWidth() / 3;
+        stopButton.setBounds (row.removeFromLeft (w).reduced (1));
+        recButton.setBounds (row.removeFromLeft (w).reduced (1));
+        editButton.setBounds (row.reduced (1));
+    }
     split (col1.removeFromTop (rowH), clearButton, audioButton);
 
     controls.removeFromLeft (4);
@@ -270,6 +292,70 @@ void MainComponent::timerCallback()
     }
 
     playButton.setToggleState (engine.isPlaying(), juce::dontSendNotification);
+    updateRecButton();
+}
+
+void MainComponent::mouseDown (const juce::MouseEvent& e)
+{
+    if (e.eventComponent == &recButton)
+        recRightClick = e.mods.isPopupMenu();
+}
+
+void MainComponent::updateRecButton()
+{
+    const auto& rec = engine.getRecorder();
+    juce::String text ("REC");
+
+    if (rec.isRecording())
+    {
+        const int secs = (int) rec.getTakeSeconds();
+        text << " " << (secs / 60) << ":" << juce::String (secs % 60).paddedLeft ('0', 2);
+    }
+
+    recButton.setButtonText (text);
+    recButton.setToggleState (rec.isArmed(), juce::dontSendNotification);
+    recButton.setColour (juce::TextButton::textColourOnId, rec.isRecording() ? juce::Colour (0xffff5555)
+                                                                             : lookAndFeel.findColour (juce::TextButton::textColourOnId));
+}
+
+void MainComponent::showRecordMenu()
+{
+    auto& rec = engine.getRecorder();
+    const auto last = rec.getLastTake();
+
+    juce::PopupMenu m;
+    m.addSectionHeader ("REC  -  " + rec.getFolder().getFullPathName());
+    m.addItem (rec.isArmed() ? "Disarm" : "Arm (record from the next PLAY)", [this, &rec]
+    {
+        rec.setArmed (! rec.isArmed());
+        updateRecButton();
+    });
+    m.addSeparator();
+    m.addItem ("Reveal last take" + (last != juce::File() ? "  (" + last.getFileName() + ")" : juce::String()),
+               last.existsAsFile() && ! rec.isRecording(), false, [last] { last.revealToUser(); });
+    m.addItem ("Open takes folder", [&rec]
+    {
+        rec.getFolder().createDirectory();
+        rec.getFolder().startAsProcess();
+    });
+    m.addItem ("Change takes folder...", ! rec.isRecording(), false, [this, &rec]
+    {
+        chooser = std::make_shared<juce::FileChooser> ("Folder for REC takes", rec.getFolder());
+        chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
+                              [this, &rec] (const juce::FileChooser& fc)
+        {
+            const auto dir = fc.getResult();
+
+            if (dir == juce::File())
+                return;
+
+            rec.setFolder (dir);
+            engine.getEngine().getPropertyStorage().getPropertiesFile().setValue (recFolderKey, dir.getFullPathName());
+            restorePatternFocus();
+        });
+    });
+
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&recButton), [this] (int) { restorePatternFocus(); });
 }
 
 //==============================================================================

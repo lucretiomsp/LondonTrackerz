@@ -82,7 +82,8 @@ private:
                      editButton { "EDIT" }, clearButton { "CLEAR" }, duplicateButton { "DUPLICATE" },
                      loadButton { "LOAD SAMPLE" }, sliceButton { "SLICE" }, audioButton { "AUDIO/MIDI" },
                      trackButton { "TRACK" }, instrumentButton { "INSTR" },
-                     fxButton { "FX" }, mixerButton { "MIXER" }, helpButton { "HELP" }, scaleButton { "SCALE OFF" };
+                     fxButton { "FX" }, mixerButton { "MIXER" }, helpButton { "HELP" }, scaleButton { "SCALE OFF" },
+                     recButton { "REC" };
 
     ValueBox bpmBox      { "BPM",      20, 999, 136, 1, 10 };
     ValueBox lengthBox   { "LENGTH",    1, Pattern::maxLength, Pattern::defaultLength, 1, 16 };
@@ -105,7 +106,9 @@ private:
     juce::File projectFile;          // empty = never saved ("Untitled")
     juce::String savedFingerprint;   // project state (without audio data) at the last save / load / new
     bool saveChangesDialogOpen = false;
-    static constexpr int lengthUndoId = 1;   // PatternEditor::performUndoable mergeId of LENGTH box changes
+    bool recRightClick = false;      // the REC button's current click is a right-click (menu)
+    static constexpr int lengthUndoId = 1;
+    static constexpr const char* recFolderKey = "londonTrackerRecFolder";   // PropertiesFile: REC takes folder   // PatternEditor::performUndoable mergeId of LENGTH box changes
 
     juce::String getProjectName() const;
     juce::String computeFingerprint();
@@ -118,6 +121,7 @@ private:
     int currentTrack() const                        { return patternEditor.getCursorTrack(); }
 
     void timerCallback() override;
+    void mouseDown (const juce::MouseEvent&) override;
     void changeListenerCallback (juce::ChangeBroadcaster*) override  { syncFromEditor(); }
     void syncFromEditor();
     void loadSampleFile (int track, const juce::File&);
@@ -125,6 +129,8 @@ private:
     void showTrackMenu (int track);
     void showAudioSettings();   ///< AUDIO/MIDI dialog: MIDI OUT port, MIDI IN, audio device
     void showScaleMenu();       ///< SCALE button: root + scale lock for typed / MIDI IN notes
+    void showRecordMenu();      ///< right-click REC: reveal the last take, takes folder
+    void updateRecButton();
     void showInstrumentMenu (int track);
     void addInstrumentItems (juce::PopupMenu&, int track);
     void loadInstrument (int track, const juce::PluginDescription&);
