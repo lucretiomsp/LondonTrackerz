@@ -129,6 +129,15 @@ private:
     ValueBox countBox { "SLICES", 2, SlicerSamplerPlugin::maxSlices, 16, 1, 8 };
     ValueBox crushBox { "CRUSH", 0, 2, 0 };          // 0 = off, 1 = 12 bit, 2 = 8 bit
     InfoBox infoBox { "INFO" };
+
+    // Second row: tune + tempo (BPM in tenths, 0 = unknown)
+    ValueBox tuneBox { "TUNE", -24, 24, 0, 1, 12 };       // semitones
+    ValueBox fineBox { "FINE", -99, 99, 0, 1, 10 };       // cents
+    ValueBox bpmBox { "BPM", 0, 9990, 0, 10, 100 };
+    juce::TextButton detectButton { "DETECT" }, repitchButton { "REPITCH" };
+    InfoBox tempoBox { "SONG" };
+    void setTuneFromBoxes();
+
     SliceWaveform waveform;
 
     juce::TextButton zoomOutButton { "-" }, zoomInButton { "+" }, zoomAllButton { "ALL" };

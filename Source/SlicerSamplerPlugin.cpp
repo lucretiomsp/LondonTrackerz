@@ -86,6 +86,12 @@ void SlicerSamplerPlugin::applyToBuffer (const te::PluginRenderContext& fc)
 
     handlePendingPreview();
 
+    if (const int cents = tuneCents.load(); cents != appliedTuneCents)
+    {
+        appliedTuneCents = cents;
+        tuneFactor = std::pow (2.0, cents / 1200.0);
+    }
+
     int done = 0;
 
     if (auto* midi = fc.bufferForMidiMessages)
@@ -219,12 +225,40 @@ void SlicerSamplerPlugin::startNote (int note, float velocity)
 
 SlicerSamplerPlugin::Voice& SlicerSamplerPlugin::allocateVoice()
 {
-    // Free voice, else steal the oldest
+    // Polyphony limit: when maxPolyphony notes are already sounding, the oldest one starts
+    // its release fade (it keeps its slot until the fade ends)
+    int sounding = 0;
+    Voice* oldestSounding = nullptr;
+
+    for (auto& v : voices)
+    {
+        if (v.active && v.releaseLeft < 0)
+        {
+            ++sounding;
+
+            if (oldestSounding == nullptr || v.age < oldestSounding->age)
+                oldestSounding = &v;
+        }
+    }
+
+    if (sounding >= maxPolyphony && oldestSounding != nullptr)
+        oldestSounding->releaseLeft = fadeSamples;
+
+    // Free voice, else the releasing voice closest to silence, else the oldest
     for (auto& v : voices)
         if (! v.active)
             return v;
 
-    Voice* voice = &voices[0];
+    Voice* voice = nullptr;
+
+    for (auto& v : voices)
+        if (v.releaseLeft > 0 && (voice == nullptr || v.releaseLeft < voice->releaseLeft))
+            voice = &v;
+
+    if (voice != nullptr)
+        return *voice;
+
+    voice = &voices[0];
 
     for (auto& v : voices)
         if (v.age < voice->age)
@@ -296,7 +330,7 @@ void SlicerSamplerPlugin::render (juce::AudioBuffer<float>& dest, int startSampl
         if (! v.active)
             continue;
 
-        const double inc = v.pitchRatio * bendFactor;
+        const double inc = v.pitchRatio * bendFactor * tuneFactor;
         const int lastIndex = (int) v.end - 1;
 
         for (int i = 0; i < numSamples; ++i)

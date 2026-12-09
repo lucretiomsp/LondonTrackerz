@@ -2,6 +2,9 @@
 #include "TransientSlicer.h"
 #include "CmajorSupport.h"
 
+// Tracktion keeps TempoDetect (SoundTouch BPMDetect, compiled into the module) out of its public header
+#include <tracktion_engine/timestretch/tracktion_TempoDetect.h>
+
 namespace lt
 {
 
@@ -182,6 +185,8 @@ void TrackerEngine::setBpm (double bpm)
     // Keep the Edit's tempo in sync so tempo-aware plugins/effects follow along
     if (auto tempo = edit->tempoSequence.getTempo (0))
         tempo->setBpm (bpm);
+
+    sendChangeMessage();   // (the slice screen shows the song tempo next to the sample's)
 }
 
 double TrackerEngine::getBpm() const
@@ -327,6 +332,93 @@ void TrackerEngine::setCrushBits (int channel, int bits)
         s->setCrushBits (bits);
 
     sendChangeMessage();
+}
+
+void TrackerEngine::setTuneCents (int channel, int cents)
+{
+    if (auto& s = ch (channel).slicer)
+        s->setTuneCents (cents);
+
+    sendChangeMessage();
+}
+
+void TrackerEngine::setSampleBpm (int channel, double bpm)
+{
+    ch (channel).sampleBpm = bpm > 0.0 ? juce::jlimit (1.0, 999.0, bpm) : 0.0;
+    sendChangeMessage();
+}
+
+double TrackerEngine::detectSampleBpm (int channel)
+{
+    auto& c = ch (channel);
+
+    if (c.sample == nullptr || c.sample->getNumSamples() == 0 || c.sampleRate <= 0.0)
+        return 0.0;
+
+    const int start = juce::jlimit (0, c.sample->getNumSamples() - 1, c.rangeStart);
+    const int end = juce::jlimit (start + 1, c.sample->getNumSamples(), c.rangeEnd > 0 ? c.rangeEnd : c.sample->getNumSamples());
+    const int length = end - start;
+    const double seconds = length / c.sampleRate;
+    const int chans = juce::jmin (2, c.sample->getNumChannels());
+
+    // SoundTouch needs several seconds of audio: a short range (a loop) is fed repeatedly
+    te::TempoDetect detect (chans, c.sampleRate);
+    const int total = juce::jmax (length, juce::roundToInt (c.sampleRate * 16.0));
+    constexpr int blockSize = 16384;
+
+    for (int fed = 0; fed < total;)
+    {
+        const int offset = fed % length;
+        const int num = juce::jmin (blockSize, length - offset, total - fed);
+        const float* ptrs[2] = { c.sample->getReadPointer (0, start + offset),
+                                 c.sample->getReadPointer (chans - 1, start + offset) };
+        detect.processSection (ptrs, num);
+        fed += num;
+    }
+
+    double bpm = detect.finishAndDetect();
+
+    if (bpm > 0.0 && te::TempoDetect::getSensibleRange().contains ((float) bpm))
+    {
+        // A loop: a whole number of beats over the range gives the exact tempo
+        if (const auto beats = std::round (seconds * bpm / 60.0); beats >= 1.0)
+            if (const double loopBpm = beats * 60.0 / seconds; std::abs (loopBpm / bpm - 1.0) < 0.04)
+                bpm = loopBpm;
+    }
+    else
+    {
+        // No usable detection: the range as 1, 2, 4 ... beats, nearest the song tempo
+        const double song = getBpm();
+        bpm = 60.0 / seconds;
+
+        while (bpm < song / std::sqrt (2.0) && bpm < 999.0)  bpm *= 2.0;
+        while (bpm >= song * std::sqrt (2.0) && bpm > 1.0)   bpm *= 0.5;
+    }
+
+    setSampleBpm (channel, bpm);
+    return getSampleBpm (channel);
+}
+
+bool TrackerEngine::repitchToTempo (int channel)
+{
+    double sampleBpm = getSampleBpm (channel);
+
+    if (sampleBpm <= 0.0)
+        sampleBpm = detectSampleBpm (channel);
+
+    const double song = getBpm();
+
+    if (sampleBpm <= 0.0 || song <= 0.0)
+        return false;
+
+    // Speed ratio, folded by octaves into [1/sqrt 2, sqrt 2): the smallest pitch change
+    double ratio = song / sampleBpm;
+
+    while (ratio < 1.0 / std::sqrt (2.0))  ratio *= 2.0;
+    while (ratio >= std::sqrt (2.0))       ratio *= 0.5;
+
+    setTuneCents (channel, juce::roundToInt (1200.0 * std::log2 (ratio)));
+    return true;
 }
 
 juce::String TrackerEngine::describeChannel (int channel) const
@@ -1009,6 +1101,7 @@ void TrackerEngine::setSample (int channel, SlicerSamplerPlugin::SampleBuffer bu
     c.slices = { 0 };
     c.rangeStart = 0;
     c.rangeEnd = c.sample != nullptr ? c.sample->getNumSamples() : 0;
+    c.sampleBpm = 0.0;
 
     c.slicer->setSample (c.sample, c.sampleRate);   // (resets the slicer's slices and range too)
     sendChangeMessage();
@@ -1056,6 +1149,7 @@ void TrackerEngine::resetToDefaults()
         setRollCC (i, TrackerSequencerPlugin::defaultRollCC);
         setBendRange (i, TrackerSequencerPlugin::defaultBendRange);
         setCrushBits (i, 0);
+        setTuneCents (i, 0);
         setMode (i, Mode::sampler);
     }
 

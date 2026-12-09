@@ -113,6 +113,27 @@ public:
     int getCrushBits (int channel) const            { return channels[(size_t) channel].slicer->getCrushBits(); }
     void setCrushBits (int channel, int bits);
 
+    /** Sampler tune in cents (-2400..+2400, 0 = original pitch). */
+    int getTuneCents (int channel) const            { return channels[(size_t) channel].slicer->getTuneCents(); }
+    void setTuneCents (int channel, int cents);
+
+    /** The tempo of the track's sample in BPM (0 = unknown): set by detectSampleBpm() or typed
+        on the slice screen. A new sample resets it to 0. */
+    double getSampleBpm (int channel) const         { return channels[(size_t) channel].sampleBpm; }
+    void setSampleBpm (int channel, double bpm);
+
+    /** Guesses the tempo of the sample between its start / end points with Tracktion's TempoDetect
+        (SoundTouch), snapped to a whole number of beats over the range when that's close (loops)
+        and, when detection fails, the range length as a power-of-two number of beats nearest the
+        song tempo. Stores it (setSampleBpm) and returns it; 0 = no sample. */
+    double detectSampleBpm (int channel);
+
+    /** REPITCH: sets the tune so the sample (at getSampleBpm, detected first if unknown) plays at
+        the song tempo, by speed = pitch like a turntable. Folded by octaves to the smallest
+        change (an 85 BPM loop in a 170 BPM song stays as it is, half time). Returns false when
+        there's no sample / tempo. */
+    bool repitchToTempo (int channel);
+
     /** Loads an audio file into a channel's slicer (one slice = whole sample). Returns an error or {}. */
     juce::String loadSample (int channel, const juce::File&);
 
@@ -315,6 +336,7 @@ private:
         juce::String sampleName;
         std::vector<int> slices { 0 };
         int rangeStart = 0, rangeEnd = 0;   // start / end points (end = length after setSample)
+        double sampleBpm = 0.0;             // 0 = unknown
         int previewSlice = -1;      // slice held by auditionFrom() in MIDI OUT mode
     };
 

@@ -534,7 +534,7 @@ void SliceWaveform::mouseDoubleClick (const juce::MouseEvent& e)
 SliceEditor::SliceEditor (TrackerEngine& e)
     : engine (e), waveform (e)
 {
-    for (auto* b : { &autoButton, &clearButton })
+    for (auto* b : { &autoButton, &clearButton, &detectButton, &repitchButton })
     {
         b->setWantsKeyboardFocus (false);
         b->setMouseClickGrabsKeyboardFocus (false);
@@ -579,6 +579,29 @@ SliceEditor::SliceEditor (TrackerEngine& e)
     crushBox.setLabelWidth (60);
     infoBox.setLabelWidth (52);
 
+    // Tune: semitones + cents
+    auto signedFormat = [] (int v) { return v > 0 ? "+" + juce::String (v) : juce::String (v); };
+    tuneBox.formatter = signedFormat;
+    fineBox.formatter = signedFormat;
+    tuneBox.onValueChange = [this] (int) { setTuneFromBoxes(); };
+    fineBox.onValueChange = [this] (int) { setTuneFromBoxes(); };
+
+    // The sample's tempo: typed, or DETECT; REPITCH fits it to the song tempo
+    bpmBox.formatter = [] (int v) { return v <= 0 ? juce::String ("---") : juce::String (v / 10.0, 1); };
+    bpmBox.parser = [] (const juce::String& s) { return juce::roundToInt (s.getDoubleValue() * 10.0); };
+    bpmBox.onValueChange = [this] (int v) { engine.setSampleBpm (waveform.getChannel(), v / 10.0); };
+    detectButton.onClick  = [this] { engine.detectSampleBpm (waveform.getChannel()); };
+    repitchButton.onClick = [this] { engine.repitchToTempo (waveform.getChannel()); };
+
+    for (auto* b : { &tuneBox, &fineBox, &bpmBox })
+        addAndMakeVisible (b);
+
+    addAndMakeVisible (tempoBox);
+    tuneBox.setLabelWidth (50);
+    fineBox.setLabelWidth (50);
+    bpmBox.setLabelWidth (42);
+    tempoBox.setLabelWidth (52);
+
     setWantsKeyboardFocus (true);
     engine.addChangeListener (this);
     updateInfo();
@@ -606,10 +629,32 @@ void SliceEditor::scrollBarMoved (juce::ScrollBar*, double newRangeStart)
     waveform.setViewStart (newRangeStart);
 }
 
+void SliceEditor::setTuneFromBoxes()
+{
+    engine.setTuneCents (waveform.getChannel(), tuneBox.getValue() * 100 + fineBox.getValue());
+}
+
 void SliceEditor::updateInfo()
 {
-    const int bits = engine.getCrushBits (waveform.getChannel());
+    const int channel = waveform.getChannel();
+    const int bits = engine.getCrushBits (channel);
     crushBox.setValue (bits == 12 ? 1 : bits == 8 ? 2 : 0, juce::dontSendNotification);
+
+    // Tune split into semitones + cents of the same sign (-437 = -4 st -37 ct)
+    const int cents = engine.getTuneCents (channel);
+    tuneBox.setValue (cents / 100, juce::dontSendNotification);
+    fineBox.setValue (cents % 100, juce::dontSendNotification);
+
+    const double sampleBpm = engine.getSampleBpm (channel);
+    bpmBox.setValue (juce::roundToInt (sampleBpm * 10.0), juce::dontSendNotification);
+
+    // What the tune makes of the sample's tempo, next to the song tempo
+    auto text = juce::String (engine.getBpm(), 1) + " BPM";
+
+    if (sampleBpm > 0.0)
+        text << "   SAMPLE PLAYS AT " << juce::String (sampleBpm * std::pow (2.0, cents / 1200.0), 1) << " BPM";
+
+    tempoBox.setText (text + "   TUNE " + (cents > 0 ? "+" : "") + juce::String (cents / 100.0, 2) + " ST");
 
     const auto n = (int) engine.getSlices (waveform.getChannel()).size();
     infoBox.setText ("TRACK " + juce::String (waveform.getChannel() + 1).paddedLeft ('0', 2) + "  " + juce::String (n) + (n == 1 ? " SLICE" : " SLICES") + "  CC20: C14 00.." + hex2 (n - 1)
@@ -631,6 +676,14 @@ void SliceEditor::resized()
     clearButton.setBounds (bar.removeFromLeft (130).reduced (1, 0));
     crushBox.setBounds (bar.removeFromLeft (150).reduced (1, 0));
     infoBox.setBounds (bar.reduced (1, 0));
+
+    auto bar2 = r.removeFromTop (30).reduced (0, 1);
+    tuneBox.setBounds (bar2.removeFromLeft (140).reduced (1, 0));
+    fineBox.setBounds (bar2.removeFromLeft (140).reduced (1, 0));
+    bpmBox.setBounds (bar2.removeFromLeft (150).reduced (1, 0));
+    detectButton.setBounds (bar2.removeFromLeft (80).reduced (1, 0));
+    repitchButton.setBounds (bar2.removeFromLeft (90).reduced (1, 0));
+    tempoBox.setBounds (bar2.reduced (1, 0));
 
     // Bottom bar: zoom - / + / ALL and the scroll bar
     auto bottom = r.removeFromBottom (28).withTrimmedTop (2);

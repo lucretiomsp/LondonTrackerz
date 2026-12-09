@@ -16,6 +16,7 @@ namespace te = tracktion::engine;
     - CC 20 (settable: setSliceCC) selects the slice that following notes play (value = slice index, clamped).
     - The note sets the pitch: rootNote (C-3 = MIDI 60) plays the slice at its original pitch.
     - Channel pitch bend: +/- 2 semitones (setBendRange).  CC 123: all notes off.
+    - Tune (setTuneCents): a fixed transpose on top, e.g. from REPITCH (fit a loop to the song tempo).
 */
 class SlicerSamplerPlugin  : public te::Plugin
 {
@@ -61,6 +62,12 @@ public:
     /** Any thread. Channel pitch bend range in semitones (default 2). */
     void setBendRange (int semitones)                        { bendRange.store (juce::jlimit (1, 48, semitones)); }
 
+    /** Any thread. Tune in cents (-2400..+2400 = +/-2 octaves, 0 = original pitch): transposes
+        every voice (notes and the click preview), including the ones already sounding. */
+    static constexpr int maxTuneCents = 2400;
+    void setTuneCents (int cents)                            { tuneCents.store (juce::jlimit (-maxTuneCents, maxTuneCents, cents)); }
+    int getTuneCents() const noexcept                        { return tuneCents.load(); }
+
     /** Any thread (the slice screen's playheads). Appends where each sounding voice (notes from
         the pattern / keyboard and the click preview) is in the sample, in samples, as of the
         last rendered block. Empty when nothing plays. */
@@ -104,7 +111,10 @@ private:
         uint64_t age = 0;
     };
 
-    static constexpr int numVoices = 16;
+    // At most maxPolyphony notes sound at once; the extra slot only lets a note pushed out by
+    // a new one finish its short release fade instead of being cut (no click)
+    static constexpr int maxPolyphony = 2;
+    static constexpr int numVoices = maxPolyphony + 1;
 
     juce::CriticalSection lock;
     SampleBuffer sample;
@@ -125,6 +135,9 @@ private:
     std::atomic<int> crushBits { 0 };
     std::atomic<int> sliceCC { sliceSelectCC };
     std::atomic<int> bendRange { 2 };
+    std::atomic<int> tuneCents { 0 };
+    int appliedTuneCents = 0;                  // audio thread: what tuneFactor was computed for
+    double tuneFactor = 1.0;
     double crushPhase = 1.0;                   // sample & hold rate reduction state
     float crushHeld[2] {};
 

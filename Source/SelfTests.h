@@ -47,6 +47,8 @@
                                             typed "#(5 16) euclidean" fills a Euclidean rhythm (opens a window briefly)
       <app>         --rangetest <out.png>
                                             sample start / end points: clamping, renders, S / E marker drag, project round trip
+      <app>         --tunetest <out.png>    sampler TUNE (playback speed), DETECT BPM on a synthetic loop, REPITCH to the
+                                            song tempo (octave folding), SLICE screen boxes, project round trip
       <app>         --playheadtest <out.png> SLICE screen playheads: sampler voice positions after offline renders
                                             (pattern notes, click preview), drawn on the waveform
 */
@@ -2205,6 +2207,141 @@ inline bool runRangeTest (TrackerEngine& engine, const juce::File& png)
            "start / end restored from the project (" + juce::String (engine.getSampleStart (0)) + ".." + juce::String (engine.getSampleEnd (0)) + ")");
 
     std::cout << "rangetest " << (ok ? "PASSED" : "FAILED") << std::endl;
+    return ok;
+}
+
+//==============================================================================
+/** Sampler tune + tempo on track 1: TUNE +12 doubles the playback speed (playhead after an
+    offline render), DETECT on a synthetic 120 BPM drum loop (also with a 2 s range, fed
+    repeatedly), REPITCH to 136 BPM (= +217 cents) and octave folding, the SLICE screen boxes
+    follow, project round trip. Writes <out.png> (the SLICE screen). */
+inline bool runTuneTest (TrackerEngine& engine, const juce::File& png)
+{
+    bool ok = true;
+    auto check = [&ok] (bool cond, const juce::String& what)
+    {
+        std::cout << (cond ? "  ok      " : "  FAILED  ") << what << std::endl;
+        ok = ok && cond;
+    };
+
+    const double sr = 44100.0;
+
+    for (int i = 1; i < TrackerEngine::numChannels; ++i)
+        engine.setMuted (i, true);
+
+    // --- tune: a 1 s sine, C-3 for 0.3 s plays 0.3 s of it; +12 st plays 0.6 s
+    {
+        const int len = (int) sr;
+        auto sine = std::make_shared<juce::AudioBuffer<float>> (1, len);
+
+        for (int i = 0; i < len; ++i)
+            sine->setSample (0, i, 0.5f * (float) std::sin (juce::MathConstants<double>::twoPi * 440.0 * i / sr));
+
+        engine.setSample (0, sine, sr, "sine");
+        auto& p = engine.getPattern();
+        const auto wav = png.getParentDirectory().getChildFile (png.getFileNameWithoutExtension() + "_render.wav");
+
+        auto positionAfter = [&] (double seconds) -> int
+        {
+            p.clear();
+            p.setStep (0, 0, makeStep (60, 0x7f, {}));
+
+            if (! engine.renderToFile (wav, seconds))
+                return -2;
+
+            const auto pos = engine.getPlayPositions (0);
+            return pos.size() == 1 ? pos[0] : -1;
+        };
+
+        const double tolerance = sr * 0.06;
+        engine.setTuneCents (0, 1200);
+        check (engine.getTuneCents (0) == 1200, "tune set to +1200 cents");
+        const int up = positionAfter (0.3);
+        check (std::abs (up - 0.6 * sr) < tolerance, "TUNE +12: after 0.3 s the playhead is at " + juce::String (up) + " (~" + juce::String ((int) (0.6 * sr)) + ")");
+
+        engine.setTuneCents (0, -1200);
+        const int down = positionAfter (0.4);
+        check (std::abs (down - 0.2 * sr) < tolerance, "TUNE -12: after 0.4 s the playhead is at " + juce::String (down) + " (~" + juce::String ((int) (0.2 * sr)) + ")");
+
+        engine.setTuneCents (0, 9999);
+        check (engine.getTuneCents (0) == SlicerSamplerPlugin::maxTuneCents, "tune clamped to +2400");
+        engine.setTuneCents (0, 0);
+        p.clear();
+    }
+
+    // --- a 120 BPM drum loop, 4 bars (8 s): kick on the beats, hats on the off-beats
+    const double loopBpm = 120.0;
+    const int beatLen = juce::roundToInt (sr * 60.0 / loopBpm);
+    const int loopLen = beatLen * 16;
+    auto loop = std::make_shared<juce::AudioBuffer<float>> (2, loopLen);
+    loop->clear();
+    juce::Random rng (1234);
+
+    for (int beat = 0; beat < 16; ++beat)
+    {
+        for (int i = 0; i < beatLen / 2; ++i)   // kick: 55 Hz sine with a fast decay
+        {
+            const float env = std::exp (-(float) i / (float) (sr * 0.06));
+            const float s = 0.9f * env * (float) std::sin (juce::MathConstants<double>::twoPi * 55.0 * i / sr);
+            loop->addSample (0, beat * beatLen + i, s);
+            loop->addSample (1, beat * beatLen + i, s);
+        }
+
+        for (int i = 0; i < beatLen / 4; ++i)   // hat: noise burst on the off-beat
+        {
+            const float env = std::exp (-(float) i / (float) (sr * 0.01));
+            const float s = 0.3f * env * (rng.nextFloat() * 2.0f - 1.0f);
+            loop->addSample (0, beat * beatLen + beatLen / 2 + i, s);
+            loop->addSample (1, beat * beatLen + beatLen / 2 + i, s);
+        }
+    }
+
+    engine.setSample (0, loop, sr, "loop120");
+    check (engine.getSampleBpm (0) == 0.0, "new sample: BPM unknown");
+
+    const double detected = engine.detectSampleBpm (0);
+    check (std::abs (detected - loopBpm) < 0.5, "DETECT on the 8 s loop: " + juce::String (detected, 2) + " BPM");
+
+    engine.setSampleRange (0, 0, beatLen * 4);   // one bar (2 s): fed repeatedly to SoundTouch
+    const double detectedBar = engine.detectSampleBpm (0);
+    check (std::abs (detectedBar - loopBpm) < 0.5, "DETECT on a 1 bar range: " + juce::String (detectedBar, 2) + " BPM");
+
+    engine.setBpm (136.0);
+    check (engine.repitchToTempo (0), "REPITCH to 136 BPM");
+    const int expected = juce::roundToInt (1200.0 * std::log2 (136.0 / detectedBar));
+    check (engine.getTuneCents (0) == expected, "tune " + juce::String (engine.getTuneCents (0)) + " cents (expected " + juce::String (expected) + ")");
+
+    engine.setSampleBpm (0, 68.0);   // half the song tempo: plays half time, no change
+    engine.repitchToTempo (0);
+    check (engine.getTuneCents (0) == 0, "68 BPM in a 136 song: folded to 0 cents (" + juce::String (engine.getTuneCents (0)) + ")");
+
+    engine.setSampleBpm (0, 0.0);   // unknown: REPITCH detects first
+    engine.repitchToTempo (0);
+    check (std::abs (engine.getSampleBpm (0) - loopBpm) < 0.5 && engine.getTuneCents (0) == expected,
+           "REPITCH with an unknown BPM detects it first (" + juce::String (engine.getSampleBpm (0), 2) + " BPM, " + juce::String (engine.getTuneCents (0)) + " cents)");
+
+    // --- the SLICE screen shows it
+    MainComponent mc (engine);
+    mc.showSliceScreen (true);
+    mc.getSliceEditor().setChannel (0);
+    engine.setTuneCents (0, -437);
+    engine.dispatchPendingMessages();
+    writePng (mc, png);
+
+    // --- project round trip
+    engine.setTuneCents (0, expected);
+    const double bpmBefore = engine.getSampleBpm (0);
+    const auto state = ProjectFile::createState (engine, true);
+    engine.resetToDefaults();
+    check (engine.getTuneCents (0) == 0, "reset: tune 0");
+    ProjectFile::restoreState (engine, state);
+    check (engine.getTuneCents (0) == expected && std::abs (engine.getSampleBpm (0) - bpmBefore) < 0.001,
+           "tune + sample BPM restored from the project (" + juce::String (engine.getTuneCents (0)) + " cents, " + juce::String (engine.getSampleBpm (0), 2) + " BPM)");
+
+    for (int i = 1; i < TrackerEngine::numChannels; ++i)
+        engine.setMuted (i, false);
+
+    std::cout << "tunetest " << (ok ? "PASSED" : "FAILED") << std::endl;
     return ok;
 }
 

@@ -18,7 +18,7 @@ public:
                 || cl.contains ("--scopetest") || cl.contains ("--projectload") || cl.contains ("--undotest") || cl.contains ("--transposetest")
                 || cl.contains ("--duplicatetest") || cl.contains ("--cmajorviewtest") || cl.contains ("--scaletest")
                 || cl.contains ("--filltest") || cl.contains ("--mixertest") || cl.contains ("--monotest")
-                || cl.contains ("--melodictest") || cl.contains ("--playheadtest");
+                || cl.contains ("--melodictest") || cl.contains ("--playheadtest") || cl.contains ("--tunetest");
     }
 
     static bool isPluginScanProcess (const juce::String& commandLine)
@@ -386,6 +386,14 @@ private:
         if (auto i = args.indexOf ("--rangetest"); i >= 0)
         {
             const bool ok = lt::selftest::runRangeTest (*trackerEngine, argFile (i));
+            setApplicationReturnValue (ok ? 0 : 1);
+            quit();
+            return true;
+        }
+
+        if (auto i = args.indexOf ("--tunetest"); i >= 0)
+        {
+            const bool ok = lt::selftest::runTuneTest (*trackerEngine, argFile (i));
             setApplicationReturnValue (ok ? 0 : 1);
             quit();
             return true;
