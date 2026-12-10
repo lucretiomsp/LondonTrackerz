@@ -1,1 +1,10 @@
-{"CmajorVersion":	1,"ID":	"pharo.DJFilter","version":	"1.0","name":	"DJFilter","description":	"A DJFilter generated in Pharo using Phausto","manufacturer":	"Pharo Association","isInstrument":	false,"source":	[ "DJFilter.cmajor" ]}
+
+{"CmajorVersion":	1,
+"ID":	"pharo.DJFilter",
+"version":	"1.0",
+"name":	"DJFilter",
+"description":	"A DJFilter generated in Pharo using Phausto",
+"manufacturer":	"Soft Computing",
+"isInstrument":	false,
+"source":	[ "DJFilter.cmajor" ]
+}
