@@ -18,7 +18,8 @@ public:
                 || cl.contains ("--scopetest") || cl.contains ("--projectload") || cl.contains ("--undotest") || cl.contains ("--transposetest")
                 || cl.contains ("--duplicatetest") || cl.contains ("--cmajorviewtest") || cl.contains ("--scaletest")
                 || cl.contains ("--filltest") || cl.contains ("--mixertest") || cl.contains ("--monotest")
-                || cl.contains ("--melodictest") || cl.contains ("--playheadtest") || cl.contains ("--tunetest");
+                || cl.contains ("--melodictest") || cl.contains ("--playheadtest") || cl.contains ("--tunetest")
+                || cl.contains ("--detecttest");
     }
 
     static bool isPluginScanProcess (const juce::String& commandLine)
@@ -128,7 +129,8 @@ private:
     std::unique_ptr<lt::selftest::PatternBankTest> bankTest;
     std::unique_ptr<lt::selftest::RecordTest> recordTest;
 
-    /** Opens the first .ltproj named on a command line (asks to save changes first). */
+    /** Opens the first .ltproj named on a command line (asks to save changes first); a .wav is a loop sent
+        from MiniDaw: it goes into track 1, auto-sliced. */
     void openProjectsIn (const juce::String& commandLine)
     {
         auto* mc = mainWindow != nullptr ? mainWindow->getMainComponent() : nullptr;
@@ -143,6 +145,14 @@ private:
             if (file.hasFileExtension (lt::ProjectFile::fileExtension) && file.existsAsFile())
             {
                 mc->openProjectFile (file);
+                return;
+            }
+
+            if (file.hasFileExtension ("wav") && file.existsAsFile())   // "Send to Tracker" from MiniDaw
+            {
+                // the slice count is in the name: "loop_s<count>.wav"
+                const auto count = file.getFileNameWithoutExtension().fromLastOccurrenceOf ("_s", false, false).getIntValue();
+                mc->importLoop (file, count >= 2 ? count : 16);
                 return;
             }
         }
@@ -394,6 +404,17 @@ private:
         if (auto i = args.indexOf ("--tunetest"); i >= 0)
         {
             const bool ok = lt::selftest::runTuneTest (*trackerEngine, argFile (i));
+            setApplicationReturnValue (ok ? 0 : 1);
+            quit();
+            return true;
+        }
+
+        if (auto i = args.indexOf ("--detecttest"); i >= 0)
+        {
+            // --detecttest <sample> [songBpm]: what DETECT / REPITCH make of any sample (prints to stdout)
+            const auto sample = argFile (i);
+            const double song = args.size() > i + 2 ? args[i + 2].getDoubleValue() : 0.0;
+            const bool ok = lt::selftest::runDetectTest (*trackerEngine, sample, song);
             setApplicationReturnValue (ok ? 0 : 1);
             quit();
             return true;

@@ -2346,6 +2346,28 @@ inline bool runTuneTest (TrackerEngine& engine, const juce::File& png)
 }
 
 //==============================================================================
+/** Loads any sample and prints what DETECT and REPITCH make of it (for checking real loops locally). */
+inline bool runDetectTest (TrackerEngine& engine, const juce::File& sample, double songBpm)
+{
+    const auto error = engine.loadSample (0, sample);
+
+    if (error.isNotEmpty())
+    {
+        std::cout << "load failed: " << error << std::endl;
+        return false;
+    }
+
+    if (songBpm > 0.0)
+        engine.setBpm (songBpm);
+
+    const double bpm = engine.detectSampleBpm (0);
+    std::cout << "DETECT: " << juce::String (bpm, 3) << " BPM  (song " << engine.getBpm() << ")" << std::endl;
+    engine.repitchToTempo (0);
+    std::cout << "REPITCH: " << engine.getTuneCents (0) << " cents" << std::endl;
+    return true;
+}
+
+//==============================================================================
 /** Routes track 2 to the macOS IAC bus (a loopback), plays live and logs what comes back in. */
 class MidiOutTest  : private juce::MidiInputCallback,
                      private juce::Timer

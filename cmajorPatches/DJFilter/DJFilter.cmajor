@@ -1,0 +1,179 @@
+/* ------------------------------------------------------------
+name: "MyApp"
+Code generated with Faust 2.78.1 (https://faust.grame.fr)
+Compilation options: -lang cmajor-poly -ec -ct 1 -cn DJFilter -es 1 -mcd 16 -mdd 1024 -mdy 33 -single -ftz 0
+------------------------------------------------------------ */
+namespace faust 
+{
+	processor DJFilter
+	{
+		input event float32 event_HiPass [[ name: "HiPass", min: 0.001f, max: 1.0f, init: 0.001f, step: 0.001f ]];
+		input event float32 event_LowPass [[ name: "LowPass", min: 0.0f, max: 1.0f, init: 1.0f, step: 0.001f ]];
+		input event float32 event_Rezonance [[ name: "Rezonance", min: 1.0f, max: 8.0f, init: 1.0f, step: 0.001f ]];
+		input stream float32 input0;
+		output stream float32 output0;
+		output stream float32 output1;
+		int32 fSampleRate;
+		float32 fConst0;
+		float32 fHslider0;
+		float32 fSlow0;
+		float32 fSlow1;
+		float32 fSlow2;
+		float32 fHslider1;
+		float32 fSlow3;
+		float32 fSlow4;
+		float32 fSlow5;
+		float32 fSlow6;
+		float32 fHslider2;
+		float32 fSlow7;
+		float32 fSlow8;
+		float32 fSlow9;
+		float32 fSlow10;
+		float32 fSlow11;
+		float32 fSlow12;
+		float32 fSlow13;
+		float32 fSlow14;
+		float32[2] fRec5;
+		float32[2] fRec6;
+		float32[2] fRec7;
+		float32 fSlow15;
+		float32 fSlow16;
+		float32[2] fRec1;
+		float32 fSlow17;
+		float32[2] fRec2;
+		float32[2] fRec3;
+		bool fUpdated;
+		
+		
+		// HiPass [init = 0.001f, min = 0.001f, max = 1.0f, step = 0.001f] 
+		event event_HiPass (float32 val) { fUpdated ||= (fHslider2 != val); fHslider2 = val; } 
+		// LowPass [init = 1.0f, min = 0.0f, max = 1.0f, step = 0.001f] 
+		event event_LowPass (float32 val) { fUpdated ||= (fHslider0 != val); fHslider0 = val; } 
+		// Rezonance [init = 1.0f, min = 1.0f, max = 8.0f, step = 0.001f] 
+		event event_Rezonance (float32 val) { fUpdated ||= (fHslider1 != val); fHslider1 = val; } 
+		
+		float32 copysign(float32 x, float32 y) { return abs(x) * ((y < 0.0f) ? -1.0f : 1.0f); }
+		float32 round(float32 x) { return float32(roundToInt(x)); }
+		
+		int getNumInputs() { return 1; }
+		
+		int getNumOuputs() { return 2; }
+		
+		void classInit (int sample_rate)
+		{
+		}
+		
+		void instanceConstants (int sample_rate)
+		{
+			fSampleRate = sample_rate;
+			fConst0 = 6.2831855f / min (1.92e+05f, max (1.0f, float32 (fSampleRate)));
+		}
+		
+		void instanceResetUserInterface()
+		{
+			fUpdated = true;
+			fHslider0 = 1.0f;
+			fHslider1 = 1.0f;
+			fHslider2 = 0.001f;
+		}
+		
+		void instanceClear()
+		{
+			for (int32 l0 = 0; l0 < 2; l0 = l0 + 1) {
+				fRec5.at (l0) = 0.0f;
+			}
+			for (int32 l1 = 0; l1 < 2; l1 = l1 + 1) {
+				fRec6.at (l1) = 0.0f;
+			}
+			for (int32 l2 = 0; l2 < 2; l2 = l2 + 1) {
+				fRec7.at (l2) = 0.0f;
+			}
+			for (int32 l3 = 0; l3 < 2; l3 = l3 + 1) {
+				fRec1.at (l3) = 0.0f;
+			}
+			for (int32 l4 = 0; l4 < 2; l4 = l4 + 1) {
+				fRec2.at (l4) = 0.0f;
+			}
+			for (int32 l5 = 0; l5 < 2; l5 = l5 + 1) {
+				fRec3.at (l5) = 0.0f;
+			}
+		}
+		
+		void init()
+		{
+			let sample_rate = int(processor.frequency);
+			// classInit is not called here since the tables are actually not shared between instances
+			instanceInit (sample_rate);
+		}
+		
+		void instanceInit (int sample_rate)
+		{
+			// classInit has to be called for each instance since the tables are actually not shared between instances
+			classInit (sample_rate);
+			instanceConstants (sample_rate);
+			instanceResetUserInterface();
+			instanceClear();
+		}
+		
+		
+		void control()
+		{
+			fSlow0 = tan (fConst0 * pow (1e+01f, 3.0f * fHslider0 + 1.0f));
+			fSlow1 = fSlow0 + 1.0f;
+			fSlow2 = fSlow0 / fSlow1;
+			fSlow3 = fHslider1 + -0.70710677f;
+			fSlow4 = 1.0f - fSlow2;
+			fSlow5 = 1.0f / (1.0f - 0.21521823f * (fSlow3 * fSlow0 * fSlow4 / fSlow1));
+			fSlow6 = 1.0f / fSlow1;
+			fSlow7 = tan (fConst0 * pow (1e+01f, 3.0f * fHslider2 + 1.0f));
+			fSlow8 = fSlow7 + 1.0f;
+			fSlow9 = fSlow7 / fSlow8;
+			fSlow10 = 1.0f - 0.21521823f * (fSlow7 * fSlow3 * (1.0f - fSlow9) / fSlow8);
+			fSlow11 = 1.0f / fSlow10;
+			fSlow12 = 1.0f / fSlow8;
+			fSlow13 = 2.0f * fSlow9;
+			fSlow14 = 0.21521823f * (fSlow3 / fSlow10);
+			fSlow15 = 0.21521823f * fSlow3 * fSlow4;
+			fSlow16 = 2.0f * fSlow2;
+			fSlow17 = 0.21521823f * fSlow3;
+		}
+
+		void main()
+		{
+			// DSP loop running forever...
+			loop
+			{
+				if (fUpdated) { fUpdated = false; control(); }
+				
+				// Computes one sample
+				float32 fTemp0 = input0;
+				float32 fTemp1 = fTemp0 - fRec7[1];
+				float32 fTemp2 = fTemp0 - (fRec7[1] + fSlow12 * (fSlow7 * fTemp1 - fRec5[1] + fSlow9 * fRec6[1]));
+				float32 fRec4 = fSlow11 * fTemp2;
+				float32 fTemp3 = fSlow14 * fTemp2;
+				float32 fTemp4 = fTemp3 - fRec6[1];
+				fRec5[0] = fRec5[1] + fSlow13 * (fTemp3 - (fSlow9 * fTemp4 + fRec5[1] + fRec6[1]));
+				fRec6[0] = fRec6[1] + fSlow13 * fTemp4;
+				fRec7[0] = fRec7[1] + fSlow13 * fTemp1;
+				float32 fTemp5 = fRec4 - fRec3[1];
+				float32 fTemp6 = fSlow5 * (fRec3[1] + fSlow6 * (fSlow0 * fTemp5 + fSlow15 * fRec1[1] - fRec2[1])) - fRec1[1];
+				float32 fTemp7 = fRec1[1] + fSlow2 * fTemp6;
+				float32 fRec0 = fTemp7;
+				fRec1[0] = fRec1[1] + fSlow16 * fTemp6;
+				fRec2[0] = fRec2[1] + fSlow16 * (fSlow17 * fTemp7 - fRec2[1]);
+				fRec3[0] = fRec3[1] + fSlow16 * fTemp5;
+				output0 <- fRec0;
+				output1 <- fRec0;
+				fRec5[1] = fRec5[0];
+				fRec6[1] = fRec6[0];
+				fRec7[1] = fRec7[0];
+				fRec1[1] = fRec1[0];
+				fRec2[1] = fRec2[0];
+				fRec3[1] = fRec3[0];
+				
+				// Moves all streams forward by one 'tick'
+				advance();
+			}
+		}
+	}
+}

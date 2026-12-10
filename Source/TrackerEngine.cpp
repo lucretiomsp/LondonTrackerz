@@ -378,16 +378,23 @@ double TrackerEngine::detectSampleBpm (int channel)
 
     double bpm = detect.finishAndDetect();
 
+    bool snapped = false;
+
     if (bpm > 0.0 && te::TempoDetect::getSensibleRange().contains ((float) bpm))
     {
         // A loop: a whole number of beats over the range gives the exact tempo
         if (const auto beats = std::round (seconds * bpm / 60.0); beats >= 1.0)
             if (const double loopBpm = beats * 60.0 / seconds; std::abs (loopBpm / bpm - 1.0) < 0.04)
+            {
                 bpm = loopBpm;
+                snapped = true;
+            }
     }
-    else
+
+    if (! snapped)
     {
-        // No usable detection: the range as 1, 2, 4 ... beats, nearest the song tempo
+        // No usable detection (SoundTouch is unreliable on short breaks, and a loop is a whole number
+        // of beats anyway): the range as 1, 2, 4 ... beats, nearest the song tempo
         const double song = getBpm();
         bpm = 60.0 / seconds;
 

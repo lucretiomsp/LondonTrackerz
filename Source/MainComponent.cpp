@@ -12,7 +12,7 @@ MainComponent::MainComponent (TrackerEngine& e)
     juce::LookAndFeel::setDefaultLookAndFeel (&lookAndFeel);
 
     for (auto* b : { &playButton, &playRowButton, &stopButton, &editButton, &clearButton, &duplicateButton, &loadButton,
-                     &sliceButton, &audioButton, &trackButton, &instrumentButton, &fxButton, &mixerButton, &helpButton, &scaleButton, &recButton })
+                     &sliceButton, &audioButton, &trackButton, &instrumentButton, &fxButton, &mixerButton, &scaleButton, &recButton })
     {
         b->setWantsKeyboardFocus (false);
         b->setMouseClickGrabsKeyboardFocus (false);
@@ -64,7 +64,6 @@ MainComponent::MainComponent (TrackerEngine& e)
     trackButton.onClick   = [this] { showTrackMenu (currentTrack()); };
     instrumentButton.onClick = [this] { showInstrumentMenu (currentTrack()); };
     fxButton.onClick         = [this] { showEffectsMenu (currentTrack()); };
-    helpButton.onClick       = [this] { showHelp(); };
     scaleButton.onClick      = [this] { showScaleMenu(); };
 
     // --- mixer
@@ -160,26 +159,17 @@ void MainComponent::paint (juce::Graphics& g)
     g.drawFittedText (getProjectName().toUpperCase() + "     v0.2  -  8 CHANNELS  -  TRACKTION ENGINE  -  MIDI 2.0",
                       versionArea, juce::Justification::centredRight, 1, 1.0f);
 
-    // Footer: key help
-    drawPanel (g, footerArea);
-    g.setFont (trackerFont (12.0f, false));
-    g.setColour (Palette::panelText);
-    g.drawFittedText ("SPACE play  RET from row  ESC edit  A-' keys  Z/X oct  C/V vel  TAB track  1 off  0-F hex  DEL clear  Cmd+I ins  "
-                      "Shift+BKSP del row  Shift+arrows select  Cmd+C/X/V  Cmd+Z undo  Cmd+Up/Dn transpose  header click: track menu  SK: slice keys\n"
-                      "FX:  Cxx vv CC   C14 vv slice   Nxx vv per-note CC   P pn-bend   B bend   A poly-pressure   G program   "
-                      "D delay   X cut   R retrig   Y chance   Ixx yy loop xx of yy   Jxx yy arp   S slide   Vxx yy vibrato   (6 ticks/row, 40 = bend centre)",
-                      footerArea.reduced (8, 2), juce::Justification::centred, 3);
 }
 
 void MainComponent::resized()
 {
     auto r = getLocalBounds();
-    titleArea = r.removeFromTop (30);
-    footerArea = r.removeFromBottom (44);
+    titleArea = r.removeFromTop (45);
+    footerArea = {};
 
     // Title strip: logo + SOFT COMPUTING TRACKER | bank / pattern buttons | version (if there's room)
     versionArea = titleArea.reduced (6, 0);
-    logoArea = versionArea.removeFromLeft (40).reduced (0, 3);
+    logoArea = versionArea.removeFromLeft (60).reduced (0, 4);
     versionArea.removeFromLeft (8);
     titleTextArea = versionArea.removeFromLeft (juce::GlyphArrangement::getStringWidthInt (trackerFont (18.0f), appDisplayName) + 4);
     versionArea.removeFromLeft (12);
@@ -232,7 +222,6 @@ void MainComponent::resized()
     trackButton.setBounds (row3.removeFromLeft (row3W / 4).reduced (1));
     instrumentButton.setBounds (row3.removeFromLeft (row3W / 6).reduced (1));
     fxButton.setBounds (row3.removeFromLeft (row3W / 6).reduced (1));
-    helpButton.setBounds (row3.removeFromRight (row3W / 8).reduced (1));
     mixerButton.setBounds (row3.removeFromRight (row3W / 6).reduced (1));
 
     patternEditor.setBounds (r.reduced (4, 2));
@@ -299,6 +288,8 @@ void MainComponent::mouseDown (const juce::MouseEvent& e)
 {
     if (e.eventComponent == &recButton)
         recRightClick = e.mods.isPopupMenu();
+    else if (e.eventComponent == this && logoArea.contains (e.getPosition()))
+        showHelp();
 }
 
 void MainComponent::updateRecButton()
@@ -559,6 +550,23 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
     {
         showHelp();
         return true;
+    }
+
+    // Cmd+E: EDIT mode on / off, Cmd+L: slice screen on / off
+    if (! mods.isShiftDown() && ! mods.isAltDown())
+    {
+        if (key.getKeyCode() == 'E')
+        {
+            patternEditor.setEditMode (! patternEditor.isEditMode());
+            syncFromEditor();
+            return true;
+        }
+
+        if (key.getKeyCode() == 'L')
+        {
+            showView (view == View::slice ? View::pattern : View::slice);
+            return true;
+        }
     }
 
     // Project: Cmd+N new, Cmd+O open, Cmd+S save, Cmd+Shift+S save as
@@ -1058,6 +1066,12 @@ void MainComponent::loadSampleFile (int track, const juce::File& f)
         trackBox.setText ("ERROR: " + error);
         trackBox.setTextColour (juce::Colour (0xffff6666));
     }
+}
+
+void MainComponent::importLoop (const juce::File& f, int numSlices)
+{
+    loadSampleFile (0, f);
+    engine.autoSlice (0, numSlices);
 }
 
 bool MainComponent::isInterestedInFileDrag (const juce::StringArray& files)

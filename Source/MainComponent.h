@@ -32,6 +32,8 @@ public:
     // Project (.ltproj) - see ProjectFile.h
     void newProject();                              ///< asks to save changes first
     void openProject();                             ///< file browser, asks to save changes first
+    /** "Send to Tracker" from MiniDaw: loads the audio file into track 1 and auto-slices it. */
+    void importLoop (const juce::File&, int numSlices = 16);
     void openProjectFile (const juce::File&);       ///< asks to save changes first
     /** Saves to the current file (or asks for one); onDone (true) once it's written. */
     void saveProject (std::function<void (bool saved)> onDone = {});
@@ -82,7 +84,7 @@ private:
                      editButton { "EDIT" }, clearButton { "CLEAR" }, duplicateButton { "DUPLICATE" },
                      loadButton { "LOAD SAMPLE" }, sliceButton { "SLICE" }, audioButton { "AUDIO/MIDI" },
                      trackButton { "TRACK" }, instrumentButton { "INSTR" },
-                     fxButton { "FX" }, mixerButton { "MIXER" }, helpButton { "HELP" }, scaleButton { "SCALE OFF" },
+                     fxButton { "FX" }, mixerButton { "MIXER" }, scaleButton { "SCALE OFF" },
                      recButton { "REC" };
 
     ValueBox bpmBox      { "BPM",      20, 999, 136, 1, 10 };
