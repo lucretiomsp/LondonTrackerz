@@ -367,6 +367,7 @@ private:
 
     Channel& ch (int i)                             { return channels[(size_t) juce::jlimit (0, numChannels - 1, i)]; }
     void updateOutputRouting();
+    void ensureStereoOutput();
     void updatePluginEnablement (Channel&);
     void updateCcMap (Channel&);
     void forgetCcMappings (Channel&, te::Plugin*);   // before a plugin leaves the channel

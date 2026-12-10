@@ -65,12 +65,41 @@ TrackerEngine::TrackerEngine()
 
     loadDefaultSamples();
     setBpm (136.0);   // default tempo
+    ensureStereoOutput();
     updateOutputRouting();
     edit->getTransport().ensureContextAllocated();
     recorder = std::make_unique<OutputRecorder> (engine.getDeviceManager());
 
     if (cmajor::isAvailable())
         startTimer (500);
+}
+
+// A saved device layout can leave the audio output as a single mono channel ("Output 1"):
+// the stereo tracks then play on the left only. Always run the outputs as stereo pairs.
+void TrackerEngine::ensureStereoOutput()
+{
+    auto& dm = engine.getDeviceManager();
+    auto* def = dm.getDefaultWaveOutDevice();
+
+    // Stereo already (or no audio device at all): nothing to do
+    if (def != nullptr && def->getChannels().getNumChannels() >= 2)
+        return;
+
+    if (dm.getWaveOutputDevices().empty())
+        return;
+
+    dm.setAllWaveOutputsToNumChannels (2);
+
+    // The default may now be gone or still mono: pick the first stereo output
+    auto* now = dm.getDefaultWaveOutDevice();
+
+    if (now == nullptr || now->getChannels().getNumChannels() < 2)
+        for (auto* d : dm.getWaveOutputDevices())
+            if (d->getChannels().getNumChannels() >= 2)
+            {
+                dm.setDefaultWaveOutDevice (d->getDeviceID());
+                break;
+            }
 }
 
 TrackerEngine::~TrackerEngine()
