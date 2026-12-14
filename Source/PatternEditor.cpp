@@ -76,6 +76,9 @@ juce::String PatternEditor::describeScale() const
 void PatternEditor::setEditMode (bool shouldEdit)
 {
     editMode = shouldEdit;
+
+    if (editMode)
+        liveArmed = false;   // LIVE and EDIT exclude each other
     repaint();
 }
 
@@ -220,7 +223,7 @@ int PatternEditor::getCentreRow() const
     const auto playing = engine.getPlayingRow();
 
     // Plain play: the view follows the play position.  Rec (edit) mode: the view stays on the cursor.
-    if (playing >= 0 && ! editMode)
+    if (playing >= 0 && ! isEditMode())
         return playing;
 
     return cursorRow;
@@ -247,7 +250,7 @@ void PatternEditor::timerCallback()
     {
         // While playing (not recording), the cursor rides the play position.
         // In rec (edit) mode the cursor stays where the user put it; the play row is still highlighted.
-        if (playRow >= 0 && ! editMode)
+        if (playRow >= 0 && ! isEditMode())
             cursorRow = playRow;
 
         const bool stateChanged = (playRow < 0) != (lastPlayingRow < 0);
@@ -732,7 +735,7 @@ void PatternEditor::paint (juce::Graphics& g)
         // Backgrounds: bars & beats, then the centre "edit line"
         if (row == centreRow)
         {
-            g.setColour (editMode ? Palette::centreBarRec : Palette::centreBar);
+            g.setColour ((isEditMode() || isLiveArmed()) ? Palette::centreBarRec : Palette::centreBar);
             g.fillRect (rowArea);
         }
         else if (row % (rowsPerBeat * 4) == 0)
@@ -842,13 +845,13 @@ void PatternEditor::enterNote (int note, int keyCode, bool writeToPattern)
         auditionTrack = cursorTrack;
     }
 
-    if (! (editMode && writeToPattern))
+    if (! (canWrite() && writeToPattern))
         return;
 
-    auto s = getCursorStep();   // keep the row's FX
+    auto s = getRecordStep();   // keep the row's FX (live recording: the playing row)
     s.note = note;
     s.velocity = defaultVelocity;
-    setCursorStep (s);
+    setRecordStep (s);
     advance();
 }
 
@@ -876,13 +879,13 @@ void PatternEditor::enterSliceKey (int note, int keyCode, bool writeToPattern)
         auditionTrack = cursorTrack;
     }
 
-    if (! (editMode && writeToPattern))
+    if (! (canWrite() && writeToPattern))
         return;
 
-    auto s = getCursorStep();
+    auto s = getRecordStep();
     setSliceSelect (s, slice);
     s.velocity = defaultVelocity;
-    setCursorStep (s);
+    setRecordStep (s);
     advance();
 }
 
@@ -916,8 +919,8 @@ void PatternEditor::midiNoteOn (int note, int velocity, bool writeToPattern)
 
     midiNoteOff (note);   // same key again without a note off in between: retrigger
 
-    auto s = getCursorStep();   // keep the row's FX
-    HeldMidiNote held { note, cursorTrack, note, false };
+    auto s = getRecordStep();   // keep the row's FX (live recording: the playing row)
+    HeldMidiNote held { note, cursorTrack, note, false, false };
 
     if (engine.isSliceKeys (cursorTrack))
     {
@@ -954,17 +957,18 @@ void PatternEditor::midiNoteOn (int note, int velocity, bool writeToPattern)
         s.note = (uint8_t) scaled;
     }
 
+    held.recorded = writeToPattern && isLiveRecording();
     heldMidiNotes.push_back (held);
 
-    if (! (editMode && writeToPattern))
+    if (! (canWrite() && writeToPattern))
         return;
 
     performUndoable ([&]
     {
         s.velocity = vel;
-        setCursorStep (s);
+        setRecordStep (s);
         advance();
-    });
+    }, getRecordPatternIndex());
 }
 
 void PatternEditor::midiNoteOff (int note)
@@ -975,6 +979,24 @@ void PatternEditor::midiNoteOff (int note)
         {
             const auto released = *it;
             it = heldMidiNotes.erase (it);
+
+            // Live recording: the key coming up ends the note (only on a free cell: never over data)
+            if (released.recorded && ! released.slice && isLiveRecording())
+            {
+                const int row = getRecordRow();
+                auto& p = getRecordPattern();
+
+                if (p.getStep (released.track, row).isEmpty())
+                {
+                    performUndoable ([&]
+                    {
+                        Step off;
+                        off.note = Step::noteOff;
+                        off.velocity = 0;
+                        p.setStep (released.track, row, off);
+                    }, getRecordPatternIndex());
+                }
+            }
 
             // With the scale lock two keys can sound the same note: keep it while the other is held
             const bool stillHeld = std::any_of (heldMidiNotes.begin(), heldMidiNotes.end(), [&] (const HeldMidiNote& h)
@@ -1000,19 +1022,59 @@ void PatternEditor::midiAllNotesOff()
 
 void PatternEditor::enterNoteOff()
 {
-    if (! editMode)
+    if (! canWrite())
         return;
 
-    auto s = getCursorStep();
+    auto s = getRecordStep();
     s.note = Step::noteOff;
     s.velocity = 0;
-    setCursorStep (s);
+    setRecordStep (s);
     advance();
+}
+
+void PatternEditor::midiControl (int cc, int value)
+{
+    if (! isLiveRecording())
+        return;
+
+    cc &= 0x7f;
+    value &= 0x7f;
+    const int row = getRecordRow();
+
+    // Controllers stream: write only a changed value
+    if (row == lastRecCcRow && cc == lastRecCc && value == lastRecCcValue)
+        return;
+
+    lastRecCcRow = row;
+    lastRecCc = cc;
+    lastRecCcValue = value;
+
+    auto& p = getRecordPattern();
+
+    performUndoable ([&]
+    {
+        auto s = p.getStep (cursorTrack, row);
+        FxSlot* target = nullptr;
+
+        for (auto& f : s.fx)       // same CC already on the row: update it
+            if (target == nullptr && f.command == Fx::controlChange && f.index == (uint8_t) cc)
+                target = &f;
+
+        for (auto& f : s.fx)       // else a free slot
+            if (target == nullptr && f.isEmpty())
+                target = &f;
+
+        if (target == nullptr)     // else the second one
+            target = &s.fx[1];
+
+        *target = { Fx::controlChange, (uint8_t) cc, (uint8_t) value };
+        p.setStep (cursorTrack, row, s);
+    }, getRecordPatternIndex(), 0x6363);
 }
 
 void PatternEditor::enterHexDigit (const Column& c, int digit)
 {
-    if (! editMode)
+    if (! isEditMode())
         return;
 
     auto s = getCursorStep();
@@ -1051,7 +1113,7 @@ void PatternEditor::enterHexDigit (const Column& c, int digit)
 
 void PatternEditor::enterFxCommand (const Column& c, uint8_t command)
 {
-    if (! editMode)
+    if (! isEditMode())
         return;
 
     auto s = getCursorStep();
@@ -1074,7 +1136,7 @@ void PatternEditor::enterFxCommand (const Column& c, uint8_t command)
 
 void PatternEditor::clearAtCursor()
 {
-    if (! editMode)
+    if (! isEditMode())
         return;
 
     const auto& c = getColumns()[(size_t) cursorColumn];
@@ -1096,7 +1158,7 @@ void PatternEditor::clearAtCursor()
 
 void PatternEditor::insertRow()
 {
-    if (! editMode)
+    if (! isEditMode())
         return;
 
     for (int r = pattern->getLength() - 1; r > cursorRow; --r)
@@ -1107,7 +1169,7 @@ void PatternEditor::insertRow()
 
 void PatternEditor::deleteRow()
 {
-    if (! editMode)
+    if (! isEditMode())
         return;
 
     const int length = pattern->getLength();
@@ -1120,7 +1182,7 @@ void PatternEditor::deleteRow()
 
 void PatternEditor::transpose (int semitones)
 {
-    if (! editMode)
+    if (! isEditMode())
         return;
 
     auto s = getCursorStep();
@@ -1492,6 +1554,9 @@ bool PatternEditor::keyPressed (const juce::KeyPress& key)
 {
     const auto mods = key.getModifiers();
 
+    if (preKeyHandler != nullptr && preKeyHandler (key))
+        return true;
+
     // Cmd+Z undo, Cmd+Shift+Z (or Cmd+Y) redo
     if (mods.isCommandDown() && key.getKeyCode() == 'Z')
     {
@@ -1526,6 +1591,14 @@ bool PatternEditor::handleKey (const juce::KeyPress& key)
     if (cmd && code == 'V')    { paste();         return true; }
     if (cmd && code == 'A')    { selectAll();     return true; }
 
+    if (cmd && ! shift && code == 'K')   // toggle slice keys (SK) on the cursor track
+    {
+        engine.setSliceKeys (cursorTrack, ! engine.isSliceKeys (cursorTrack));
+        repaint();
+        notify();
+        return true;
+    }
+
     if (shift && ! cmd)   // block selection works while playing too
     {
         if (code == juce::KeyPress::upKey)        { extendSelection (-1, 0);  return true; }
@@ -1542,6 +1615,10 @@ bool PatternEditor::handleKey (const juce::KeyPress& key)
         return true;
     }
 
+    // Alt+Tab: MainComponent switches to the mixer
+    if (code == juce::KeyPress::tabKey && key.getModifiers().isAltDown())
+        return false;
+
     // Plain navigation drops the selection
     if (! cmd && (code == juce::KeyPress::upKey || code == juce::KeyPress::downKey
                    || code == juce::KeyPress::pageUpKey || code == juce::KeyPress::pageDownKey
@@ -1553,7 +1630,7 @@ bool PatternEditor::handleKey (const juce::KeyPress& key)
     if (cmd && code == juce::KeyPress::upKey)        { transpose (shift ? 12 : 1);   return true; }
     if (cmd && code == juce::KeyPress::downKey)      { transpose (shift ? -12 : -1); return true; }
     // Rows are free to move when stopped, and in edit (rec) mode even while playing
-    const bool canMoveRows = ! playing || editMode;
+    const bool canMoveRows = ! playing || isEditMode();
     if (code == juce::KeyPress::upKey)               { if (canMoveRows) moveCursor (-1);  return true; }
     if (code == juce::KeyPress::downKey)             { if (canMoveRows) moveCursor (1);   return true; }
     if (code == juce::KeyPress::pageUpKey)           { if (canMoveRows) moveCursor (-16); return true; }
@@ -1575,7 +1652,7 @@ bool PatternEditor::handleKey (const juce::KeyPress& key)
     // --- transport / modes
     if (code == juce::KeyPress::spaceKey)            { togglePlay (false); return true; }
     if (code == juce::KeyPress::returnKey)           { togglePlay (true);  return true; }
-    if (code == juce::KeyPress::escapeKey)           { setEditMode (! editMode); notify(); return true; }
+    if (code == juce::KeyPress::escapeKey)           { setEditMode (! isEditMode()); notify(); return true; }
     if (code == juce::KeyPress::F1Key)               { setOctave (octave - 1); notify(); return true; }
     if (code == juce::KeyPress::F2Key)               { setOctave (octave + 1); notify(); return true; }
 
@@ -1626,7 +1703,9 @@ bool PatternEditor::handleKey (const juce::KeyPress& key)
         }
     }
 
-    return false;
+    // Swallow other plain typing keys so macOS doesn't play its "bonk" alert for them
+    // (function / arrow keys have no text character and still bubble up, e.g. F3)
+    return juce::CharacterFunctions::isPrintable (key.getTextCharacter());
 }
 
 bool PatternEditor::handleNoteKey (const juce::KeyPress& key, bool writeToPattern)
@@ -1896,7 +1975,7 @@ void PatternEditor::mouseWheelMove (const juce::MouseEvent& e, const juce::Mouse
         return;
     }
 
-    if ((! engine.isPlaying() || editMode) && w.deltaY != 0.0f)
+    if ((! engine.isPlaying() || isEditMode()) && w.deltaY != 0.0f)
         moveCursor (w.deltaY > 0 ? -1 : 1);
 }
 

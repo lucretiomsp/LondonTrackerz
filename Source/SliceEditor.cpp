@@ -545,6 +545,10 @@ SliceEditor::SliceEditor (TrackerEngine& e)
     addAndMakeVisible (infoBox);
     addAndMakeVisible (waveform);
 
+    addAndMakeVisible (bigKey);
+    bigKey.onDown = [this] { engine.auditionFrom (waveform.getChannel(), engine.getSampleStart (waveform.getChannel())); };
+    bigKey.onUp   = [this] { engine.stopAuditionFrom (waveform.getChannel()); };
+
     for (auto* b : { &zoomOutButton, &zoomInButton, &zoomAllButton })
     {
         b->setWantsKeyboardFocus (false);
@@ -692,7 +696,22 @@ void SliceEditor::resized()
     zoomAllButton.setBounds (bottom.removeFromLeft (56).reduced (1, 0));
     scrollBar.setBounds (bottom.reduced (2, 3));
 
+    bigKey.setBounds (r.removeFromBottom (90).reduced (2, 2));
     waveform.setBounds (r.withTrimmedTop (2));
+}
+
+void SliceEditor::BigKey::paint (juce::Graphics& g)
+{
+    auto r = getLocalBounds().toFloat();
+    const juce::Colour blue { down ? 0xff1f4fc0 : 0xff3a7bff };
+
+    g.setColour (blue);
+    g.fillRoundedRectangle (r, 10.0f);
+    g.setColour (blue.brighter (down ? 0.2f : 0.5f));
+    g.drawRoundedRectangle (r.reduced (1.5f), 10.0f, 3.0f);
+    g.setColour (juce::Colours::white);
+    g.setFont (trackerFont (juce::jmin (32.0f, r.getHeight() * 0.4f)));
+    g.drawText ("PLAY SAMPLE", getLocalBounds().translated (0, down ? 2 : 0), juce::Justification::centred);
 }
 
 bool SliceEditor::keyPressed (const juce::KeyPress& key)

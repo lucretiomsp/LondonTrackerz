@@ -58,6 +58,17 @@ public:
     void midiNoteOff (int note);
     void midiAllNotesOff();
 
+    /** Live recording (PLAY + EDIT): notes, MIDI note offs and CCs from MIDI IN, and typed notes,
+        are written at the playing row of the playing pattern on the cursor track. A CC is written
+        as "C xx vv" (one per row, the last value wins). Overdub on = the row's other data is kept;
+        off = a recorded note replaces the whole row. */
+    void midiControl (int cc, int value);
+    bool isLiveArmed() const noexcept               { return liveArmed; }
+    void setLiveArmed (bool b)                      { liveArmed = b; if (b) editMode = false; repaint(); }   // LIVE and EDIT exclude each other
+    bool isOverdub() const noexcept                 { return overdub; }
+    void setOverdub (bool b) noexcept               { overdub = b; }
+    bool isLiveRecording() const                    { return getLiveRow() >= 0; }
+
     /** Computer keyboard note keys: piano layout (A = C), Z / X octave, C / V velocity.
         Sounds on the cursor's track (slice keys tracks play slices); written at the cursor
         only in edit mode with writeToPattern. Also used by the SLICE screen (audition only).
@@ -99,6 +110,9 @@ public:
         mergeId != 0: consecutive edits with the same id within a second become one step
         (e.g. dragging the LENGTH box). */
     void performUndoable (const std::function<void()>& edit, int patternIndex = -1, int mergeId = 0);
+
+    /** Gets every key first; returning true consumes it (used for Cmd+C/V over a pattern button). */
+    std::function<bool (const juce::KeyPress&)> preKeyHandler;
 
     /** Fill > Expression...: opens the prompt once the current event (the menu) has finished. */
     void openFillPromptAsync (juce::Point<int> near);
@@ -169,13 +183,16 @@ private:
     int octave = 3, editStep = 1;   // octave 3: A = C-3 = MIDI 60
     uint8_t defaultVelocity = 0x7f;
     bool editMode = true;
+    bool liveArmed = false;   // LIVE button: record at the playing row while playing
+    bool overdub = true;   // live recording: keep the row's FX (true) or replace the whole row (false)
+    int lastRecCcRow = -1, lastRecCc = -1, lastRecCcValue = -1;
     int lastPlayingRow = -1;
 
     int auditionNote = -1, auditionKeyCode = 0, auditionTrack = 0;
     int auditionSlice = -1;   // slice keys mode: slice being auditioned (auditionNote is then the root note)
 
     // MIDI keyboard: notes held on the controller, and what each one is sounding where
-    struct HeldMidiNote { int key, track, sounding; bool slice; };
+    struct HeldMidiNote { int key, track, sounding; bool slice; bool recorded = false; };
     std::vector<HeldMidiNote> heldMidiNotes;
     bool useMidiVelocity = true;
     int scaleIndex = Scales::chromatic, scaleRoot = 0;
@@ -280,6 +297,16 @@ private:
     void advance();
     Step getCursorStep() const                      { return pattern->getStep (cursorTrack, cursorRow); }
     void setCursorStep (const Step& s)              { pattern->setStep (cursorTrack, cursorRow, s); }
+
+    // Live recording: while playing in EDIT mode, entries land on the playing row of the playing
+    // pattern (cursor track) instead of the cursor row.
+    bool canWrite() const                          { return editMode || getLiveRow() >= 0; }   // EDIT, or LIVE while playing
+    int getLiveRow() const                          { return (liveArmed && engine.isPlaying()) ? engine.getPlayingRow() : -1; }
+    Pattern& getRecordPattern() const               { return getLiveRow() >= 0 ? engine.getPattern() : *pattern; }
+    int getRecordRow() const                        { const auto r = getLiveRow(); return r >= 0 ? r : cursorRow; }
+    Step getRecordStep() const                      { return (getLiveRow() >= 0 && ! overdub) ? Step() : getRecordPattern().getStep (cursorTrack, getRecordRow()); }
+    void setRecordStep (const Step& s)              { getRecordPattern().setStep (cursorTrack, getRecordRow(), s); }
+    int getRecordPatternIndex() const               { return getLiveRow() >= 0 ? engine.getCurrentPattern() : -1; }
     void enterNote (int note, int keyCode, bool writeToPattern = true);
     void enterSliceKey (int note, int keyCode, bool writeToPattern = true);
     void setSliceSelect (Step&, int slice) const;   // root note + "Cnn xx" slice select FX

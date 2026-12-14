@@ -565,6 +565,9 @@ bool MixerView::keyPressed (const juce::KeyPress& key)
         return true;
     }
 
+    if (code == juce::KeyPress::tabKey && mods.isAltDown())
+        return false;   // Alt+Tab: MainComponent switches back to the pattern
+
     if (code == juce::KeyPress::leftKey || (code == juce::KeyPress::tabKey && mods.isShiftDown()))   { select (selectedTrack - 1); return true; }
     if (code == juce::KeyPress::rightKey || code == juce::KeyPress::tabKey)                           { select (selectedTrack + 1); return true; }
 

@@ -140,6 +140,19 @@ private:
 
     SliceWaveform waveform;
 
+    /** The big blue key: hold it to play the sample from its start point, release to stop. */
+    class BigKey : public juce::Component
+    {
+    public:
+        std::function<void()> onDown, onUp;
+        void paint (juce::Graphics&) override;
+        void mouseDown (const juce::MouseEvent&) override  { down = true;  repaint(); if (onDown) onDown(); }
+        void mouseUp (const juce::MouseEvent&) override    { down = false; repaint(); if (onUp) onUp(); }
+    private:
+        bool down = false;
+    };
+    BigKey bigKey;
+
     juce::TextButton zoomOutButton { "-" }, zoomInButton { "+" }, zoomAllButton { "ALL" };
     juce::ScrollBar scrollBar { false };
 

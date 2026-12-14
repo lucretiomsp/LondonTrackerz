@@ -104,6 +104,45 @@ public:
             }
     }
 
+    /** Cmd+C / Cmd+V while the mouse is over a pattern button copies / pastes that pattern.
+        Returns true if the key was used. */
+    bool handleClipboardKey (const juce::KeyPress& key)
+    {
+        const auto mods = key.getModifiers();
+
+        if (! mods.isCommandDown() || mods.isShiftDown() || ! isMouseOver (true))
+            return false;
+
+        const int c = key.getKeyCode();
+
+        if (c != 'C' && c != 'V')
+            return false;
+
+        const auto pos = getMouseXYRelative();
+
+        for (int p = 0; p < PatternBank::patternsPerBank; ++p)
+            if (patternCell (p).contains (pos))
+            {
+                const int index = viewBank * PatternBank::patternsPerBank + p;
+
+                if (c == 'C')
+                    copyPattern (index);
+                else if (Pattern::isPatternClipboardText (juce::SystemClipboard::getTextFromClipboard()))
+                {
+                    auto doPaste = [this, index] { pastePattern (index); };
+
+                    if (performEdit != nullptr)  performEdit (index, doPaste);
+                    else                         doPaste();
+                }
+                else
+                    return false;
+
+                return true;
+            }
+
+        return false;
+    }
+
     //==============================================================================
     /** Whole-pattern clipboard (system clipboard, so it works across projects/instances). */
     void copyPattern (int index)

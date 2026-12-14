@@ -1,5 +1,14 @@
 #include "MainComponent.h"
 
+#if JUCE_MAC
+ // Declared by hand: <CoreGraphics/CoreGraphics.h> clashes with juce::Point (MacTypes.h).
+ extern "C" uint64_t CGEventSourceFlagsState (int32_t stateID);
+ static bool isCapsLockOn()
+ {
+     return (CGEventSourceFlagsState (0 /* kCGEventSourceStateCombinedSessionState */) & 0x10000 /* kCGEventFlagMaskAlphaShift */) != 0;
+ }
+#endif
+
 namespace lt
 {
 
@@ -12,7 +21,7 @@ MainComponent::MainComponent (TrackerEngine& e)
     juce::LookAndFeel::setDefaultLookAndFeel (&lookAndFeel);
 
     for (auto* b : { &playButton, &playRowButton, &stopButton, &editButton, &clearButton, &duplicateButton, &loadButton,
-                     &sliceButton, &audioButton, &trackButton, &instrumentButton, &fxButton, &mixerButton, &scaleButton, &recButton })
+                     &sliceButton, &audioButton, &trackButton, &instrumentButton, &fxButton, &mixerButton, &scaleButton, &recButton, &liveButton })
     {
         b->setWantsKeyboardFocus (false);
         b->setMouseClickGrabsKeyboardFocus (false);
@@ -45,6 +54,14 @@ MainComponent::MainComponent (TrackerEngine& e)
         auto& rec = engine.getRecorder();
         rec.setArmed (! rec.isArmed());
         updateRecButton();
+    };
+    liveButton.onClick    = [this]
+    {
+        if (std::exchange (liveRightClick, false))
+            return showLiveMenu();
+
+        patternEditor.setLiveArmed (! patternEditor.isLiveArmed());   
+        syncFromEditor();
     };
     editButton.onClick    = [this] { patternEditor.setEditMode (! patternEditor.isEditMode()); syncFromEditor(); };
     clearButton.onClick   = [this] { patternEditor.performUndoable ([this] { engine.getPattern().clear(); }, engine.getCurrentPattern()); };
@@ -96,6 +113,7 @@ MainComponent::MainComponent (TrackerEngine& e)
         syncFromEditor();   // LENGTH box (a pasted pattern brings its own length)
     };
 
+    patternEditor.preKeyHandler = [this] (const juce::KeyPress& k) { return bankBar.handleClipboardKey (k); };
     patternEditor.onStateChange = [this] { syncFromEditor(); };
     patternEditor.onTrackHeaderClicked = [this] (int track) { showTrackMenu (track); };
 
@@ -105,11 +123,19 @@ MainComponent::MainComponent (TrackerEngine& e)
 
     // Controllers drive mapped plugin parameters (and feed MIDI learn in the plugin windows)
     midiInput.onControllerRealtime = [&e = engine] (int cc, int value) { e.handleLiveCC (cc, value); };
-    midiInput.onController = [this] (int cc, int) { if (engine.onLearnCC) engine.onLearnCC (cc); };
+    midiInput.onController = [this] (int cc, int value)
+    {
+        if (engine.onLearnCC)
+            engine.onLearnCC (cc);
+
+        if (patternEditor.isVisible())
+            patternEditor.midiControl (cc, value);   // live recording (PLAY + EDIT)
+    };
     midiInput.setExcludedName (engine.getMidiOutputPortName());
     midiInput.refresh();
 
     recButton.addMouseListener (this, false);   // mouseDown: tells a right-click from a click
+    liveButton.addMouseListener (this, false);
 
     // REC takes folder (a machine setting, like the MIDI ports)
     if (auto* props = &engine.getEngine().getPropertyStorage().getPropertiesFile())
@@ -122,6 +148,9 @@ MainComponent::MainComponent (TrackerEngine& e)
     setSize (1400, 760);
     syncFromEditor();
     markSaved();   // a fresh session counts as "nothing to save"
+   #if JUCE_MAC
+    capsLockState = isCapsLockOn();
+   #endif
     startTimerHz (15);
 
     juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<PatternEditor> (&patternEditor)]
@@ -195,7 +224,13 @@ void MainComponent::resized()
         recButton.setBounds (row.removeFromLeft (w).reduced (1));
         editButton.setBounds (row.reduced (1));
     }
-    split (col1.removeFromTop (rowH), clearButton, audioButton);
+    {
+        auto row = col1.removeFromTop (rowH);
+        const int w = row.getWidth() / 3;
+        clearButton.setBounds (row.removeFromLeft (w).reduced (1));
+        audioButton.setBounds (row.removeFromLeft (w).reduced (1));
+        liveButton.setBounds (row.reduced (1));
+    }
 
     controls.removeFromLeft (4);
 
@@ -238,6 +273,7 @@ void MainComponent::syncFromEditor()
     lengthBox.setValue (engine.getPattern().getLength(), juce::dontSendNotification);
     velocityBox.setValue (patternEditor.getDefaultVelocity(), juce::dontSendNotification);
     editButton.setToggleState (patternEditor.isEditMode(), juce::dontSendNotification);
+    liveButton.setToggleState (patternEditor.isLiveArmed(), juce::dontSendNotification);
     scaleButton.setButtonText ("SCALE " + patternEditor.describeScale());
     scaleButton.setToggleState (patternEditor.getScale() != Scales::chromatic, juce::dontSendNotification);
     playButton.setToggleState (engine.isPlaying(), juce::dontSendNotification);
@@ -263,6 +299,25 @@ void MainComponent::syncFromEditor()
 
 void MainComponent::timerCallback()
 {
+   #if JUCE_MAC
+    // Caps Lock toggles EDIT: every flip of the key flips EDIT (the LED state itself is ignored,
+    // so it can never get out of sync). JUCE has no Caps Lock modifier, so poll the OS flag.
+    {
+        const bool capsNow = isCapsLockOn();
+
+        if (capsNow != capsLockState)
+        {
+            capsLockState = capsNow;
+
+            if (juce::Process::isForegroundProcess())
+            {
+                patternEditor.setEditMode (! patternEditor.isEditMode());
+                syncFromEditor();
+            }
+        }
+    }
+   #endif
+
     const auto row = engine.getPlayingRow();
     const auto length = engine.getPattern().getLength();
     const auto name = PatternBank::getName (engine.getCurrentPattern());
@@ -270,9 +325,11 @@ void MainComponent::timerCallback()
     if (row >= 0)
     {
         const auto queued = engine.getQueuedPattern();
-        statusBox.setText ("PLAYING  " + name + "  " + juce::String (row + 1).paddedLeft ('0', 3) + "/" + juce::String (length).paddedLeft ('0', 3)
+        const bool recording = patternEditor.isLiveArmed();
+        statusBox.setText ((recording ? "RECORDING" : "PLAYING") + juce::String ("  ") + name + "  " + juce::String (row + 1).paddedLeft ('0', 3) + "/" + juce::String (length).paddedLeft ('0', 3)
+                           + (recording ? (patternEditor.isOverdub() ? "  OVR" : "  REPL") : juce::String())
                            + (queued >= 0 ? "  > " + PatternBank::getName (queued) : juce::String()));
-        statusBox.setTextColour (juce::Colour (0xff66ff66));
+        statusBox.setTextColour (recording ? juce::Colour (0xffff7777) : juce::Colour (0xff66ff66));
     }
     else
     {
@@ -288,6 +345,8 @@ void MainComponent::mouseDown (const juce::MouseEvent& e)
 {
     if (e.eventComponent == &recButton)
         recRightClick = e.mods.isPopupMenu();
+    else if (e.eventComponent == &liveButton)
+        liveRightClick = e.mods.isPopupMenu();
     else if (e.eventComponent == this && logoArea.contains (e.getPosition()))
         showHelp();
 }
@@ -307,6 +366,15 @@ void MainComponent::updateRecButton()
     recButton.setToggleState (rec.isArmed(), juce::dontSendNotification);
     recButton.setColour (juce::TextButton::textColourOnId, rec.isRecording() ? juce::Colour (0xffff5555)
                                                                              : lookAndFeel.findColour (juce::TextButton::textColourOnId));
+}
+
+void MainComponent::showLiveMenu()
+{
+    juce::PopupMenu m;
+    m.addSectionHeader ("LIVE  -  record notes / CCs while playing");
+    m.addItem ("Overdub (keep the row's FX)", true, patternEditor.isOverdub(), [this] { patternEditor.setOverdub (true);  syncFromEditor(); });
+    m.addItem ("Replace (a note replaces the row)", true, ! patternEditor.isOverdub(), [this] { patternEditor.setOverdub (false); syncFromEditor(); });
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&liveButton), [this] (int) { restorePatternFocus(); });
 }
 
 void MainComponent::showRecordMenu()
@@ -542,13 +610,35 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
         return true;
     }
 
+    // Alt+Tab: switch between the pattern editor and the mixer
+    if (key.getKeyCode() == juce::KeyPress::tabKey && mods.isAltDown() && ! mods.isCommandDown())
+    {
+        showView (view == View::mixer ? View::pattern : View::mixer);
+        return true;
+    }
+
     if (! mods.isCommandDown())
         return false;
+
+    // Cmd+M: mixer on / off
+    if ((key.getKeyCode() == 'M' || key.getKeyCode() == 'm') && ! mods.isShiftDown() && ! mods.isAltDown())
+    {
+        showView (view == View::mixer ? View::pattern : View::mixer);
+        return true;
+    }
 
     // Cmd+/ (or Cmd+?)
     if (key.getKeyCode() == '/' || key.getTextCharacter() == '?')
     {
         showHelp();
+        return true;
+    }
+
+    // Cmd+Shift+E: live recording overdub (keep the row's data) / replace
+    if (mods.isShiftDown() && ! mods.isAltDown() && key.getKeyCode() == 'E')
+    {
+        patternEditor.setOverdub (! patternEditor.isOverdub());
+        syncFromEditor();
         return true;
     }
 
