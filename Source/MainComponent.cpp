@@ -193,12 +193,12 @@ void MainComponent::paint (juce::Graphics& g)
 void MainComponent::resized()
 {
     auto r = getLocalBounds();
-    titleArea = r.removeFromTop (45);
+    titleArea = r.removeFromTop (68);
     footerArea = {};
 
     // Title strip: logo + SOFT COMPUTING TRACKER | bank / pattern buttons | version (if there's room)
     versionArea = titleArea.reduced (6, 0);
-    logoArea = versionArea.removeFromLeft (60).reduced (0, 4);
+    logoArea = versionArea.removeFromLeft (90).reduced (0, 4);
     versionArea.removeFromLeft (8);
     titleTextArea = versionArea.removeFromLeft (juce::GlyphArrangement::getStringWidthInt (trackerFont (18.0f), appDisplayName) + 4);
     versionArea.removeFromLeft (12);

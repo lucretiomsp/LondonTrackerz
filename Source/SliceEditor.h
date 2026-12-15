@@ -152,6 +152,7 @@ private:
         bool down = false;
     };
     BigKey bigKey;
+    juce::TextButton skButton { "SK" };      // slice keys on/off for this track
 
     juce::TextButton zoomOutButton { "-" }, zoomInButton { "+" }, zoomAllButton { "ALL" };
     juce::ScrollBar scrollBar { false };

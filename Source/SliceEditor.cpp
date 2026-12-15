@@ -549,6 +549,15 @@ SliceEditor::SliceEditor (TrackerEngine& e)
     bigKey.onDown = [this] { engine.auditionFrom (waveform.getChannel(), engine.getSampleStart (waveform.getChannel())); };
     bigKey.onUp   = [this] { engine.stopAuditionFrom (waveform.getChannel()); };
 
+    // SK: this track's keys play slices (C-3 = slice 00) instead of pitching the whole sample
+    skButton.setClickingTogglesState (true);
+    skButton.setWantsKeyboardFocus (false);
+    skButton.setMouseClickGrabsKeyboardFocus (false);
+    skButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xff3a7bff));
+    skButton.setTooltip ("Slice keys: keyboard notes play slices (C-3 = slice 00)");
+    skButton.onClick = [this] { engine.setSliceKeys (waveform.getChannel(), skButton.getToggleState()); };
+    addAndMakeVisible (skButton);
+
     for (auto* b : { &zoomOutButton, &zoomInButton, &zoomAllButton })
     {
         b->setWantsKeyboardFocus (false);
@@ -660,6 +669,8 @@ void SliceEditor::updateInfo()
 
     tempoBox.setText (text + "   TUNE " + (cents > 0 ? "+" : "") + juce::String (cents / 100.0, 2) + " ST");
 
+    skButton.setToggleState (engine.isSliceKeys (channel), juce::dontSendNotification);
+
     const auto n = (int) engine.getSlices (waveform.getChannel()).size();
     infoBox.setText ("TRACK " + juce::String (waveform.getChannel() + 1).paddedLeft ('0', 2) + "  " + juce::String (n) + (n == 1 ? " SLICE" : " SLICES") + "  CC20: C14 00.." + hex2 (n - 1)
                      + "  DBLCLICK ADD/DEL  DRAG MOVE  CLICK PLAY  S/E START/END");
@@ -696,7 +707,9 @@ void SliceEditor::resized()
     zoomAllButton.setBounds (bottom.removeFromLeft (56).reduced (1, 0));
     scrollBar.setBounds (bottom.reduced (2, 3));
 
-    bigKey.setBounds (r.removeFromBottom (90).reduced (2, 2));
+    auto keyRow = r.removeFromBottom (90).reduced (2, 2);
+    skButton.setBounds (keyRow.removeFromRight (110).withTrimmedLeft (4));
+    bigKey.setBounds (keyRow);
     waveform.setBounds (r.withTrimmedTop (2));
 }
 
