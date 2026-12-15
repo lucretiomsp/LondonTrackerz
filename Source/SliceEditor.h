@@ -152,7 +152,15 @@ private:
         bool down = false;
     };
     BigKey bigKey;
-    juce::TextButton skButton { "SK" };      // slice keys on/off for this track
+
+    /** Slice keys on/off for this track: big "SK" with a caption underneath. */
+    class SkButton : public juce::Button
+    {
+    public:
+        SkButton() : juce::Button ("SK") {}
+        void paintButton (juce::Graphics&, bool isOver, bool isDown) override;
+    };
+    SkButton skButton;
 
     juce::TextButton zoomOutButton { "-" }, zoomInButton { "+" }, zoomAllButton { "ALL" };
     juce::ScrollBar scrollBar { false };

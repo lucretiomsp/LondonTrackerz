@@ -553,7 +553,6 @@ SliceEditor::SliceEditor (TrackerEngine& e)
     skButton.setClickingTogglesState (true);
     skButton.setWantsKeyboardFocus (false);
     skButton.setMouseClickGrabsKeyboardFocus (false);
-    skButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xff3a7bff));
     skButton.setTooltip ("Slice keys: keyboard notes play slices (C-3 = slice 00)");
     skButton.onClick = [this] { engine.setSliceKeys (waveform.getChannel(), skButton.getToggleState()); };
     addAndMakeVisible (skButton);
@@ -708,7 +707,7 @@ void SliceEditor::resized()
     scrollBar.setBounds (bottom.reduced (2, 3));
 
     auto keyRow = r.removeFromBottom (90).reduced (2, 2);
-    skButton.setBounds (keyRow.removeFromRight (110).withTrimmedLeft (4));
+    skButton.setBounds (keyRow.removeFromRight (260).withTrimmedLeft (4));
     bigKey.setBounds (keyRow);
     waveform.setBounds (r.withTrimmedTop (2));
 }
@@ -725,6 +724,28 @@ void SliceEditor::BigKey::paint (juce::Graphics& g)
     g.setColour (juce::Colours::white);
     g.setFont (trackerFont (juce::jmin (32.0f, r.getHeight() * 0.4f)));
     g.drawText ("PLAY SAMPLE", getLocalBounds().translated (0, down ? 2 : 0), juce::Justification::centred);
+}
+
+void SliceEditor::SkButton::paintButton (juce::Graphics& g, bool isOver, bool isDown)
+{
+    auto r = getLocalBounds().toFloat();
+    const bool on = getToggleState();
+    juce::Colour base = on ? juce::Colour (0xff3a7bff) : juce::Colour (0xff3a3a44);
+
+    if (isDown)  base = base.darker (0.2f);
+    else if (isOver)  base = base.brighter (0.15f);
+
+    g.setColour (base);
+    g.fillRoundedRectangle (r, 10.0f);
+    g.setColour (base.brighter (0.5f));
+    g.drawRoundedRectangle (r.reduced (1.5f), 10.0f, 3.0f);
+
+    g.setColour (on ? juce::Colours::white : juce::Colours::white.withAlpha (0.6f));
+    auto area = getLocalBounds().reduced (6, 4);
+    g.setFont (trackerFont (juce::jmin (36.0f, r.getHeight() * 0.45f)));
+    g.drawText ("SK", area.removeFromTop ((int) (r.getHeight() * 0.58f)), juce::Justification::centredBottom);
+    g.setFont (trackerFont (juce::jmin (16.0f, r.getHeight() * 0.18f)));
+    g.drawText ("(slice to keyboard note)", area, juce::Justification::centredTop);
 }
 
 bool SliceEditor::keyPressed (const juce::KeyPress& key)
