@@ -19,6 +19,7 @@ MainComponent::MainComponent (TrackerEngine& e)
     setLookAndFeel (&lookAndFeel);
     // Popup menus (and other top-level windows) don't inherit a component's LAF — they use the default one.
     juce::LookAndFeel::setDefaultLookAndFeel (&lookAndFeel);
+    tooltipWindow = std::make_unique<juce::TooltipWindow> (this, 500);
 
     for (auto* b : { &playButton, &playRowButton, &stopButton, &editButton, &clearButton, &duplicateButton, &loadButton,
                      &sliceButton, &audioButton, &trackButton, &instrumentButton, &fxButton, &mixerButton, &scaleButton, &recButton, &liveButton })
@@ -165,6 +166,7 @@ MainComponent::~MainComponent()
     engine.removeChangeListener (this);
     engine.onPluginError = nullptr;
     juce::PopupMenu::dismissAllActiveMenus();
+    tooltipWindow.reset();
     helpWindow.reset();   // before the look-and-feel goes away
 
     if (&juce::LookAndFeel::getDefaultLookAndFeel() == &lookAndFeel)
@@ -339,6 +341,13 @@ void MainComponent::timerCallback()
 
     playButton.setToggleState (engine.isPlaying(), juce::dontSendNotification);
     updateRecButton();
+}
+
+juce::String MainComponent::getTooltip()
+{
+    if (logoArea.contains (getMouseXYRelative()))
+        return "Click for help";
+    return {};
 }
 
 void MainComponent::mouseDown (const juce::MouseEvent& e)

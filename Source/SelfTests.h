@@ -1011,8 +1011,8 @@ inline std::optional<juce::PluginDescription> scanFirstPlugin (TrackerEngine& en
 inline bool runMonoTest (TrackerEngine& engine, const juce::File& outWav, juce::File instrumentFile)
 {
     if (instrumentFile == juce::File())
-        instrumentFile = juce::File::getSpecialLocation (juce::File::currentApplicationFile)
-                             .getChildFile ("Contents/Resources/CmajorPatches/TX81Z/TX81Z.cmajorpatch");
+        instrumentFile = lt::cmajor::getBundledPatchesFolder()
+                             .getChildFile ("TX81Z/TX81Z.cmajorpatch");
 
     const auto instrument = scanFirstPlugin (engine, instrumentFile, true);
 

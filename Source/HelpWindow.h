@@ -363,7 +363,7 @@ inline std::vector<HelpPage> getHelpPages()
         "  https://github.com/lucretiomsp/LondonTrackerz\n"
         "\n"
         "LICENSE TEXTS\n"
-        "  Inside the app: Contents/Resources/Licenses  (LICENSE = GNU GPL v3,\n"
+        "  Inside the app: Resources/Licenses  (LICENSE = GNU GPL v3,\n"
         "  LICENSING.md, THIRD_PARTY_NOTICES.md, licenses/)\n"
         "  Online: https://www.gnu.org/licenses/gpl-3.0.html\n"
         "\n"

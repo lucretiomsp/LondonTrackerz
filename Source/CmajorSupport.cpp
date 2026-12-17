@@ -15,6 +15,19 @@ namespace
 
     juce::Array<juce::File> getRuntimeCandidates()
     {
+       #if JUCE_WINDOWS
+        // CmajPerformer.dll: next to the exe, or where Cmajor's installer / plugins put it
+        const auto dll = juce::String ("CmajPerformer.dll");
+        const auto exeFolder = juce::File::getSpecialLocation (juce::File::currentExecutableFile).getParentDirectory();
+        const auto common = juce::File::getSpecialLocation (juce::File::globalApplicationsDirectoryX86)
+                                .getParentDirectory().getChildFile ("Common Files");   // C:\Program Files\Common Files
+        const auto programs = juce::File::getSpecialLocation (juce::File::globalApplicationsDirectory);
+
+        return { exeFolder.getChildFile (dll),
+                 common.getChildFile ("VST3").getChildFile (dll),
+                 programs.getChildFile ("Cmajor").getChildFile (dll),
+                 programs.getChildFile ("Cmajor").getChildFile ("bin").getChildFile (dll) };
+       #else
         const auto dylib = juce::String ("libCmajPerformer.dylib");
         const auto app = juce::File::getSpecialLocation (juce::File::currentApplicationFile);
         const auto home = juce::File::getSpecialLocation (juce::File::userHomeDirectory);
@@ -24,6 +37,7 @@ namespace
                  juce::File ("/Library/Audio/Plug-Ins/VST3").getChildFile (dylib),
                  juce::File ("/usr/local/lib").getChildFile (dylib),
                  juce::File ("/opt/homebrew/lib").getChildFile (dylib) };
+       #endif
     }
 }
 
@@ -68,7 +82,7 @@ bool initialise()
         }
     }
 
-    juce::Logger::writeToLog ("Cmajor runtime (libCmajPerformer.dylib) not found - Cmajor patches disabled");
+    juce::Logger::writeToLog ("Cmajor runtime (libCmajPerformer.dylib / CmajPerformer.dll) not found - Cmajor patches disabled");
     return false;
 }
 
@@ -136,17 +150,18 @@ bool isPatch (const juce::PluginDescription& d)
     return te::isCmajorPatchPluginFormat (d);
 }
 
-juce::File getBundledPatchesFolder()
+juce::File getResourcesFolder()
 {
-    return juce::File::getSpecialLocation (juce::File::currentApplicationFile)
-             .getChildFile ("Contents/Resources/CmajorPatches");
+   #if JUCE_MAC
+    return juce::File::getSpecialLocation (juce::File::currentApplicationFile).getChildFile ("Contents/Resources");
+   #else
+    // Windows / Linux: a "Resources" folder next to the executable (copied there by the build)
+    return juce::File::getSpecialLocation (juce::File::currentExecutableFile).getParentDirectory().getChildFile ("Resources");
+   #endif
 }
 
-juce::File getViewsFolder()
-{
-    return juce::File::getSpecialLocation (juce::File::currentApplicationFile)
-             .getChildFile ("Contents/Resources/CmajorViews");
-}
+juce::File getBundledPatchesFolder()    { return getResourcesFolder().getChildFile ("CmajorPatches"); }
+juce::File getViewsFolder()             { return getResourcesFolder().getChildFile ("CmajorViews"); }
 
 juce::File getPatchFile (const juce::PluginDescription& d)
 {

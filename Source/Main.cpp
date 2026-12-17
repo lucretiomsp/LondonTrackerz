@@ -99,6 +99,8 @@ public:
 
            #if JUCE_MAC
             juce::MenuBarModel::setMacMainMenu (getMainComponent());   // File: New / Open / Save / Save As
+           #else
+            setMenuBar (getMainComponent());   // Windows / Linux: the same File menu in the window
            #endif
         }
 
@@ -106,6 +108,8 @@ public:
         {
            #if JUCE_MAC
             juce::MenuBarModel::setMacMainMenu (nullptr);
+           #else
+            setMenuBar (nullptr);
            #endif
         }
 

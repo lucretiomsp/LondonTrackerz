@@ -17,6 +17,7 @@ namespace lt
 class MainComponent  : public juce::Component,
                        public juce::FileDragAndDropTarget,
                        public juce::MenuBarModel,
+                       public juce::TooltipClient,
                        private juce::Timer,
                        private juce::ChangeListener
 {
@@ -101,6 +102,7 @@ private:
     View view = View::pattern;
     std::shared_ptr<juce::FileChooser> chooser;
     std::unique_ptr<HelpWindow> helpWindow;
+    std::unique_ptr<juce::TooltipWindow> tooltipWindow;
     MidiInputHandler midiInput;   // after the editors: its callbacks use them
 
     juce::Rectangle<int> titleArea, footerArea, versionArea, logoArea, titleTextArea;
@@ -126,6 +128,7 @@ private:
     void timerCallback() override;
     bool capsLockState = false;   // last seen OS Caps Lock flag (macOS)
     void mouseDown (const juce::MouseEvent&) override;
+    juce::String getTooltip() override;
     void changeListenerCallback (juce::ChangeBroadcaster*) override  { syncFromEditor(); }
     void syncFromEditor();
     void loadSampleFile (int track, const juce::File&);

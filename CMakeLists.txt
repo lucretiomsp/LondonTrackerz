@@ -14,6 +14,11 @@ endif()
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+if (MSVC)
+    # Static C/C++ runtime: the exe runs on any Windows without the VC++ redistributable
+    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+endif()
+
 if (APPLE AND NOT CMAKE_OSX_DEPLOYMENT_TARGET)
     set(CMAKE_OSX_DEPLOYMENT_TARGET "12.0" CACHE STRING "" FORCE)
 endif()
@@ -52,7 +57,6 @@ target_sources(SoftComputingTracker PRIVATE
 target_include_directories(SoftComputingTracker PRIVATE Source)
 
 target_compile_definitions(SoftComputingTracker PRIVATE
-    JUCE_PLUGINHOST_AU=1
     JUCE_PLUGINHOST_VST3=1
     JUCE_MODAL_LOOPS_PERMITTED=1
     JUCE_STRICT_REFCOUNTEDPOINTER=1
@@ -73,7 +77,43 @@ target_link_libraries(SoftComputingTracker PRIVATE
 
 if (APPLE)
     target_compile_options(SoftComputingTracker PRIVATE "-fno-aligned-allocation")
+    target_compile_definitions(SoftComputingTracker PRIVATE JUCE_PLUGINHOST_AU=1)   # Audio Units are macOS-only
 endif()
+
+if (MSVC)
+    # /bigobj: Tracktion's and the app's big translation units; /utf-8: sources are UTF-8
+    target_compile_options(SoftComputingTracker PRIVATE /bigobj /utf-8 /MP)
+endif()
+
+# Where the app's data folders (Cmajor patches / views, licenses) go: Contents/Resources inside the
+# macOS bundle, a Resources folder next to the exe elsewhere. CmajorSupport.cpp reads the same places.
+if (APPLE)
+    set(LT_RESOURCES_DIR "$<TARGET_BUNDLE_CONTENT_DIR:SoftComputingTracker>/Resources")
+else()
+    set(LT_RESOURCES_DIR "$<TARGET_FILE_DIR:SoftComputingTracker>/Resources")
+endif()
+
+# lt_sync_folder(<target> <comment> <source dir> <dest dir> [exclude globs...]): a target that runs on
+# every build (after the app), so editing a file re-syncs it without relinking, and a file removed
+# from the source is removed from the copy.
+function(lt_sync_folder target comment src dest)
+    if (APPLE)
+        set(excludes --exclude .DS_Store)
+        foreach (e IN LISTS ARGN)
+            list(APPEND excludes --exclude "${e}")
+        endforeach()
+        add_custom_target(${target} ALL
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${dest}"
+            COMMAND rsync -a --delete ${excludes} "${src}/" "${dest}/"
+            COMMENT "${comment}" VERBATIM)
+    else()
+        add_custom_target(${target} ALL
+            COMMAND ${CMAKE_COMMAND} -E remove_directory "${dest}"
+            COMMAND ${CMAKE_COMMAND} -E copy_directory "${src}" "${dest}"
+            COMMENT "${comment}" VERBATIM)
+    endif()
+    add_dependencies(${target} SoftComputingTracker)
+endfunction()
 
 #==============================================================================
 # Cmajor patch hosting (Tracktion's TRACKTION_ENABLE_CMAJOR format). Needs the Cmajor
@@ -104,7 +144,15 @@ if (LT_ENABLE_CMAJOR AND EXISTS "${CMAJOR_DIR}/include/cmajor/helpers/cmaj_JUCEP
     file(REMOVE_RECURSE "${CMAJOR_INCLUDE_DIR}")
     file(MAKE_DIRECTORY "${CMAJOR_INCLUDE_DIR}")
     file(COPY "${CMAJOR_DIR}/include/cmajor" DESTINATION "${CMAJOR_INCLUDE_DIR}")
-    file(CREATE_LINK "${CMAJOR_CHOC_DIR}" "${CMAJOR_INCLUDE_DIR}/choc" SYMBOLIC)
+    if (WIN32)
+        file(COPY "${CMAJOR_CHOC_DIR}" DESTINATION "${CMAJOR_INCLUDE_DIR}")   # no symlinks without privileges
+        get_filename_component(_choc_name "${CMAJOR_CHOC_DIR}" NAME)
+        if (NOT _choc_name STREQUAL "choc")
+            file(RENAME "${CMAJOR_INCLUDE_DIR}/${_choc_name}" "${CMAJOR_INCLUDE_DIR}/choc")
+        endif()
+    else()
+        file(CREATE_LINK "${CMAJOR_CHOC_DIR}" "${CMAJOR_INCLUDE_DIR}/choc" SYMBOLIC)
+    endif()
 
     # Patch the copy: Cmajor's JUCE wrapper only looks for the runtime in fixed places
     # (Contents/Resources, next to the executable). Make it reuse the one CmajorSupport.cpp
@@ -161,52 +209,39 @@ if (LT_ENABLE_CMAJOR AND EXISTS "${CMAJOR_DIR}/include/cmajor/helpers/cmaj_JUCEP
         else()
             message(STATUS "Cmajor runtime not bundled (set CMAJOR_PERFORMER_DYLIB) - an installed one is used if found")
         endif()
+    endif()
 
-        # Bundled patches: every patch folder in cmajorPatches/ ships in
-        # Contents/Resources/CmajorPatches (plain data, sealed by the app's signature) and is
-        # scanned at startup - see CmajorSupport.h. A target of its own that runs on every build
-        # (after the app), so editing a patch re-syncs it without relinking; rsync --delete
-        # drops removed patches, .DS_Store is left out.
-        set(LT_CMAJOR_PATCHES_DIR "${CMAKE_CURRENT_SOURCE_DIR}/cmajorPatches")
-        if (EXISTS "${LT_CMAJOR_PATCHES_DIR}")
-            message(STATUS "Bundling Cmajor patches from ${LT_CMAJOR_PATCHES_DIR}")
-            add_custom_target(SoftComputingTrackerCmajorPatches ALL
-                COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_BUNDLE_CONTENT_DIR:SoftComputingTracker>/Resources/CmajorPatches"
-                COMMAND rsync -a --delete --exclude .DS_Store "${LT_CMAJOR_PATCHES_DIR}/"
-                        "$<TARGET_BUNDLE_CONTENT_DIR:SoftComputingTracker>/Resources/CmajorPatches/"
-                COMMENT "Syncing bundled Cmajor patches"
-                VERBATIM)
-            add_dependencies(SoftComputingTrackerCmajorPatches SoftComputingTracker)
-        endif()
+    # Bundled patches: every patch folder in cmajorPatches/ ships in Resources/CmajorPatches (on macOS
+    # plain data sealed by the app's signature) and is scanned at startup - see CmajorSupport.h.
+    set(LT_CMAJOR_PATCHES_DIR "${CMAKE_CURRENT_SOURCE_DIR}/cmajorPatches")
+    if (EXISTS "${LT_CMAJOR_PATCHES_DIR}")
+        message(STATUS "Bundling Cmajor patches from ${LT_CMAJOR_PATCHES_DIR}")
+        lt_sync_folder(SoftComputingTrackerCmajorPatches "Syncing bundled Cmajor patches"
+                       "${LT_CMAJOR_PATCHES_DIR}" "${LT_RESOURCES_DIR}/CmajorPatches")
+    endif()
 
-        # The app's own patch views (generic-patch-view.js replaces Cmajor's generic view) ->
-        # Contents/Resources/CmajorViews, re-synced every build like the patches
-        set(LT_CMAJOR_VIEWS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/cmajorViews")
-        if (EXISTS "${LT_CMAJOR_VIEWS_DIR}")
-            add_custom_target(SoftComputingTrackerCmajorViews ALL
-                COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_BUNDLE_CONTENT_DIR:SoftComputingTracker>/Resources/CmajorViews"
-                COMMAND rsync -a --delete --exclude .DS_Store --exclude "*.md" --exclude preview.html "${LT_CMAJOR_VIEWS_DIR}/"
-                        "$<TARGET_BUNDLE_CONTENT_DIR:SoftComputingTracker>/Resources/CmajorViews/"
-                COMMENT "Syncing Cmajor patch views"
-                VERBATIM)
-            add_dependencies(SoftComputingTrackerCmajorViews SoftComputingTracker)
-        endif()
+    # The app's own patch views (generic-patch-view.js replaces Cmajor's generic view) ->
+    # Resources/CmajorViews, re-synced every build like the patches
+    set(LT_CMAJOR_VIEWS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/cmajorViews")
+    if (EXISTS "${LT_CMAJOR_VIEWS_DIR}")
+        lt_sync_folder(SoftComputingTrackerCmajorViews "Syncing Cmajor patch views"
+                       "${LT_CMAJOR_VIEWS_DIR}" "${LT_RESOURCES_DIR}/CmajorViews" "*.md" preview.html)
     endif()
 else()
     message(STATUS "Cmajor support OFF")
 endif()
 
-# License texts (GPLv3 + third-party notices) -> Contents/Resources/Licenses, every build.
+# License texts (GPLv3 + third-party notices) -> Resources/Licenses, every build.
 # The Help window's LICENSE tab points here.
 add_custom_target(SoftComputingTrackerLicenses ALL
-    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_BUNDLE_CONTENT_DIR:SoftComputingTracker>/Resources/Licenses/licenses"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${LT_RESOURCES_DIR}/Licenses"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE"
             "${CMAKE_CURRENT_SOURCE_DIR}/LICENSING.md"
             "${CMAKE_CURRENT_SOURCE_DIR}/THIRD_PARTY_NOTICES.md"
-            "$<TARGET_BUNDLE_CONTENT_DIR:SoftComputingTracker>/Resources/Licenses/"
-    COMMAND rsync -a --delete --exclude .DS_Store "${CMAKE_CURRENT_SOURCE_DIR}/licenses/"
-            "$<TARGET_BUNDLE_CONTENT_DIR:SoftComputingTracker>/Resources/Licenses/licenses/"
+            "${LT_RESOURCES_DIR}/Licenses/"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+            "${CMAKE_CURRENT_SOURCE_DIR}/licenses" "${LT_RESOURCES_DIR}/Licenses/licenses"
     COMMENT "Copying license files"
     VERBATIM)
 add_dependencies(SoftComputingTrackerLicenses SoftComputingTracker)

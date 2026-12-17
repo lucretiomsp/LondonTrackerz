@@ -39,6 +39,9 @@ namespace lt::cmajor
     bool isPatch (const juce::PluginDescription&);
 
     /** Contents/Resources/CmajorPatches in the running app (may not exist). */
+    /** Where the build puts the app's data: <app>/Contents/Resources on macOS, <exe folder>/Resources elsewhere. */
+    juce::File getResourcesFolder();
+
     juce::File getBundledPatchesFolder();
 
     /** Contents/Resources/CmajorViews (copied from the repo's cmajorViews/ folder): the app's own
