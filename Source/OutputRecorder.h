@@ -68,9 +68,33 @@ public:
         return sr > 0 ? (double) juce::jmax ((juce::int64) 0, end - takeStartSample) / sr : 0.0;
     }
 
-    /** Takes go here (default ~/Music/LondonTracker), named LondonTracker-<date>-<time>.wav. */
+    /** Takes go here (default ~/Music/LondonTracker). */
     juce::File getFolder() const                    { return folder; }
     void setFolder (const juce::File& f)            { folder = f; }
+
+    /** File format of the next takes (the REC OUT menu). Change them while no take is running. */
+    struct Format
+    {
+        juce::String fileName;       ///< base name without ".wav"; empty = LondonTracker-<date>-<time>
+        int bitsPerSample = 24;      ///< 16 or 24
+        int sampleRate = 44100;      ///< 11025, 22050, 44100 or 48000
+        bool stereo = true;          ///< false = mono (L+R average)
+    };
+
+    static constexpr int sampleRates[] = { 11025, 22050, 44100, 48000 };
+
+    Format getFormat() const                        { return format; }
+
+    void setFormat (Format f)
+    {
+        f.bitsPerSample = f.bitsPerSample == 16 ? 16 : 24;
+        f.fileName = juce::File::createLegalFileName (f.fileName.trim()).trimCharactersAtEnd (".");
+
+        if (f.fileName.endsWithIgnoreCase (".wav"))
+            f.fileName = f.fileName.dropLastCharacters (4);
+
+        format = f;
+    }
 
     /** The last finished take (or the running one). */
     juce::File getLastTake() const                  { return lastTake; }
@@ -109,7 +133,35 @@ private:
         juce::AudioFormatWriter::ThreadedWriter* writer = nullptr;
         std::atomic<juce::int64> samplesSeen { 0 };                  // device samples since start (rec or not)
         std::atomic<juce::int64> samplesDropped { 0 };               // FIFO full (disk too slow)
-        std::atomic<double> sampleRate { 44100.0 };
+        std::atomic<double> sampleRate { 44100.0 };                  // device rate
+        std::atomic<double> outRate { 44100.0 };                     // file rate of the running take
+        std::atomic<bool> mono { false };
+        std::atomic<bool> resetResampler { true };
+    };
+
+    /** RBJ low-pass biquad (anti-alias filter before downsampling). */
+    struct Biquad
+    {
+        void setLowPass (double sr, double freq)
+        {
+            const double w = juce::MathConstants<double>::twoPi * freq / sr, c = std::cos (w), alpha = std::sin (w) / (2.0 * 0.70710678);
+            const double a0 = 1.0 + alpha;
+            b0 = b2 = (float) ((1.0 - c) * 0.5 / a0);
+            b1 = (float) ((1.0 - c) / a0);
+            a1 = (float) (-2.0 * c / a0);
+            a2 = (float) ((1.0 - alpha) / a0);
+            z1 = z2 = 0.0f;
+        }
+
+        float process (float x) noexcept
+        {
+            const float y = b0 * x + z1;
+            z1 = b1 * x - a1 * y + z2;
+            z2 = b2 * x - a2 * y;
+            return y;
+        }
+
+        float b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0, z1 = 0, z2 = 0;
     };
 
     /** Runs at the very end of Tracktion's device callback, on the final output buffer. */
@@ -140,11 +192,86 @@ private:
             if (l == nullptr)
                 return;
 
-            const float* chans[] = { l, r, nullptr };
+            const double inRate = state->sampleRate.load(), outRate = state->outRate.load();
+            const bool mono = state->mono.load();
+            const bool convert = std::abs (inRate - outRate) > 0.5;
 
-            if (! state->writer->write (chans, num))
-                state->samplesDropped += num;
+            if (! convert && ! mono)
+            {
+                const float* chans[] = { l, r, nullptr };
+
+                if (! state->writer->write (chans, num))
+                    state->samplesDropped += num;
+
+                return;
+            }
+
+            if (state->resetResampler.exchange (false))
+                resetResampler (inRate, outRate);
+
+            const double step = inRate / outRate;
+
+            for (int start = 0; start < num; start += chunk)
+            {
+                const int n = juce::jmin (chunk, num - start);
+                int outCount = 0;
+
+                for (int i = 0; i < n; ++i)
+                {
+                    float a = l[start + i], b = r[start + i];
+
+                    if (mono)
+                        a = b = (a + b) * 0.5f;
+
+                    if (! convert)
+                    {
+                        outL[(size_t) outCount] = a;
+                        outR[(size_t) outCount++] = b;
+                        continue;
+                    }
+
+                    if (step > 1.0)   // downsampling: band-limit first
+                    {
+                        a = lp[1].process (lp[0].process (a));
+                        b = lp[3].process (lp[2].process (b));
+                    }
+
+                    while (pos < 1.0 && outCount < (int) outL.size())
+                    {
+                        outL[(size_t) outCount] = prevL + (a - prevL) * (float) pos;
+                        outR[(size_t) outCount++] = prevR + (b - prevR) * (float) pos;
+                        pos += step;
+                    }
+
+                    pos -= 1.0;
+                    prevL = a;
+                    prevR = b;
+                }
+
+                if (outCount > 0)
+                {
+                    const float* chans[] = { outL.data(), outR.data(), nullptr };
+
+                    if (! state->writer->write (chans, outCount))
+                        state->samplesDropped += outCount;
+                }
+            }
         }
+
+        void resetResampler (double inRate, double outRate)
+        {
+            pos = 0.0;
+            prevL = prevR = 0.0f;
+
+            for (auto& f : lp)
+                f.setLowPass (inRate, juce::jmin (outRate * 0.45, inRate * 0.49));
+        }
+
+        static constexpr int chunk = 512;
+        std::vector<float> outL = std::vector<float> (8192), outR = std::vector<float> (8192);   // chunk / step + slack
+        Biquad lp[4];
+        double pos = 0.0;
+        float prevL = 0.0f, prevR = 0.0f;
 
         double getTailLengthSeconds() const override             { return 0.0; }
         bool acceptsMidi() const override                        { return false; }
@@ -168,10 +295,14 @@ private:
         if (! folder.createDirectory())
             return "REC: can't create the folder " + folder.getFullPathName();
 
-        auto file = folder.getChildFile ("LondonTracker-" + juce::Time::getCurrentTime().formatted ("%Y-%m-%d-%H%M%S") + ".wav")
-                          .getNonexistentSibling();
+        const auto baseName = format.fileName.isNotEmpty() ? format.fileName
+                                                           : "LondonTracker-" + juce::Time::getCurrentTime().formatted ("%Y-%m-%d-%H%M%S");
+        auto file = folder.getChildFile (baseName + ".wav").getNonexistentSibling();   // never overwrites
 
-        const double sr = deviceManager.getSampleRate() > 0 ? deviceManager.getSampleRate() : state->sampleRate.load();
+        if (deviceManager.getSampleRate() > 0)
+            state->sampleRate = deviceManager.getSampleRate();
+
+        const double sr = (double) format.sampleRate;
         std::unique_ptr<juce::OutputStream> out (file.createOutputStream());
 
         if (out == nullptr)
@@ -179,8 +310,8 @@ private:
 
         auto writer = juce::WavAudioFormat().createWriterFor (out, juce::AudioFormatWriterOptions{}
                                                                        .withSampleRate (sr)
-                                                                       .withNumChannels (2)
-                                                                       .withBitsPerSample (24));
+                                                                       .withNumChannels (format.stereo ? 2 : 1)
+                                                                       .withBitsPerSample (format.bitsPerSample));
         if (writer == nullptr)
         {
             out.reset();
@@ -192,6 +323,9 @@ private:
         threadedWriter = std::make_unique<juce::AudioFormatWriter::ThreadedWriter> (writer.release(), writerThread,
                                                                                      juce::roundToInt (sr * 2.0));
         state->samplesDropped = 0;
+        state->outRate = sr;
+        state->mono = ! format.stereo;
+        state->resetResampler = true;
         takeStartSample = state->samplesSeen.load();
         lastTake = file;
         tailing = false;
@@ -250,6 +384,7 @@ private:
 
     juce::File folder = juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile ("LondonTracker");
     juce::File lastTake;
+    Format format;
     bool armed = false, tailing = false;
     juce::int64 takeStartSample = 0, takeEndSample = 0, tailStartSample = 0;
     double tailStartMs = 0;

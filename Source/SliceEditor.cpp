@@ -555,7 +555,7 @@ SliceEditor::SliceEditor (TrackerEngine& e)
     skButton.setClickingTogglesState (true);
     skButton.setWantsKeyboardFocus (false);
     skButton.setMouseClickGrabsKeyboardFocus (false);
-    skButton.setTooltip ("Slice keys: keyboard notes play slices (C-3 = slice 00)");
+    skButton.setTooltip ("Slice keys: keyboard notes play slices (C-3 = slice 00) - Cmd+K");
     skButton.onClick = [this] { engine.setSliceKeys (waveform.getChannel(), skButton.getToggleState()); };
     addAndMakeVisible (skButton);
 
@@ -820,6 +820,15 @@ bool SliceEditor::keyPressed (const juce::KeyPress& key)
         if (onClose)
             onClose();
 
+        return true;
+    }
+
+    if (key.getModifiers().isCommandDown() && ! key.getModifiers().isShiftDown()
+        && (key.getKeyCode() == 'K' || key.getKeyCode() == 'k'))
+    {
+        const auto ch = waveform.getChannel();
+        engine.setSliceKeys (ch, ! engine.isSliceKeys (ch));
+        skButton.setToggleState (engine.isSliceKeys (ch), juce::dontSendNotification);
         return true;
     }
 

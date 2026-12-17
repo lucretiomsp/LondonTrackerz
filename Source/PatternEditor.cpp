@@ -836,7 +836,9 @@ void PatternEditor::enterNote (int note, int keyCode, bool writeToPattern)
     auditionSlice = -1;
 
     // Audition through the track's MIDI 2.0 path (skip auto-repeats of a held key)
-    if (! (auditionNote == note && auditionKeyCode == keyCode && auditionTrack == cursorTrack))
+    const bool repeat = auditionNote == note && auditionKeyCode == keyCode && auditionTrack == cursorTrack;
+
+    if (! repeat)
     {
         stopAudition();
         engine.auditionNoteOn (cursorTrack, note, defaultVelocity);
@@ -845,7 +847,7 @@ void PatternEditor::enterNote (int note, int keyCode, bool writeToPattern)
         auditionTrack = cursorTrack;
     }
 
-    if (! (canWrite() && writeToPattern))
+    if (repeat || ! (canWrite() && writeToPattern))   // a held key writes only on its first press
         return;
 
     auto s = getRecordStep();   // keep the row's FX (live recording: the playing row)
@@ -869,7 +871,9 @@ void PatternEditor::enterSliceKey (int note, int keyCode, bool writeToPattern)
     if (slice < 0 || slice > 0x7f)
         return;
 
-    if (! (auditionSlice == slice && auditionKeyCode == keyCode && auditionTrack == cursorTrack))
+    const bool repeat = auditionSlice == slice && auditionKeyCode == keyCode && auditionTrack == cursorTrack;
+
+    if (! repeat)
     {
         stopAudition();
         engine.auditionSlice (cursorTrack, slice, true);   // CC20 + root note
@@ -879,7 +883,7 @@ void PatternEditor::enterSliceKey (int note, int keyCode, bool writeToPattern)
         auditionTrack = cursorTrack;
     }
 
-    if (! (canWrite() && writeToPattern))
+    if (repeat || ! (canWrite() && writeToPattern))   // a held key writes only on its first press
         return;
 
     auto s = getRecordStep();
@@ -1775,7 +1779,7 @@ juce::String PatternEditor::getTooltip()
         return {};
 
     if (getSliceKeysButton (track).contains (p))
-        return "Slice keys: keyboard notes play this track's sample slices (C-3 = slice 00)";
+        return "Slice keys: keyboard notes play this track's sample slices (C-3 = slice 00) - Cmd+K";
 
     if (hasPluginUI (track) && getPluginUIButton (track).contains (p))
         return "Open the instrument / effect plugin windows of this track";

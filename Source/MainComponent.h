@@ -89,7 +89,7 @@ private:
                      loadButton { "LOAD SAMPLE" }, sliceButton { "SLICE" }, audioButton { "AUDIO/MIDI" },
                      trackButton { "TRACK" }, instrumentButton { "INSTR" },
                      fxButton { "FX" }, mixerButton { "MIXER" }, scaleButton { "SCALE OFF" },
-                     recButton { "REC" }, liveButton { "LIVE" }, takeButton { "TAKE SAMPLE" };
+                     recButton { "REC" }, liveButton { "LIVE REC" }, takeButton { "TAKE SAMPLE" };
 
     ValueBox bpmBox      { "BPM",      20, 999, 136, 1, 10 };
     ValueBox lengthBox   { "LENGTH",    1, Pattern::maxLength, Pattern::defaultLength, 1, 16 };
@@ -116,6 +116,8 @@ private:
     bool recRightClick = false;      // the REC button's current click is a right-click (menu)
     bool liveRightClick = false;     // same for the LIVE button (overdub / replace menu)
     static constexpr int lengthUndoId = 1;
+    static constexpr const char* recNameKey = "londonTrackerRecName", *recBitsKey = "londonTrackerRecBits",
+                                 *recRateKey = "londonTrackerRecRate", *recStereoKey = "londonTrackerRecStereo";
     static constexpr const char* recFolderKey = "londonTrackerRecFolder";   // PropertiesFile: REC takes folder   // PatternEditor::performUndoable mergeId of LENGTH box changes
 
     juce::String getProjectName() const;

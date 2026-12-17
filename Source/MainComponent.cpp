@@ -47,14 +47,11 @@ MainComponent::MainComponent (TrackerEngine& e)
     playButton.onClick    = [this] { engine.play (0); syncFromEditor(); };
     playRowButton.onClick = [this] { engine.play (patternEditor.getCursorRow()); syncFromEditor(); };
     stopButton.onClick    = [this] { engine.stop(); syncFromEditor(); };
+    recButton.setTooltip ("Record the master output to a WAV file - click for the file name, bit depth, sample rate, mono / stereo and arming");
     recButton.onClick     = [this]
     {
-        if (std::exchange (recRightClick, false))
-            return showRecordMenu();
-
-        auto& rec = engine.getRecorder();
-        rec.setArmed (! rec.isArmed());
-        updateRecButton();
+        recRightClick = false;
+        showRecordMenu();
     };
     liveButton.onClick    = [this]
     {
@@ -149,6 +146,22 @@ MainComponent::MainComponent (TrackerEngine& e)
     if (auto* props = &engine.getEngine().getPropertyStorage().getPropertiesFile())
         if (auto saved = props->getValue (recFolderKey); saved.isNotEmpty() && juce::File::isAbsolutePath (saved))
             engine.getRecorder().setFolder (juce::File (saved));
+
+    // REC OUT format
+    if (auto* props = &engine.getEngine().getPropertyStorage().getPropertiesFile())
+    {
+        auto f = engine.getRecorder().getFormat();
+        f.fileName   = props->getValue (recNameKey, f.fileName);
+        f.bitsPerSample = props->getIntValue (recBitsKey, f.bitsPerSample);
+        f.sampleRate = props->getIntValue (recRateKey, f.sampleRate);
+        f.stereo     = props->getBoolValue (recStereoKey, f.stereo);
+
+        if (! std::any_of (std::begin (lt::OutputRecorder::sampleRates), std::end (lt::OutputRecorder::sampleRates),
+                           [&] (int r) { return r == f.sampleRate; }))
+            f.sampleRate = 44100;
+
+        engine.getRecorder().setFormat (f);
+    }
 
     engine.addChangeListener (this);
     engine.onPluginError = [this] (const juce::String& error) { showError (error); };
@@ -415,12 +428,12 @@ void MainComponent::mouseDown (const juce::MouseEvent& e)
 void MainComponent::updateRecButton()
 {
     const auto& rec = engine.getRecorder();
-    juce::String text ("REC");
+    juce::String text ("REC OUT");
 
     if (rec.isRecording())
     {
         const int secs = (int) rec.getTakeSeconds();
-        text << " " << (secs / 60) << ":" << juce::String (secs % 60).paddedLeft ('0', 2);
+        text = "REC " + juce::String (secs / 60) + ":" + juce::String (secs % 60).paddedLeft ('0', 2);
     }
 
     recButton.setButtonText (text);
@@ -443,13 +456,69 @@ void MainComponent::showRecordMenu()
     auto& rec = engine.getRecorder();
     const auto last = rec.getLastTake();
 
+    const auto fmt = rec.getFormat();
+    const bool idle = ! rec.isRecording();
+
+    auto setFormat = [this, &rec] (lt::OutputRecorder::Format f)
+    {
+        rec.setFormat (f);
+        f = rec.getFormat();
+
+        if (auto* props = &engine.getEngine().getPropertyStorage().getPropertiesFile())
+        {
+            props->setValue (recNameKey, f.fileName);
+            props->setValue (recBitsKey, f.bitsPerSample);
+            props->setValue (recRateKey, f.sampleRate);
+            props->setValue (recStereoKey, f.stereo);
+        }
+    };
+
     juce::PopupMenu m;
-    m.addSectionHeader ("REC  -  " + rec.getFolder().getFullPathName());
+    m.addSectionHeader ("REC OUT  -  " + rec.getFolder().getFullPathName());
     m.addItem (rec.isArmed() ? "Disarm" : "Arm (record from the next PLAY)", [this, &rec]
     {
         rec.setArmed (! rec.isArmed());
         updateRecButton();
     });
+    m.addSeparator();
+
+    m.addItem ("File name:  " + (fmt.fileName.isNotEmpty() ? fmt.fileName + ".wav" : juce::String ("LondonTracker-<date>-<time>.wav")) + "...",
+               idle, false, [this, &rec, fmt, setFormat]
+    {
+        auto* w = new juce::AlertWindow ("REC OUT - file name",
+                                         "Name of the WAV file (without .wav). Leave empty for LondonTracker-<date>-<time>. "
+                                         "An existing file is never overwritten: a number is added.",
+                                         juce::MessageBoxIconType::NoIcon, this);
+        w->addTextEditor ("name", fmt.fileName);
+        w->addButton ("OK", 1, juce::KeyPress (juce::KeyPress::returnKey));
+        w->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+        w->enterModalState (true, juce::ModalCallbackFunction::create ([this, w, fmt, setFormat] (int result)
+        {
+            if (result == 1)
+            {
+                auto f = fmt;
+                f.fileName = w->getTextEditorContents ("name");
+                setFormat (f);
+            }
+
+            restorePatternFocus();
+        }), true);
+    });
+
+    juce::PopupMenu bits, rates, chans;
+
+    for (int b : { 16, 24 })
+        bits.addItem (juce::String (b) + " bit", idle, fmt.bitsPerSample == b, [fmt, setFormat, b] { auto f = fmt; f.bitsPerSample = b; setFormat (f); });
+
+    for (int r : lt::OutputRecorder::sampleRates)
+        rates.addItem (juce::String (r) + " Hz", idle, fmt.sampleRate == r, [fmt, setFormat, r] { auto f = fmt; f.sampleRate = r; setFormat (f); });
+
+    chans.addItem ("Stereo", idle, fmt.stereo,  [fmt, setFormat] { auto f = fmt; f.stereo = true;  setFormat (f); });
+    chans.addItem ("Mono (L+R)", idle, ! fmt.stereo, [fmt, setFormat] { auto f = fmt; f.stereo = false; setFormat (f); });
+
+    m.addSubMenu ("Bit depth:  " + juce::String (fmt.bitsPerSample) + " bit", bits, idle);
+    m.addSubMenu ("Sample rate:  " + juce::String (fmt.sampleRate) + " Hz", rates, idle);
+    m.addSubMenu (juce::String ("Channels:  ") + (fmt.stereo ? "stereo" : "mono"), chans, idle);
     m.addSeparator();
     m.addItem ("Reveal last take" + (last != juce::File() ? "  (" + last.getFileName() + ")" : juce::String()),
                last.existsAsFile() && ! rec.isRecording(), false, [last] { last.revealToUser(); });
@@ -703,12 +772,20 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
         return true;
     }
 
-    // Cmd+E: EDIT mode on / off, Cmd+L: slice screen on / off
+    // Cmd+E: EDIT mode on / off, Cmd+R: LIVE REC on / off, Cmd+L: slice screen on / off
     if (! mods.isShiftDown() && ! mods.isAltDown())
     {
         if (key.getKeyCode() == 'E')
         {
             patternEditor.setEditMode (! patternEditor.isEditMode());
+            syncFromEditor();
+            return true;
+        }
+
+        // Cmd+R: LIVE REC arm / disarm
+        if (key.getKeyCode() == 'R')
+        {
+            patternEditor.setLiveArmed (! patternEditor.isLiveArmed());
             syncFromEditor();
             return true;
         }
