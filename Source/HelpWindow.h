@@ -73,15 +73,6 @@ inline std::vector<HelpPage> getHelpPages()
         "  Cmd+L              toggle the SLICE screen\n"
         "  Cmd+M / F3         toggle the MIXER\n"
         "\n"
-        "LIVE RECORDING (LIVE button)\n"
-        "  LIVE replaces EDIT (arming it switches EDIT off, EDIT switches LIVE off).\n"
-        "  PLAY, then typed notes, MIDI IN notes (key-up = note off ===) and MIDI IN\n"
-        "  CCs (as C xx vv) are written on the PLAYING row of the current track.\n"
-        "  Status bar shows RECORDING. With EDIT, notes go to the cursor row instead.\n"
-        "  Right-click LIVE   overdub (OVR: keep the row's FX) / replace (REPL)\n"
-        "  Cmd+Shift+E        the same toggle from the keyboard\n"
-        "  Cmd+Z              undo a take\n"
-        "\n"
         "NAVIGATION\n"
         "  Arrows             move cursor (rows / columns)\n"
         "  PgUp / PgDn        move 16 rows\n"
@@ -319,12 +310,41 @@ inline std::vector<HelpPage> getHelpPages()
         "  Levels, pan and master FX are saved with the project\n" });
 
     //==========================================================================
+    pages.push_back ({ "LIVE REC",
+        "LIVE RECORDING  (LIVE button)\n"
+        "  LIVE replaces EDIT (arming it switches EDIT off, EDIT switches LIVE off).\n"
+        "  PLAY, then typed notes, MIDI IN notes (key-up = note off ===) and MIDI IN\n"
+        "  CCs (as C xx vv) are written on the PLAYING row of the current track.\n"
+        "  Status bar shows RECORDING. With EDIT, notes go to the cursor row instead.\n"
+        "\n"
+        "  Right-click LIVE   overdub (OVR: keep the row's FX) / replace (REPL)\n"
+        "  Cmd+Shift+E        the same toggle from the keyboard\n"
+        "  Cmd+Z              undo a take\n" });
+
+    //==========================================================================
+    pages.push_back ({ "EXPORT",
+        "EXPORT MIDI  (File menu)\n"
+        "  Writes a Standard MIDI File: one track per channel (MIDI channels 1-8) plus a\n"
+        "  tempo track.\n"
+        "\n"
+        "PATTERNS AND REPETITIONS\n"
+        "  Patterns           names A01 B03, ranges A01-A04, per-pattern repeats A02x2;\n"
+        "                     played one after the other\n"
+        "  Repetitions        how many times the whole list repeats (1-99)\n"
+        "  Then you choose where to save the .mid file.\n"
+        "\n"
+        "WHAT IS EXPORTED\n"
+        "  Notes, note-offs and the D X R J Y I C B G A effects. Slide (S), vibrato (V) and\n"
+        "  the MIDI 2.0 per-note messages (N, P) are not.\n" });
+
+    //==========================================================================
     pages.push_back ({ "PROJECT",
         "PROJECT  (File menu)\n"
         "  Cmd+N              new project\n"
         "  Cmd+O              open a project (.ltproj) - or drop one on the window\n"
         "  Cmd+S              save\n"
         "  Shift+Cmd+S        save as\n"
+        "  Export MIDI...     see the EXPORT tab\n"
         "\n"
         "WHAT'S IN THE FILE\n"
         "  One file holds everything: all 128 patterns, BPM, track settings, the samples\n"

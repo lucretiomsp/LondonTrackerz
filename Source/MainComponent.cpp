@@ -743,6 +743,8 @@ juce::PopupMenu MainComponent::getMenuForIndex (int, const juce::String&)
     m.addSeparator();
     m.addItem (3, "Save Project");
     m.addItem (4, "Save Project As...");
+    m.addSeparator();
+    m.addItem (5, "Export MIDI...");
     return m;
 }
 
@@ -754,8 +756,62 @@ void MainComponent::menuItemSelected (int itemID, int)
         case 2:  openProject();   break;
         case 3:  saveProject();   break;
         case 4:  saveProjectAs(); break;
+        case 5:  exportMidi();    break;
         default: break;
     }
+}
+
+void MainComponent::exportMidi()
+{
+    auto* w = new juce::AlertWindow ("Export MIDI",
+                                     "Patterns to export, played one after the other: names (A01 B03), ranges (A01-A04) "
+                                     "and per-pattern repeats (A02x2). The whole list is then repeated as often as you say.\n"
+                                     "Each of the 8 channels becomes one MIDI track (MIDI channels 1-8).",
+                                     juce::MessageBoxIconType::NoIcon, this);
+    w->addTextEditor ("patterns", PatternBank::getName (engine.getCurrentPattern()), "Patterns:");
+    w->addTextEditor ("reps", "1", "Repetitions:");
+    w->addButton ("Export...", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    w->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+
+    w->enterModalState (true, juce::ModalCallbackFunction::create ([this, w] (int result)
+    {
+        if (result != 1)
+        {
+            restorePatternFocus();
+            return;
+        }
+
+        std::vector<int> list;
+        const auto error = MidiExport::parsePatternList (w->getTextEditorContents ("patterns"), list);
+        const int reps = w->getTextEditorContents ("reps").getIntValue();
+
+        if (error.isNotEmpty())
+            return showAlert ("Export MIDI", error);
+
+        if (reps < 1 || reps > MidiExport::maxRepetitions)
+            return showAlert ("Export MIDI", "Repetitions must be between 1 and " + juce::String (MidiExport::maxRepetitions) + ".");
+
+        std::vector<int> sequence;
+
+        for (int r = 0; r < reps; ++r)
+            sequence.insert (sequence.end(), list.begin(), list.end());
+
+        const auto folder = projectFile != juce::File() ? projectFile.getParentDirectory()
+                                                        : juce::File::getSpecialLocation (juce::File::userDocumentsDirectory);
+        const auto start = folder.getChildFile (getProjectName() + ".mid");
+
+        chooser = std::make_shared<juce::FileChooser> ("Export MIDI file as...", start, "*.mid");
+        chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
+                                | juce::FileBrowserComponent::warnAboutOverwriting,
+                              [this, sequence] (const juce::FileChooser& fc)
+                              {
+                                  restorePatternFocus();
+
+                                  if (auto file = fc.getResult(); file != juce::File())
+                                      if (auto err = MidiExport::write (engine, sequence, file.withFileExtension ("mid")); err.isNotEmpty())
+                                          showAlert ("Couldn't export the MIDI file", err);
+                              });
+    }), true);
 }
 
 //==============================================================================

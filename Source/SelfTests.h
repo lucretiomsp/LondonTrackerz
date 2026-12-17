@@ -581,6 +581,79 @@ inline bool runScaleTest (TrackerEngine& engine, const juce::File& txt)
     return ok;
 }
 
+/** --midiexporttest: File > Export MIDI (pattern list parsing, 8 tracks, timing, repetitions). */
+inline bool runMidiExportTest (TrackerEngine& engine, const juce::File& txt)
+{
+    engine.resetToDefaults();
+    juce::String log;
+    bool ok = true;
+
+    auto check = [&] (bool condition, const juce::String& what)
+    {
+        log << (condition ? "  ok      " : "  FAILED  ") << what << "\n";
+        ok = ok && condition;
+    };
+
+    std::vector<int> list;
+    check (MidiExport::parsePatternList ("A01 B03,A02x2 C01-C03", list).isEmpty()
+             && list == std::vector<int> { 0, 18, 1, 1, 32, 33, 34 }, "pattern list: names, repeats, ranges");
+    check (MidiExport::parsePatternList ("A01 Z99", list).isNotEmpty() && MidiExport::parsePatternList ("", list).isNotEmpty(),
+           "bad names / empty list rejected");
+
+    engine.setBpm (120);
+    auto& a = engine.getPattern (0);
+    auto& b = engine.getPattern (1);
+    a.setLength (16);
+    b.setLength (8);
+    a.setStep (0, 0, makeStep (60, 0x60));
+    a.setStep (0, 4, makeStep (64, 0x50));              // ends the first note
+    a.setStep (0, 8, makeStep (Step::noteOff, 0));
+    a.setStep (7, 2, makeStep (72, 0x7f, { Fx::controlChange, 0x4a, 0x10 }));
+    b.setStep (3, 0, makeStep (48, 0x40));
+
+    const auto file = txt.withFileExtension ("mid");
+    check (MidiExport::write (engine, { 0, 1, 0, 1 }, file).isEmpty() && file.existsAsFile(), "file written");
+
+    juce::MidiFile mf;
+    juce::FileInputStream in (file);
+    check (! in.failedToOpen() && mf.readFrom (in), "file reads back");
+    check (mf.getNumTracks() == 9 && mf.getTimeFormat() == MidiExport::ticksPerQuarter, "conductor + 8 tracks, 960 PPQ");
+
+    if (mf.getNumTracks() == 9)
+    {
+        auto* t1 = mf.getTrack (1);
+        std::vector<std::pair<int, int>> ons;   // tick, note
+        int offs = 0;
+
+        for (int i = 0; i < t1->getNumEvents(); ++i)
+        {
+            auto& m = t1->getEventPointer (i)->message;
+            if (m.isNoteOn())  ons.push_back ({ (int) m.getTimeStamp(), m.getNoteNumber() });
+            if (m.isNoteOff()) ++offs;
+        }
+
+        // pattern A twice (16 rows each) + B twice (8 rows): 2 x (60 at row 0, 64 at row 4)
+        check (ons.size() == 4 && ons[0] == std::make_pair (0, 60) && ons[1] == std::make_pair (4 * MidiExport::ticksPerRow, 64)
+                 && ons[2] == std::make_pair (24 * MidiExport::ticksPerRow, 60), "track 1: notes at the right ticks");
+        check (offs == 4, "track 1: every note ends (" + juce::String (offs) + " note-offs)");
+
+        int channel8Notes = 0, ccs = 0;
+        auto* t8 = mf.getTrack (8);
+
+        for (int i = 0; i < t8->getNumEvents(); ++i)
+        {
+            auto& m = t8->getEventPointer (i)->message;
+            if (m.isNoteOn() && m.getChannel() == 8)  ++channel8Notes;
+            if (m.isController() && m.getControllerNumber() == 0x4a && m.getChannel() == 8) ++ccs;
+        }
+
+        check (channel8Notes == 2 && ccs == 2, "track 8 on MIDI channel 8: notes + CC");
+    }
+
+    txt.replaceWithText (log);
+    return ok;
+}
+
 inline bool runDuplicateTest (TrackerEngine& engine, const juce::File& txt)
 {
     engine.resetToDefaults();

@@ -9,6 +9,7 @@
 #include "PatternBankBar.h"
 #include "MidiInputHandler.h"
 #include "ProjectFile.h"
+#include "MidiExport.h"
 #include "AudioMidiSettings.h"
 
 namespace lt
@@ -39,6 +40,8 @@ public:
     /** Saves to the current file (or asks for one); onDone (true) once it's written. */
     void saveProject (std::function<void (bool saved)> onDone = {});
     void saveProjectAs (std::function<void (bool saved)> onDone = {});
+    /** File > Export MIDI...: asks for the patterns and repetitions, then for the file. */
+    void exportMidi();
 
     /** Runs `then` right away if nothing changed since the last save/load, else asks
         Save / Don't Save / Cancel first (Cancel: `then` never runs). */

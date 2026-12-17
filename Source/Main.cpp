@@ -19,7 +19,7 @@ public:
                 || cl.contains ("--duplicatetest") || cl.contains ("--cmajorviewtest") || cl.contains ("--scaletest")
                 || cl.contains ("--filltest") || cl.contains ("--mixertest") || cl.contains ("--monotest")
                 || cl.contains ("--melodictest") || cl.contains ("--playheadtest") || cl.contains ("--tunetest")
-                || cl.contains ("--detecttest");
+                || cl.contains ("--detecttest") || cl.contains ("--midiexporttest");
     }
 
     static bool isPluginScanProcess (const juce::String& commandLine)
@@ -352,6 +352,14 @@ private:
         if (auto i = args.indexOf ("--undotest"); i >= 0)
         {
             const bool ok = lt::selftest::runUndoTest (*trackerEngine, argFile (i));
+            setApplicationReturnValue (ok ? 0 : 1);
+            quit();
+            return true;
+        }
+
+        if (auto i = args.indexOf ("--midiexporttest"); i >= 0)
+        {
+            const bool ok = lt::selftest::runMidiExportTest (*trackerEngine, argFile (i));
             setApplicationReturnValue (ok ? 0 : 1);
             quit();
             return true;
