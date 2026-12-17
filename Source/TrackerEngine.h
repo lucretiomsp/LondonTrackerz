@@ -128,6 +128,8 @@ public:
     /** Sampler tune in cents (-2400..+2400, 0 = original pitch). */
     int getTuneCents (int channel) const            { return channels[(size_t) channel].slicer->getTuneCents(); }
     void setTuneCents (int channel, int cents);
+    int getGainDb (int channel) const               { return channels[(size_t) channel].slicer->getGainDb(); }
+    void setGainDb (int channel, int db);
 
     /** The tempo of the track's sample in BPM (0 = unknown): set by detectSampleBpm() or typed
         on the slice screen. A new sample resets it to 0. */

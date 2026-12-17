@@ -365,6 +365,14 @@ void TrackerEngine::setCrushBits (int channel, int bits)
     sendChangeMessage();
 }
 
+void TrackerEngine::setGainDb (int channel, int db)
+{
+    if (auto& s = ch (channel).slicer)
+        s->setGainDb (db);
+
+    sendChangeMessage();
+}
+
 void TrackerEngine::setTuneCents (int channel, int cents)
 {
     if (auto& s = ch (channel).slicer)
@@ -1219,6 +1227,7 @@ void TrackerEngine::resetToDefaults()
         setBendRange (i, TrackerSequencerPlugin::defaultBendRange);
         setCrushBits (i, 0);
         setTuneCents (i, 0);
+        setGainDb (i, 0);
         setMode (i, Mode::sampler);
     }
 

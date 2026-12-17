@@ -232,6 +232,7 @@ void SliceWaveform::paint (juce::Graphics& g)
     auto r = getWaveArea();
     const float mid = (float) r.getCentreY();
     const float halfH = (float) r.getHeight() * 0.48f;
+    const float gainLin = std::pow (10.0f, (float) engine.getGainDb (channel) / 20.0f);   // the waveform shows the gain
     const auto& slices = engine.getSlices (channel);
     const int len = getLength();
 
@@ -265,7 +266,7 @@ void SliceWaveform::paint (juce::Graphics& g)
             const int i0 = juce::jlimit (0, len - 1, (int) pos);
             const int i1 = juce::jmin (i0 + 1, len - 1);
             const float v = data[i0] + (float) (pos - i0) * (data[i1] - data[i0]);
-            const float y = mid - v * halfH;
+            const float y = mid - juce::jlimit (-1.0f, 1.0f, v * gainLin) * halfH;
 
             if (x == 0) p.startNewSubPath ((float) r.getX(), y);
             else        p.lineTo ((float) (r.getX() + x), y);
@@ -276,14 +277,15 @@ void SliceWaveform::paint (juce::Graphics& g)
         // Individual samples once they're far enough apart
         if (samplesPerPixel() < 0.25)
             for (int s = (int) viewStart; s <= juce::jmin (len - 1, (int) (viewStart + viewLength) + 1); ++s)
-                g.fillRect ((float) sampleToX (s) - 1.5f, mid - data[s] * halfH - 1.5f, 3.0f, 3.0f);
+                g.fillRect ((float) sampleToX (s) - 1.5f, mid - juce::jlimit (-1.0f, 1.0f, data[s] * gainLin) * halfH - 1.5f, 3.0f, 3.0f);
     }
     else
     {
         for (int x = 0; x < (int) peaks.size(); ++x)
         {
             const auto [lo, hi] = peaks[(size_t) x];
-            const float y0 = mid - hi * halfH, y1 = mid - lo * halfH;
+            const float y0 = mid - juce::jlimit (-1.0f, 1.0f, hi * gainLin) * halfH;
+            const float y1 = mid - juce::jlimit (-1.0f, 1.0f, lo * gainLin) * halfH;
             g.fillRect ((float) (r.getX() + x), y0, 1.0f, juce::jmax (1.0f, y1 - y0));
         }
     }
@@ -595,6 +597,8 @@ SliceEditor::SliceEditor (TrackerEngine& e)
     auto signedFormat = [] (int v) { return v > 0 ? "+" + juce::String (v) : juce::String (v); };
     tuneBox.formatter = signedFormat;
     fineBox.formatter = signedFormat;
+    gainBox.formatter = [] (int v) { return (v > 0 ? "+" + juce::String (v) : juce::String (v)) + " DB"; };
+    gainBox.onValueChange = [this] (int v) { engine.setGainDb (waveform.getChannel(), v); };
     tuneBox.onValueChange = [this] (int) { setTuneFromBoxes(); };
     fineBox.onValueChange = [this] (int) { setTuneFromBoxes(); };
 
@@ -607,12 +611,13 @@ SliceEditor::SliceEditor (TrackerEngine& e)
     saveButton.setTooltip ("Save the part between the start and end markers as a WAV file");
     repitchButton.onClick = [this] { engine.repitchToTempo (waveform.getChannel()); };
 
-    for (auto* b : { &tuneBox, &fineBox, &bpmBox })
+    for (auto* b : { &tuneBox, &fineBox, &gainBox, &bpmBox })
         addAndMakeVisible (b);
 
     addAndMakeVisible (tempoBox);
     tuneBox.setLabelWidth (50);
     fineBox.setLabelWidth (50);
+    gainBox.setLabelWidth (50);
     bpmBox.setLabelWidth (42);
     tempoBox.setLabelWidth (52);
 
@@ -656,6 +661,7 @@ void SliceEditor::updateInfo()
 
     // Tune split into semitones + cents of the same sign (-437 = -4 st -37 ct)
     const int cents = engine.getTuneCents (channel);
+    gainBox.setValue (engine.getGainDb (channel), juce::dontSendNotification);
     tuneBox.setValue (cents / 100, juce::dontSendNotification);
     fineBox.setValue (cents % 100, juce::dontSendNotification);
 
@@ -751,6 +757,7 @@ void SliceEditor::resized()
     auto bar2 = r.removeFromTop (30).reduced (0, 1);
     tuneBox.setBounds (bar2.removeFromLeft (140).reduced (1, 0));
     fineBox.setBounds (bar2.removeFromLeft (140).reduced (1, 0));
+    gainBox.setBounds (bar2.removeFromLeft (150).reduced (1, 0));
     bpmBox.setBounds (bar2.removeFromLeft (150).reduced (1, 0));
     detectButton.setBounds (bar2.removeFromLeft (80).reduced (1, 0));
     repitchButton.setBounds (bar2.removeFromLeft (90).reduced (1, 0));

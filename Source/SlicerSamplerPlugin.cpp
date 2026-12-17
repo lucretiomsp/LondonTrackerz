@@ -324,6 +324,7 @@ void SlicerSamplerPlugin::render (juce::AudioBuffer<float>& dest, int startSampl
     float* outL = dest.getWritePointer (0, startSample);
     float* outR = dest.getWritePointer (destChans - 1, startSample);
     const float fadeLen = (float) fadeSamples;
+    const float sampleGain = std::pow (10.0f, (float) gainDb.load() / 20.0f);
 
     for (auto& v : voices)
     {
@@ -359,7 +360,7 @@ void SlicerSamplerPlugin::render (juce::AudioBuffer<float>& dest, int startSampl
             if (samplesToEnd < fadeLen)
                 env *= samplesToEnd / fadeLen;
 
-            const float g = v.gain * env;
+            const float g = v.gain * env * sampleGain;
             outL[i] += g * (srcL[i0] + frac * (srcL[i1] - srcL[i0]));
 
             if (destChans > 1)

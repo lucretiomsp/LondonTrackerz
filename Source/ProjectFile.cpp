@@ -20,7 +20,7 @@ namespace
         LT_ID (length)  LT_ID (format)  LT_ID (data)  LT_ID (hash)
         LT_ID (Channels)  LT_ID (Channel)  LT_ID (index)  LT_ID (mode)  LT_ID (midiChannel)  LT_ID (muted)  LT_ID (solo)
         LT_ID (sliceKeys)  LT_ID (sliceCC)  LT_ID (rollCC)  LT_ID (bendRange)  LT_ID (crushBits)  LT_ID (sample)  LT_ID (slices)
-        LT_ID (tune)  LT_ID (sampleBpm)
+        LT_ID (tune)  LT_ID (sampleGainDb)  LT_ID (sampleBpm)
         LT_ID (sampleStart)  LT_ID (sampleEnd)  LT_ID (gain)  LT_ID (pan)  LT_ID (Master)
         LT_ID (Instrument)  LT_ID (Effect)  LT_ID (slot)  LT_ID (bypassed)  LT_ID (state)  LT_ID (PLUGIN)
         LT_ID (Patterns)  LT_ID (Pattern)  LT_ID (Step)  LT_ID (track)  LT_ID (row)  LT_ID (note)  LT_ID (vel)
@@ -469,6 +469,7 @@ juce::ValueTree createState (TrackerEngine& engine, bool includeAudio)
         c.setProperty (ids::bendRange, engine.getBendRange (i), nullptr);
         c.setProperty (ids::crushBits, engine.getCrushBits (i), nullptr);
         c.setProperty (ids::tune, engine.getTuneCents (i), nullptr);
+        c.setProperty (ids::sampleGainDb, engine.getGainDb (i), nullptr);
         c.setProperty (ids::sampleBpm, engine.getSampleBpm (i), nullptr);
         c.setProperty (ids::sample, sampleIds[(size_t) i], nullptr);
 
@@ -631,6 +632,7 @@ LoadResult restoreState (TrackerEngine& engine, const juce::ValueTree& root)
         engine.setBendRange (i, c.getProperty (ids::bendRange, TrackerSequencerPlugin::defaultBendRange));
         engine.setCrushBits (i, c[ids::crushBits]);
         engine.setTuneCents (i, c[ids::tune]);              // (absent in older files: 0 cents, BPM unknown)
+        engine.setGainDb (i, c[ids::sampleGainDb]);         // (absent in older files: 0 dB)
         engine.setSampleBpm (i, c[ids::sampleBpm]);
         engine.setChannelGainDb (i, c.getProperty (ids::gain, 0.0f));   // (absent in older files: 0 dB, centre)
         engine.setChannelPan (i, c.getProperty (ids::pan, 0.0f));

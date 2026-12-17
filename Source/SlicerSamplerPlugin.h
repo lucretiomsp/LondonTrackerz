@@ -68,6 +68,11 @@ public:
     void setTuneCents (int cents)                            { tuneCents.store (juce::jlimit (-maxTuneCents, maxTuneCents, cents)); }
     int getTuneCents() const noexcept                        { return tuneCents.load(); }
 
+    /** Any thread. Sample gain in dB (-24..+24, 0 = unity), applied to every voice. */
+    static constexpr int maxGainDb = 24;
+    void setGainDb (int db)                                  { gainDb.store (juce::jlimit (-maxGainDb, maxGainDb, db)); }
+    int getGainDb() const noexcept                           { return gainDb.load(); }
+
     /** Any thread (the slice screen's playheads). Appends where each sounding voice (notes from
         the pattern / keyboard and the click preview) is in the sample, in samples, as of the
         last rendered block. Empty when nothing plays. */
@@ -136,6 +141,7 @@ private:
     std::atomic<int> sliceCC { sliceSelectCC };
     std::atomic<int> bendRange { 2 };
     std::atomic<int> tuneCents { 0 };
+    std::atomic<int> gainDb { 0 };
     int appliedTuneCents = 0;                  // audio thread: what tuneFactor was computed for
     double tuneFactor = 1.0;
     double crushPhase = 1.0;                   // sample & hold rate reduction state
