@@ -101,14 +101,36 @@ jobs:
           "zip=dist/$name.zip" >> $env:GITHUB_OUTPUT
           "name=$name" >> $env:GITHUB_OUTPUT
 
-      - name: Upload build
+      - name: Installer (Inno Setup)
+        id: installer
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress; $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
+          $short = "${{ github.sha }}".Substring(0, 8)
+          $name = "SoftComputingTracker-setup-windows-x64-cmajor-${{ matrix.cmajor }}-$short"
+          $stage = (Resolve-Path "dist/${{ steps.package.outputs.name }}").Path
+          & $iscc "/DAppVersion=0.1.0" "/DSourceDir=$stage" "/DOutputName=$name" "/DOutputDir=$PWD\dist" Packaging/windows-installer.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "exe=dist/$name.exe" >> $env:GITHUB_OUTPUT
+          "name=$name" >> $env:GITHUB_OUTPUT
+
+      - name: Upload portable zip
         uses: actions/upload-artifact@v4
         with:
           name: ${{ steps.package.outputs.name }}
           path: ${{ steps.package.outputs.zip }}
 
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.installer.outputs.name }}
+          path: ${{ steps.installer.outputs.exe }}
+
       - name: Publish release (tags, Cmajor-off build)
         if: startsWith(github.ref, 'refs/tags/v') && matrix.cmajor == 'off'
         uses: softprops/action-gh-release@v2
         with:
-          files: ${{ steps.package.outputs.zip }}
+          files: |
+            ${{ steps.package.outputs.zip }}
+            ${{ steps.installer.outputs.exe }}
