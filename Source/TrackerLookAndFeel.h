@@ -121,6 +121,221 @@ public:
         setColour (juce::TextEditor::highlightColourId, Palette::bevelDark);
         setColour (juce::TextEditor::outlineColourId, Palette::bevelDark);
         setColour (juce::TextEditor::focusedOutlineColourId, Palette::bevelLight);
+
+        // Lists / tables (plugin list), combo boxes, toggles, alert windows
+        setColour (juce::ListBox::backgroundColourId, Palette::valueBg);
+        setColour (juce::ListBox::textColourId, Palette::valueText);
+        setColour (juce::ListBox::outlineColourId, Palette::bevelDark);
+        setColour (juce::TableHeaderComponent::textColourId, Palette::panelText);
+        setColour (juce::TableHeaderComponent::backgroundColourId, Palette::panel);
+        setColour (juce::TableHeaderComponent::outlineColourId, Palette::bevelDark);
+        setColour (juce::TableHeaderComponent::highlightColourId, Palette::centreBar);
+        setColour (juce::ComboBox::backgroundColourId, Palette::panel);
+        setColour (juce::ComboBox::textColourId, Palette::panelText);
+        setColour (juce::ComboBox::arrowColourId, Palette::panelText);
+        setColour (juce::ComboBox::outlineColourId, Palette::bevelDark);
+        setColour (juce::ToggleButton::textColourId, Palette::panelText);
+        setColour (juce::ToggleButton::tickColourId, Palette::panelText);
+        setColour (juce::ToggleButton::tickDisabledColourId, Palette::bevelDark);
+        setColour (juce::AlertWindow::backgroundColourId, Palette::panel);
+        setColour (juce::AlertWindow::textColourId, Palette::panelText);
+        setColour (juce::AlertWindow::outlineColourId, Palette::bevelDark);
+        setColour (juce::ProgressBar::backgroundColourId, Palette::valueBg);
+        setColour (juce::ProgressBar::foregroundColourId, Palette::scopeTrace);
+        setColour (juce::DialogWindow::backgroundColourId, Palette::panel);
+    }
+
+    //==============================================================================
+    // Dialog windows (non-native title bar): Amiga screen-title style bar
+    void drawDocumentWindowTitleBar (juce::DocumentWindow& w, juce::Graphics& g, int width, int height,
+                                     int titleSpaceX, int titleSpaceW, const juce::Image*, bool) override
+    {
+        g.setColour (Palette::patternBg);
+        g.fillRect (0, 0, width, height);
+        g.setColour (Palette::centreBar);
+        g.fillRect (1, 1, width - 2, height - 2);
+        g.setColour (Palette::bevelLight);
+        g.fillRect (0, height - 1, width, 1);
+
+        g.setFont (trackerFont (juce::jmin (15.0f, height * 0.6f)));
+        g.setColour (Palette::panelTextHi);
+        g.drawText (w.getName().toUpperCase(), titleSpaceX, 0, titleSpaceW, height,
+                    juce::Justification::centredLeft, true);
+    }
+
+    juce::Button* createDocumentWindowButton (int buttonType) override
+    {
+        struct Btn  : public juce::Button
+        {
+            Btn (int t) : juce::Button ({}), type (t) {}
+
+            void paintButton (juce::Graphics& g, bool, bool down) override
+            {
+                auto r = getLocalBounds().reduced (2);
+                g.setColour (Palette::panel);
+                g.fillRect (r);
+                drawAmigaBevel (g, r, down);
+                g.setColour (Palette::panelText);
+                auto c = r.reduced (5).toFloat();
+
+                if (type == juce::DocumentWindow::closeButton)
+                {
+                    g.drawLine (c.getX(), c.getY(), c.getRight(), c.getBottom(), 2.0f);
+                    g.drawLine (c.getX(), c.getBottom(), c.getRight(), c.getY(), 2.0f);
+                }
+                else if (type == juce::DocumentWindow::minimiseButton)
+                    g.fillRect (c.getX(), c.getBottom() - 2.0f, c.getWidth(), 2.0f);
+                else
+                    g.drawRect (c, 2.0f);
+            }
+
+            int type;
+        };
+
+        return new Btn (buttonType);
+    }
+
+    void positionDocumentWindowButtons (juce::DocumentWindow&, int titleBarX, int titleBarY, int titleBarW, int titleBarH,
+                                        juce::Button* minimise, juce::Button* maximise, juce::Button* close, bool) override
+    {
+        const int s = titleBarH;
+        auto r = juce::Rectangle<int> (titleBarX, titleBarY, titleBarW, titleBarH);
+
+        if (close != nullptr)     close->setBounds (r.removeFromRight (s));
+        if (maximise != nullptr)  maximise->setBounds (r.removeFromRight (s));
+        if (minimise != nullptr)  minimise->setBounds (r.removeFromRight (s));
+    }
+
+    //==============================================================================
+    // Plugin list table
+    void drawTableHeaderBackground (juce::Graphics& g, juce::TableHeaderComponent& h) override
+    {
+        drawPanel (g, h.getLocalBounds());
+    }
+
+    void drawTableHeaderColumn (juce::Graphics& g, juce::TableHeaderComponent& h, const juce::String& name, int /*id*/,
+                                int width, int height, bool isMouseOver, bool isMouseDown, int columnFlags) override
+    {
+        auto r = juce::Rectangle<int> (0, 0, width, height);
+        const bool sortable = (columnFlags & juce::TableHeaderComponent::sortable) != 0;
+
+        g.setColour (isMouseDown ? Palette::bevelDark : (isMouseOver && sortable ? Palette::panel.brighter (0.08f) : Palette::panel));
+        g.fillRect (r);
+        drawAmigaBevel (g, r, isMouseDown, 1);
+
+        auto text = r.reduced (6, 0);
+
+        if ((columnFlags & (juce::TableHeaderComponent::sortedForwards | juce::TableHeaderComponent::sortedBackwards)) != 0)
+        {
+            auto a = text.removeFromRight (12).withSizeKeepingCentre (8, 5).toFloat();
+            const bool fwd = (columnFlags & juce::TableHeaderComponent::sortedForwards) != 0;
+            juce::Path p;
+
+            if (fwd) p.addTriangle (a.getX(), a.getBottom(), a.getCentreX(), a.getY(), a.getRight(), a.getBottom());
+            else     p.addTriangle (a.getX(), a.getY(), a.getRight(), a.getY(), a.getCentreX(), a.getBottom());
+
+            g.setColour (Palette::panelText);
+            g.fillPath (p);
+        }
+
+        g.setFont (trackerFont (13.0f));
+        g.setColour (h.findColour (juce::TableHeaderComponent::textColourId));
+        g.drawFittedText (name.toUpperCase(), text, juce::Justification::centredLeft, 1);
+    }
+
+    //==============================================================================
+    // Combo boxes: raised button with a little arrow
+    void drawComboBox (juce::Graphics& g, int width, int height, bool isDown, int, int, int, int, juce::ComboBox& box) override
+    {
+        auto r = juce::Rectangle<int> (0, 0, width, height);
+        g.setColour (box.findColour (juce::ComboBox::backgroundColourId));
+        g.fillRect (r);
+        drawAmigaBevel (g, r, isDown);
+
+        auto a = r.removeFromRight (height).withSizeKeepingCentre (9, 5).toFloat();
+        juce::Path p;
+        p.addTriangle (a.getX(), a.getY(), a.getRight(), a.getY(), a.getCentreX(), a.getBottom());
+        g.setColour (box.findColour (juce::ComboBox::arrowColourId).withMultipliedAlpha (box.isEnabled() ? 1.0f : 0.4f));
+        g.fillPath (p);
+    }
+
+    juce::Font getComboBoxFont (juce::ComboBox&) override   { return trackerFont (14.0f); }
+
+    void positionComboBoxText (juce::ComboBox& box, juce::Label& label) override
+    {
+        label.setBounds (4, 2, box.getWidth() - box.getHeight() - 6, box.getHeight() - 4);
+        label.setFont (getComboBoxFont (box));
+    }
+
+    //==============================================================================
+    // Toggle boxes: sunken black well with a lit square, like the menu "LED"
+    void drawTickBox (juce::Graphics& g, juce::Component& c, float x, float y, float w, float h,
+                      bool ticked, bool isEnabled, bool, bool) override
+    {
+        auto box = juce::Rectangle<float> (x, y, w, h).withSizeKeepingCentre (14.0f, 14.0f).toNearestInt();
+        g.setColour (Palette::valueBg);
+        g.fillRect (box);
+        drawAmigaBevel (g, box, true, 1);
+
+        if (ticked)
+        {
+            g.setColour (c.findColour (isEnabled ? juce::ToggleButton::tickColourId : juce::ToggleButton::tickDisabledColourId).isOpaque()
+                             ? Palette::fxValue : Palette::fxValue.withAlpha (0.4f));
+            g.fillRect (box.reduced (3));
+        }
+    }
+
+    void drawToggleButton (juce::Graphics& g, juce::ToggleButton& b, bool, bool) override
+    {
+        const int h = b.getHeight();
+        drawTickBox (g, b, 2.0f, 0.0f, 16.0f, (float) h, b.getToggleState(), b.isEnabled(), false, false);
+        g.setFont (trackerFont (14.0f));
+        g.setColour (b.findColour (juce::ToggleButton::textColourId).withMultipliedAlpha (b.isEnabled() ? 1.0f : 0.5f));
+        g.drawFittedText (b.getButtonText(), b.getLocalBounds().withTrimmedLeft (24), juce::Justification::centredLeft, 1);
+    }
+
+    //==============================================================================
+    // Alert windows (the plugin scan progress / results box)
+    void drawAlertBox (juce::Graphics& g, juce::AlertWindow& w, const juce::Rectangle<int>& textArea, juce::TextLayout& layout) override
+    {
+        drawPanel (g, w.getLocalBounds());
+        g.setColour (Palette::panelText);
+        layout.draw (g, textArea.toFloat());
+    }
+
+    juce::Font getAlertWindowTitleFont() override                        { return trackerFont (16.0f); }
+    juce::Font getAlertWindowMessageFont() override                      { return trackerFont (14.0f, false); }
+    juce::Font getAlertWindowFont() override                             { return trackerFont (13.0f); }
+    int getAlertWindowButtonHeight() override                            { return 26; }
+
+    void drawProgressBar (juce::Graphics& g, juce::ProgressBar& bar, int width, int height, double progress, const juce::String& text) override
+    {
+        auto r = juce::Rectangle<int> (0, 0, width, height);
+        g.setColour (bar.findColour (juce::ProgressBar::backgroundColourId));
+        g.fillRect (r);
+        drawAmigaBevel (g, r, true, 1);
+
+        auto inner = r.reduced (2);
+
+        if (progress >= 0.0 && progress <= 1.0)
+        {
+            g.setColour (bar.findColour (juce::ProgressBar::foregroundColourId));
+            g.fillRect (inner.withWidth ((int) (inner.getWidth() * progress)));
+        }
+        else   // indeterminate: marching block
+        {
+            const int bw = juce::jmax (12, inner.getWidth() / 6);
+            const int x = (int) ((juce::Time::getMillisecondCounter() / 8) % (juce::uint32) (inner.getWidth() + bw)) - bw;
+            g.setColour (bar.findColour (juce::ProgressBar::foregroundColourId));
+            g.fillRect (juce::Rectangle<int> (inner.getX() + x, inner.getY(), bw, inner.getHeight()).getIntersection (inner));
+        }
+
+        if (text.isNotEmpty())
+        {
+            g.setFont (trackerFont (juce::jmin (13.0f, height * 0.7f)));
+            g.setColour (Palette::panelTextHi);
+            g.drawText (text, r, juce::Justification::centred, true);
+        }
     }
 
     void drawButtonBackground (juce::Graphics& g, juce::Button& b, const juce::Colour&,

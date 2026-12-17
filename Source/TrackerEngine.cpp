@@ -1096,7 +1096,7 @@ void TrackerEngine::showPluginList()
                                                        true));
     o.content->setSize (800, 600);
     o.resizable = true;
-    o.useNativeTitleBar = true;
+    o.useNativeTitleBar = false;   // Amiga-style title bar from TrackerLookAndFeel
     o.escapeKeyTriggersCloseButton = true;
     o.launchAsync();
 }
