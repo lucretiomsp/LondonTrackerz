@@ -73,7 +73,15 @@ private:
     std::array<std::array<float, 2>, numStrips> meterDb {}, peakDb {};
     std::array<std::array<int, 2>, numStrips> peakHold {};
 
-    enum class Drag { none, fader, pan };
+    // INPUT row (bottom): label, L/R horizontal meter, input gain slider + value
+    juce::Rectangle<int> inputRow, inputLabel, inputMeter, inputSlider, inputValue;
+    std::array<float, 2> inputDb { -100.0f, -100.0f }, inputPeakDb { -100.0f, -100.0f };
+    std::array<int, 2> inputHold {};
+    static constexpr float inputMinDb = -40.0f, inputMaxDb = 12.0f;
+    void paintInput (juce::Graphics&);
+    void setInputGainFromX (int x);
+
+    enum class Drag { none, fader, pan, inputGain };
     Drag drag = Drag::none;
     int dragStrip = -1;
     float dragStartValue = 0.0f;

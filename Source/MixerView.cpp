@@ -86,6 +86,21 @@ void MixerView::visibilityChanged()
 void MixerView::resized()
 {
     auto area = getLocalBounds().reduced (2);
+
+    // INPUT row along the bottom
+    inputRow = area.removeFromBottom (40);
+    area.removeFromBottom (4);
+    {
+        auto r = inputRow.reduced (4, 6);
+        inputLabel = r.removeFromLeft (70);
+        r.removeFromLeft (6);
+        inputValue = r.removeFromRight (80);
+        r.removeFromRight (6);
+        inputSlider = r.removeFromRight (juce::jlimit (120, 260, r.getWidth() / 3));
+        r.removeFromRight (10);
+        inputMeter = r;
+    }
+
     constexpr int masterGap = 8;
     const int stripW = (area.getWidth() - masterGap) / numStrips;
 
@@ -156,6 +171,89 @@ void MixerView::paint (juce::Graphics& g)
 
     for (int i = 0; i < numStrips; ++i)
         paintStrip (g, i);
+
+    paintInput (g);
+}
+
+void MixerView::paintInput (juce::Graphics& g)
+{
+    auto& in = engine.getInput();
+
+    g.setColour (Palette::bevelDark.withAlpha (0.25f));
+    g.fillRect (inputRow);
+    drawAmigaBevel (g, inputRow, false, 1);
+
+    g.setColour (Palette::panelTextHi);
+    g.setFont (trackerFont (14.0f));
+    g.drawText ("INPUT", inputLabel, juce::Justification::centredLeft, false);
+
+    // horizontal L/R meter, -60..+6 dB
+    g.setColour (Palette::valueBg);
+    g.fillRect (inputMeter);
+    drawAmigaBevel (g, inputMeter, true, 1);
+
+    const auto inner = inputMeter.reduced (2);
+    const int barH = juce::jmax (2, (inner.getHeight() - 1) / 2);
+    auto xFor = [&] (float dB) { return inner.getX() + juce::roundToInt (juce::jlimit (0.0f, 1.0f, (dB + 60.0f) / 66.0f) * (float) inner.getWidth()); };
+    const int xWarn = xFor (-6.0f), xZero = xFor (0.0f);
+
+    for (int side = 0; side < 2; ++side)
+    {
+        const int y = inner.getY() + side * (barH + 1);
+        const int right = xFor (inputDb[(size_t) side]);
+        auto band = [&] (int from, int to, juce::Colour c)
+        {
+            const int b = std::min (to, right);
+
+            if (b > from)
+            {
+                g.setColour (c);
+                g.fillRect (from, y, b - from, barH);
+            }
+        };
+
+        band (inner.getX(), xWarn, Palette::scopeTrace);
+        band (xWarn, xZero, Palette::accent);
+        band (xZero, inner.getRight(), Palette::scopeClip);
+
+        const float peak = inputPeakDb[(size_t) side];
+
+        if (peak > -60.0f)
+        {
+            g.setColour (peak > 0.0f ? Palette::scopeClip : Palette::valueText);
+            g.fillRect (xFor (peak), y, 1, barH);
+        }
+    }
+
+    // gain slider
+    g.setColour (Palette::valueBg);
+    g.fillRect (inputSlider);
+    drawAmigaBevel (g, inputSlider, true, 1);
+    const float pos = (in.getGainDb() - inputMinDb) / (inputMaxDb - inputMinDb);
+    const int capX = inputSlider.getX() + 3 + juce::roundToInt (pos * (float) (inputSlider.getWidth() - 12));
+    auto cap = juce::Rectangle<int> (capX, inputSlider.getY() + 2, 6, inputSlider.getHeight() - 4);
+    g.setColour (Palette::panel);
+    g.fillRect (cap);
+    drawAmigaBevel (g, cap, false, 1);
+
+    g.setColour (Palette::valueBg);
+    g.fillRect (inputValue);
+    drawAmigaBevel (g, inputValue, true, 1);
+    g.setColour (Palette::valueText);
+    g.setFont (trackerFont (12.0f));
+    g.drawText (formatDb (in.getGainDb()), inputValue, juce::Justification::centred, false);
+}
+
+void MixerView::setInputGainFromX (int x)
+{
+    const float pos = (float) (x - inputSlider.getX() - 6) / (float) juce::jmax (1, inputSlider.getWidth() - 12);
+    float dB = inputMinDb + juce::jlimit (0.0f, 1.0f, pos) * (inputMaxDb - inputMinDb);
+
+    if (std::abs (dB) < 0.6f)
+        dB = 0.0f;   // snap to unity
+
+    engine.getInput().setGainDb (dB);
+    repaint (inputSlider.getUnion (inputValue));
 }
 
 void MixerView::paintStrip (juce::Graphics& g, int i)
@@ -366,6 +464,32 @@ void MixerView::timerCallback()
 {
     constexpr float fallDbPerTick = 1.5f;   // ~45 dB/s
 
+    {
+        const auto lv = engine.getInput().getAndClearLevels();
+        bool changed = false;
+
+        for (int side = 0; side < 2; ++side)
+        {
+            const float level = juce::jmax (-100.0f, side == 0 ? lv.first : lv.second);
+            auto& shown = inputDb[(size_t) side];
+            auto& peak = inputPeakDb[(size_t) side];
+            auto& hold = inputHold[(size_t) side];
+            const float newShown = juce::jmax (level, shown - fallDbPerTick * 2.0f, -100.0f);
+            float newPeak = peak;
+
+            if (level >= peak)                { newPeak = level; hold = peakHoldTicks; }
+            else if (hold > 0)                { --hold; }
+            else                              { newPeak = juce::jmax (-100.0f, peak - fallDbPerTick * 0.5f); }
+
+            changed = changed || newShown != shown || newPeak != peak;
+            shown = newShown;
+            peak = newPeak;
+        }
+
+        if (changed)
+            repaint (inputMeter.expanded (2));
+    }
+
     for (int i = 0; i < numStrips; ++i)
     {
         const auto levels = engine.getAndClearLevels (i == master ? -1 : i);
@@ -400,6 +524,14 @@ void MixerView::timerCallback()
 void MixerView::mouseDown (const juce::MouseEvent& e)
 {
     const auto p = e.getPosition();
+
+    if (inputSlider.contains (p) || inputValue.contains (p))
+    {
+        drag = Drag::inputGain;
+        dragStrip = 0;
+        setInputGainFromX (p.x);
+        return;
+    }
     const int i = stripAt (p);
 
     if (i < 0)
@@ -484,7 +616,9 @@ void MixerView::mouseDrag (const juce::MouseEvent& e)
 
     const float fine = e.mods.isShiftDown() ? 0.15f : 1.0f;
 
-    if (drag == Drag::fader)
+    if (drag == Drag::inputGain)
+        setInputGainFromX (e.getPosition().x);
+    else if (drag == Drag::fader)
     {
         const auto track = faderTrack (dragStrip);
         const float startPos = gainToPos (dragStartValue);
@@ -509,6 +643,13 @@ void MixerView::mouseUp (const juce::MouseEvent&)
 void MixerView::mouseDoubleClick (const juce::MouseEvent& e)
 {
     const auto p = e.getPosition();
+
+    if (inputSlider.contains (p) || inputValue.contains (p))
+    {
+        engine.getInput().setGainDb (0.0f);
+        repaint (inputSlider.getUnion (inputValue));
+        return;
+    }
     const int i = stripAt (p);
 
     if (i < 0)

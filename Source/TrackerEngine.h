@@ -72,6 +72,8 @@ public:
     void stopSampleTake();
     void updateSampleTake();
     bool isTakingSample() const noexcept            { return sampleRecorder != nullptr && sampleRecorder->isRecording(); }
+    /** The audio input: meter and input gain (the mixer's INPUT row). */
+    SampleRecorder& getInput() noexcept             { return *sampleRecorder; }
     int getTakeChannel() const noexcept             { return takeChannel; }
     double getTakeSeconds() const noexcept          { return sampleRecorder != nullptr ? sampleRecorder->getSeconds() : 0.0; }
 
