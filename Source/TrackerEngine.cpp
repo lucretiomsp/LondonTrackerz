@@ -69,6 +69,7 @@ TrackerEngine::TrackerEngine()
     updateOutputRouting();
     edit->getTransport().ensureContextAllocated();
     recorder = std::make_unique<OutputRecorder> (engine.getDeviceManager());
+    sampleRecorder = std::make_unique<SampleRecorder> (engine.getDeviceManager().deviceManager);
 
     if (cmajor::isAvailable())
         startTimer (500);
@@ -106,6 +107,7 @@ TrackerEngine::~TrackerEngine()
 {
     stopTimer();
     onLearnCC = nullptr;
+    sampleRecorder = nullptr;
     recorder = nullptr;   // closes a running take, removes the output tap
     detachMeters();
     edit->getTransport().stop (false, true);
@@ -1141,6 +1143,37 @@ void TrackerEngine::setSample (int channel, SlicerSamplerPlugin::SampleBuffer bu
 
     c.slicer->setSample (c.sample, c.sampleRate);   // (resets the slicer's slices and range too)
     sendChangeMessage();
+}
+
+juce::String TrackerEngine::startSampleTake (int channel)
+{
+    if (getMode (channel) != Mode::sampler)
+        return "Track is not a sampler track";
+
+    if (auto err = sampleRecorder->start(); err.isNotEmpty())
+        return err;
+
+    takeChannel = channel;
+    updateSampleTake();
+    return {};
+}
+
+void TrackerEngine::updateSampleTake()
+{
+    if (sampleRecorder == nullptr || sampleRecorder->getSeconds() <= 0.0)
+        return;
+
+    auto b = sampleRecorder->snapshot();
+    setSample (takeChannel, b, sampleRecorder->getSampleRate(), "TAKE");
+}
+
+void TrackerEngine::stopSampleTake()
+{
+    if (! isTakingSample())
+        return;
+
+    sampleRecorder->stop();
+    updateSampleTake();
 }
 
 void TrackerEngine::loadDefaultSamples()

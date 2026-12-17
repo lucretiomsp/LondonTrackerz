@@ -22,7 +22,7 @@ MainComponent::MainComponent (TrackerEngine& e)
     tooltipWindow = std::make_unique<juce::TooltipWindow> (this, 500);
 
     for (auto* b : { &playButton, &playRowButton, &stopButton, &editButton, &clearButton, &duplicateButton, &loadButton,
-                     &sliceButton, &audioButton, &trackButton, &instrumentButton, &fxButton, &mixerButton, &scaleButton, &recButton, &liveButton })
+                     &sliceButton, &audioButton, &trackButton, &instrumentButton, &fxButton, &mixerButton, &scaleButton, &recButton, &liveButton, &takeButton })
     {
         b->setWantsKeyboardFocus (false);
         b->setMouseClickGrabsKeyboardFocus (false);
@@ -75,6 +75,8 @@ MainComponent::MainComponent (TrackerEngine& e)
     loadButton.onClick    = [this] { browseForSample (currentTrack()); };
     audioButton.onClick   = [this] { showAudioSettings(); };
     sliceButton.onClick   = [this] { showView (view == View::slice ? View::pattern : View::slice); };
+    takeButton.onClick    = [this] { toggleSampleTake(); };
+    takeButton.setTooltip ("Record the audio input into the current sampler track (press again to stop)");
     mixerButton.onClick   = [this] { showView (view == View::mixer ? View::pattern : View::mixer); };
     sliceButton.setTooltip ("Slice and edit the sample of the current track");
     loadButton.setTooltip ("Load a sample into the current track");
@@ -265,6 +267,7 @@ void MainComponent::resized()
     instrumentButton.setBounds (row3.removeFromLeft (row3W / 6).reduced (1));
     fxButton.setBounds (row3.removeFromLeft (row3W / 6).reduced (1));
     mixerButton.setBounds (row3.removeFromRight (row3W / 6).reduced (1));
+    takeButton.setBounds (row3.removeFromRight (row3W / 5).reduced (1));
 
     patternEditor.setBounds (r.reduced (4, 2));
     sliceEditor.setBounds (r.reduced (4, 2));
@@ -304,8 +307,46 @@ void MainComponent::syncFromEditor()
     timerCallback();
 }
 
+void MainComponent::toggleSampleTake()
+{
+    if (engine.isTakingSample())
+    {
+        engine.stopSampleTake();
+        takeStatus = {};
+    }
+    else
+    {
+        const int t = currentTrack();
+
+        if (auto err = engine.startSampleTake (t); err.isNotEmpty())
+        {
+            takeStatus = err;
+            takeStatusUntil = juce::Time::getMillisecondCounter() + 4000;
+        }
+        else
+        {
+            showView (View::slice);   // watch the waveform grow
+        }
+    }
+
+    takeButton.setToggleState (engine.isTakingSample(), juce::dontSendNotification);
+}
+
 void MainComponent::timerCallback()
 {
+    if (engine.isTakingSample())
+    {
+        engine.updateSampleTake();
+        takeStatus = "TAKING SAMPLE  " + juce::String (engine.getTakeSeconds(), 1) + " S";
+        takeStatusUntil = juce::Time::getMillisecondCounter() + 1000;
+        takeButton.setButtonText ("STOP TAKE");
+    }
+    else if (takeButton.getButtonText() != "TAKE SAMPLE")
+    {
+        takeButton.setButtonText ("TAKE SAMPLE");
+        takeButton.setToggleState (false, juce::dontSendNotification);
+    }
+
    #if JUCE_MAC
     // Caps Lock toggles EDIT: every flip of the key flips EDIT (the LED state itself is ignored,
     // so it can never get out of sync). JUCE has no Caps Lock modifier, so poll the OS flag.
@@ -342,6 +383,12 @@ void MainComponent::timerCallback()
     {
         statusBox.setText ((patternEditor.isEditMode() ? "STOPPED  EDIT  " : "STOPPED  ") + name);
         statusBox.setTextColour (patternEditor.isEditMode() ? juce::Colour (0xffff7777) : Palette::valueText);
+    }
+
+    if (takeStatus.isNotEmpty() && juce::Time::getMillisecondCounter() < takeStatusUntil)
+    {
+        statusBox.setText (takeStatus);
+        statusBox.setTextColour (juce::Colour (0xffff7777));
     }
 
     playButton.setToggleState (engine.isPlaying(), juce::dontSendNotification);

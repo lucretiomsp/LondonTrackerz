@@ -55,3 +55,6 @@ fi
 
 # --- 3. Sign + notarize + staple -------------------------------------------
 Packaging/sign_and_notarize.sh "${SIGN_ARGS[@]+"${SIGN_ARGS[@]}"}"
+
+# --- 4. DMG installer (drag to Applications), signed + notarized + stapled --
+Packaging/make_dmg.sh "${SIGN_ARGS[@]+"${SIGN_ARGS[@]}"}"

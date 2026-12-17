@@ -86,7 +86,7 @@ private:
                      loadButton { "LOAD SAMPLE" }, sliceButton { "SLICE" }, audioButton { "AUDIO/MIDI" },
                      trackButton { "TRACK" }, instrumentButton { "INSTR" },
                      fxButton { "FX" }, mixerButton { "MIXER" }, scaleButton { "SCALE OFF" },
-                     recButton { "REC" }, liveButton { "LIVE" };
+                     recButton { "REC" }, liveButton { "LIVE" }, takeButton { "TAKE SAMPLE" };
 
     ValueBox bpmBox      { "BPM",      20, 999, 136, 1, 10 };
     ValueBox lengthBox   { "LENGTH",    1, Pattern::maxLength, Pattern::defaultLength, 1, 16 };
@@ -126,6 +126,9 @@ private:
     int currentTrack() const                        { return patternEditor.getCursorTrack(); }
 
     void timerCallback() override;
+    void toggleSampleTake();
+    juce::String takeStatus;
+    juce::uint32 takeStatusUntil = 0;
     bool capsLockState = false;   // last seen OS Caps Lock flag (macOS)
     void mouseDown (const juce::MouseEvent&) override;
     juce::String getTooltip() override;

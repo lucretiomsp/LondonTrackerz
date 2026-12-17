@@ -4,6 +4,7 @@
 #include "SlicerSamplerPlugin.h"
 #include "ScopeTapPlugin.h"
 #include "OutputRecorder.h"
+#include "SampleRecorder.h"
 #include "PluginHosting.h"
 
 namespace lt
@@ -64,6 +65,15 @@ public:
     /** REC: when armed, play() starts a WAV take of the device output and stop() ends it
         after a 5 s tail (see OutputRecorder). */
     OutputRecorder& getRecorder() noexcept          { return *recorder; }
+
+    /** TAKE SAMPLE: records the audio input into a sampler channel's sample. The sample is updated
+        while recording (updateSampleTake, called from the UI timer) and finalised by stopSampleTake. */
+    juce::String startSampleTake (int channel);
+    void stopSampleTake();
+    void updateSampleTake();
+    bool isTakingSample() const noexcept            { return sampleRecorder != nullptr && sampleRecorder->isRecording(); }
+    int getTakeChannel() const noexcept             { return takeChannel; }
+    double getTakeSeconds() const noexcept          { return sampleRecorder != nullptr ? sampleRecorder->getSeconds() : 0.0; }
 
     void setBpm (double bpm);
     double getBpm() const;
@@ -345,6 +355,8 @@ private:
     PatternBank patterns;
     std::unique_ptr<te::Edit> edit;
     std::unique_ptr<OutputRecorder> recorder;
+    std::unique_ptr<SampleRecorder> sampleRecorder;
+    int takeChannel = 0;
     std::array<Channel, numChannels> channels;
     juce::String midiOutputId;
     std::map<te::Plugin*, juce::String> pluginErrors;   // last error seen per loaded Cmajor patch

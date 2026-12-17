@@ -134,7 +134,9 @@ private:
     ValueBox tuneBox { "TUNE", -24, 24, 0, 1, 12 };       // semitones
     ValueBox fineBox { "FINE", -99, 99, 0, 1, 10 };       // cents
     ValueBox bpmBox { "BPM", 0, 9990, 0, 10, 100 };
-    juce::TextButton detectButton { "DETECT" }, repitchButton { "REPITCH" };
+    juce::TextButton detectButton { "DETECT" }, repitchButton { "REPITCH" }, saveButton { "SAVE SAMPLE" };
+    std::shared_ptr<juce::FileChooser> chooser;
+    void saveSample();
     InfoBox tempoBox { "SONG" };
     void setTuneFromBoxes();
 

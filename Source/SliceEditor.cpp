@@ -534,7 +534,7 @@ void SliceWaveform::mouseDoubleClick (const juce::MouseEvent& e)
 SliceEditor::SliceEditor (TrackerEngine& e)
     : engine (e), waveform (e)
 {
-    for (auto* b : { &autoButton, &clearButton, &detectButton, &repitchButton })
+    for (auto* b : { &autoButton, &clearButton, &detectButton, &repitchButton, &saveButton })
     {
         b->setWantsKeyboardFocus (false);
         b->setMouseClickGrabsKeyboardFocus (false);
@@ -603,6 +603,8 @@ SliceEditor::SliceEditor (TrackerEngine& e)
     bpmBox.parser = [] (const juce::String& s) { return juce::roundToInt (s.getDoubleValue() * 10.0); };
     bpmBox.onValueChange = [this] (int v) { engine.setSampleBpm (waveform.getChannel(), v / 10.0); };
     detectButton.onClick  = [this] { engine.detectSampleBpm (waveform.getChannel()); };
+    saveButton.onClick    = [this] { saveSample(); };
+    saveButton.setTooltip ("Save the part between the start and end markers as a WAV file");
     repitchButton.onClick = [this] { engine.repitchToTempo (waveform.getChannel()); };
 
     for (auto* b : { &tuneBox, &fineBox, &bpmBox })
@@ -680,6 +682,61 @@ void SliceEditor::paint (juce::Graphics& g)
     g.fillAll (Palette::panel);
 }
 
+// Writes the trimmed part (start..end markers) of the channel's sample to a 24-bit WAV.
+void SliceEditor::saveSample()
+{
+    const int ch = waveform.getChannel();
+    auto buffer = engine.getSampleBuffer (ch);
+
+    if (buffer == nullptr || buffer->getNumSamples() == 0)
+        return;
+
+    const int start = juce::jlimit (0, buffer->getNumSamples(), engine.getSampleStart (ch));
+    const int end = juce::jlimit (start, buffer->getNumSamples(), engine.getSampleEnd (ch));
+
+    if (end - start < 1)
+        return;
+
+    const double sr = engine.getSampleRate (ch);
+    auto folder = engine.getRecorder().getFolder().getChildFile ("Samples");
+    folder.createDirectory();
+
+    auto name = juce::File::createLegalFileName (engine.getSampleName (ch).trim());
+
+    if (name.isEmpty())
+        name = "sample";
+
+    chooser = std::make_shared<juce::FileChooser> ("Save sample", folder.getNonexistentChildFile (name, ".wav"), "*.wav");
+    chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
+                              | juce::FileBrowserComponent::warnAboutOverwriting,
+                          [this, buffer, start, end, sr] (const juce::FileChooser& fc)
+    {
+        auto file = fc.getResult();
+
+        if (file == juce::File())
+            return;
+
+        file = file.withFileExtension ("wav");
+        file.deleteFile();
+        std::unique_ptr<juce::OutputStream> out (file.createOutputStream());
+        std::unique_ptr<juce::AudioFormatWriter> writer;
+
+        if (out != nullptr)
+            writer = juce::WavAudioFormat().createWriterFor (out, juce::AudioFormatWriterOptions{}
+                                                                      .withSampleRate (sr)
+                                                                      .withNumChannels (buffer->getNumChannels())
+                                                                      .withBitsPerSample (24));
+        if (writer == nullptr)
+        {
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Save sample",
+                                                    "Can't write " + file.getFullPathName());
+            return;
+        }
+
+        writer->writeFromAudioSampleBuffer (*buffer, start, end - start);
+    });
+}
+
 void SliceEditor::resized()
 {
     auto r = getLocalBounds();
@@ -697,6 +754,7 @@ void SliceEditor::resized()
     bpmBox.setBounds (bar2.removeFromLeft (150).reduced (1, 0));
     detectButton.setBounds (bar2.removeFromLeft (80).reduced (1, 0));
     repitchButton.setBounds (bar2.removeFromLeft (90).reduced (1, 0));
+    saveButton.setBounds (bar2.removeFromRight (130).reduced (1, 0));
     tempoBox.setBounds (bar2.reduced (1, 0));
 
     // Bottom bar: zoom - / + / ALL and the scroll bar
