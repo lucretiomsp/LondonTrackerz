@@ -81,6 +81,8 @@ public:
     double getBpm() const;
 
     int getPlayingRow() const;
+    /** The sequencer that drives the playhead display: the first audible track's. */
+    const TrackerSequencerPlugin& getLeadSequencer() const;
 
     //==============================================================================
     // Per channel

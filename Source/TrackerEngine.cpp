@@ -177,23 +177,34 @@ void TrackerEngine::stop()
 {
     // A change still waiting for the end of the pattern is dropped: we stay on what was playing
     if (getPlayingRow() >= 0)
-        patterns.setRequested (channels[0].sequencer->getPlayingPattern());
+        patterns.setRequested (getLeadSequencer().getPlayingPattern());
 
     edit->getTransport().stop (false, false);
     recorder->transportStopped();   // a running take rings out for its tail, then closes
 }
 
+const TrackerSequencerPlugin& TrackerEngine::getLeadSequencer() const
+{
+    // Muted tracks and tracks silenced by a solo aren't processed by Tracktion, so their
+    // sequencers stand still: follow the first track that is actually running.
+    for (int i = 0; i < numChannels; ++i)
+        if (isAudible (i))
+            return *channels[(size_t) i].sequencer;
+
+    return *channels[0].sequencer;
+}
+
 int TrackerEngine::getCurrentPattern() const
 {
-    const auto& seq = *channels[0].sequencer;
-    return seq.getPlayingRow() >= 0 ? seq.getPlayingPattern() : patterns.getRequested();
+    const auto& seq = getLeadSequencer();
+    return getPlayingRow() >= 0 ? seq.getPlayingPattern() : patterns.getRequested();
 }
 
 int TrackerEngine::getQueuedPattern() const
 {
-    const auto& seq = *channels[0].sequencer;
+    const auto& seq = getLeadSequencer();
     const auto requested = patterns.getRequested();
-    return seq.getPlayingRow() >= 0 && seq.getPlayingPattern() != requested ? requested : -1;
+    return getPlayingRow() >= 0 && seq.getPlayingPattern() != requested ? requested : -1;
 }
 
 void TrackerEngine::selectPattern (int index)
@@ -227,7 +238,8 @@ double TrackerEngine::getBpm() const
 
 int TrackerEngine::getPlayingRow() const
 {
-    return channels[0].sequencer->getPlayingRow();
+    // (a sequencer that stopped being processed mid-play, e.g. by a solo, keeps its last row)
+    return isPlaying() ? getLeadSequencer().getPlayingRow() : -1;
 }
 
 //==============================================================================
