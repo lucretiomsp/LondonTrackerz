@@ -1,3 +1,20 @@
+# SoftComputing Tracker
+
+SoftComputing Tracker is an experimental device made with Tracktion Engine and with Cmajor patches inside it.
+
+All logos and products are the property of their respective owners.
+
+**No online support. No refunds.**
+
+## Supported systems
+
+| | |
+|---|---|
+| **OS** | macOS (built with minimum target 12.0 Monterey; tested on macOS 14.8 Sonoma) |
+| **Processor** | Apple Silicon (arm64) only. Tested on an Apple M1. Intel Macs are not supported: the app binary is arm64-only. |
+
+---
+
 # New FX commands
 
 You type them in the FX command column like the existing ones.

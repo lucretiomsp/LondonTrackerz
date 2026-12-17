@@ -1762,6 +1762,36 @@ void PatternEditor::focusGained (FocusChangeType)
 }
 
 //==============================================================================
+juce::String PatternEditor::getTooltip()
+{
+    const auto p = getMouseXYRelative();
+
+    if (p.y >= headerHeight)
+        return {};
+
+    const int track = trackAtX (p.x);
+
+    if (track < 0)
+        return {};
+
+    if (getSliceKeysButton (track).contains (p))
+        return "Slice keys: keyboard notes play this track's sample slices (C-3 = slice 00)";
+
+    if (hasPluginUI (track) && getPluginUIButton (track).contains (p))
+        return "Open the instrument / effect plugin windows of this track";
+
+    if (getMuteButton (track).contains (p))
+        return "Mute this track";
+
+    if (getSoloButton (track).contains (p))
+        return "Solo this track (Cmd/Alt-click: solo it alone)";
+
+    if (getScopeArea (track).contains (p))
+        return "Click to mute / unmute this track";
+
+    return {};
+}
+
 void PatternEditor::mouseDown (const juce::MouseEvent& e)
 {
     if (fillPrompt != nullptr)

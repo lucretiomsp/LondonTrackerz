@@ -22,6 +22,7 @@ namespace lt
                          `- note
 */
 class PatternEditor  : public juce::Component,
+                       public juce::TooltipClient,
                        private juce::Timer,
                        private juce::ChangeListener
 {
@@ -146,6 +147,7 @@ public:
     bool keyPressed (const juce::KeyPress&) override;
     bool keyStateChanged (bool isKeyDown) override;
     void mouseDown (const juce::MouseEvent&) override;
+    juce::String getTooltip() override;
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;

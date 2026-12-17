@@ -76,6 +76,11 @@ MainComponent::MainComponent (TrackerEngine& e)
     audioButton.onClick   = [this] { showAudioSettings(); };
     sliceButton.onClick   = [this] { showView (view == View::slice ? View::pattern : View::slice); };
     mixerButton.onClick   = [this] { showView (view == View::mixer ? View::pattern : View::mixer); };
+    sliceButton.setTooltip ("Slice and edit the sample of the current track");
+    loadButton.setTooltip ("Load a sample into the current track");
+    instrumentButton.setTooltip ("Load an instrument (VST3 / AU / Cmajor patch) into the current track");
+    fxButton.setTooltip ("Load an effect (VST3 / AU / Cmajor patch) on the current track");
+    mixerButton.setTooltip ("Mixer: levels, pan and master effects (F3)");
     sliceEditor.onClose   = [this] { showSliceScreen (false); };
     sliceEditor.onNoteKey = [this] (const juce::KeyPress& k) { return patternEditor.handleNoteKey (k, false); };
     sliceEditor.onNoteKeyRelease = [this] (bool force) { patternEditor.releaseNoteKey (force); };
