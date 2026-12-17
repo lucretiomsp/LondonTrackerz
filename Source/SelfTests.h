@@ -1880,7 +1880,12 @@ inline bool runMixerTest (TrackerEngine& engine, const juce::File& png, const ju
                   << juce::String (juce::jmax (masterLevels.first, masterLevels.second), 1)
                   << " dB" << std::endl;
 
-        if (engine.getPlayingRow() >= 0)   // (only with a working audio device)
+        // (only with a working audio device: CI runners have none, and a null/dummy device doesn't pull audio)
+        const bool realDevice = device != nullptr && device->isPlaying()
+                                  && ! device->getTypeName().containsIgnoreCase ("null")
+                                  && ! device->getTypeName().containsIgnoreCase ("dummy");
+
+        if (engine.getPlayingRow() >= 0 && realDevice)
             check (peak > -40.0f && juce::jmax (masterLevels.first, masterLevels.second) < -90.0f,
                    "live: track meters move, master meter is post-fader (silent at -INF)");
         juce::MessageManager::getInstance()->runDispatchLoopUntil (300);   // the view's meters too
