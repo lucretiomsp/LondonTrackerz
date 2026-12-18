@@ -1407,6 +1407,190 @@ void PatternEditor::openFillPromptAsync (juce::Point<int> near)
     });
 }
 
+void PatternEditor::randomFillSelection (int lowNote, int highNote, int patternIndex)
+{
+    auto* target = patternIndex >= 0 ? &engine.getPattern (patternIndex) : pattern;
+    lowNote = juce::jlimit (0, 127, lowNote);
+    highNote = juce::jlimit (lowNote, 127, highNote);
+
+    // Candidate notes: the range, restricted to the scale when one is selected
+    std::vector<int> candidates;
+
+    for (int n = lowNote; n <= highNote; ++n)
+        if (scaleIndex == Scales::chromatic || Scales::contains (scaleIndex, scaleRoot, n))
+            candidates.push_back (n);
+
+    if (candidates.empty())
+        candidates.push_back (quantiseToScale (lowNote));
+
+    auto rows = getSelectedRows();
+    auto tracks = getSelectedTracks();
+
+    if (patternIndex >= 0)   // a whole pattern (pattern bank menu): every row, every track
+    {
+        rows = { 0, target->getLength() };
+        tracks = { 0, TrackerEngine::numChannels };
+    }
+    else if (! hasSelection())
+    {
+        rows = { 0, pattern->getLength() };
+        tracks = { cursorTrack, cursorTrack + 1 };
+    }
+
+    for (int t = tracks.getStart(); t < tracks.getEnd(); ++t)
+    {
+        if (engine.isSliceKeys (t))
+            continue;
+
+        for (int r = rows.getStart(); r < rows.getEnd(); ++r)
+        {
+            Step s;
+            s.note = candidates[(size_t) rng.nextInt ((int) candidates.size())];
+            s.velocity = defaultVelocity;
+            target->setStep (t, r, s);
+        }
+    }
+
+    repaint();
+}
+
+void PatternEditor::randomFillStyle (int styleIndex, int patternIndex)
+{
+    auto* target = patternIndex >= 0 ? &engine.getPattern (patternIndex) : pattern;
+    const auto& styles = RandomStyles::all();
+
+    if (styleIndex < 0 || styleIndex >= (int) styles.size())
+        return;
+
+    const auto& st = styles[(size_t) styleIndex];
+
+    // The scale: the user's if one is selected, else the style's own (on the same root)
+    int scale = scaleIndex;
+
+    if (scale == Scales::chromatic)
+        scale = juce::jmax (0, Scales::indexOf (st.scale));
+
+    std::vector<int> pool, roots;
+
+    for (int n = st.low; n <= st.high; ++n)
+        if (Scales::contains (scale, scaleRoot, n))
+        {
+            pool.push_back (n);
+
+            if (((n - scaleRoot) % 12 + 12) % 12 == 0)
+                roots.push_back (n);
+        }
+
+    if (pool.empty())
+        pool.push_back (juce::jlimit (0, 127, st.low));
+
+    if (roots.empty())
+        roots.push_back (pool.front());
+
+    auto rows = getSelectedRows();
+    auto tracks = getSelectedTracks();
+
+    if (patternIndex >= 0)   // a whole pattern (pattern bank menu): every row, every track
+    {
+        rows = { 0, target->getLength() };
+        tracks = { 0, TrackerEngine::numChannels };
+    }
+    else if (! hasSelection())
+    {
+        rows = { 0, pattern->getLength() };
+        tracks = { cursorTrack, cursorTrack + 1 };
+    }
+
+    const int last = (int) pool.size() - 1;
+
+    auto pickNote = [&] (int& idx, int& dir)
+    {
+        if (rng.nextFloat() < st.rootBias)
+        {
+            const int root = roots[(size_t) rng.nextInt ((int) roots.size())];
+            idx = juce::jlimit (0, last, (int) (std::find (pool.begin(), pool.end(), root) - pool.begin()));
+        }
+        else if (st.mode == RandomStyle::Mode::walk)
+        {
+            idx += rng.nextInt (2 * st.walkStep + 1) - st.walkStep;
+
+            if (idx < 0)    idx = -idx;
+            if (idx > last) idx = 2 * last - idx;
+
+            idx = juce::jlimit (0, last, idx);
+        }
+        else if (st.mode == RandomStyle::Mode::arp)
+        {
+            idx += dir;
+
+            if (idx > last) { idx = juce::jmax (0, last - 1); dir = -1; }
+            if (idx < 0)    { idx = juce::jmin (last, 1);     dir = 1;  }
+        }
+        else
+        {
+            idx = rng.nextInt ((int) pool.size());
+        }
+
+        return pool[(size_t) idx];
+    };
+
+    auto makeNote = [&] (int& idx, int& dir)
+    {
+        Step s;
+        s.note = pickNote (idx, dir);
+
+        if (rng.nextFloat() < st.octaveJump)
+        {
+            if (s.note + 12 <= st.high)      s.note += 12;
+            else if (s.note - 12 >= st.low)  s.note -= 12;
+        }
+
+        const bool accented = rng.nextFloat() < st.accent;
+        s.velocity = (uint8_t) (st.velNormal == 0 ? 40 + rng.nextInt (88) : (accented ? st.velAccent : st.velNormal));
+        return s;
+    };
+
+    for (int t = tracks.getStart(); t < tracks.getEnd(); ++t)
+    {
+        if (engine.isSliceKeys (t))
+            continue;
+
+        int idx = rng.nextInt ((int) pool.size()), dir = 1;
+        std::array<Step, 16> motif;        // one bar (motif mode); empty steps = rests
+
+        for (int i = 0; i < 16; ++i)
+            motif[(size_t) i] = rng.nextFloat() < st.onset[i] ? makeNote (idx, dir) : Step {};
+
+        bool previousWasNote = false;
+
+        for (int r = rows.getStart(); r < rows.getEnd(); ++r)
+        {
+            const int i = r % 16;
+            Step s;
+
+            if (st.mode == RandomStyle::Mode::motif)
+            {
+                s = motif[(size_t) i];
+
+                if (rng.nextFloat() < 0.10f)     // a little mutation so bars don't loop identically
+                    s = rng.nextFloat() < st.onset[i] ? makeNote (idx, dir) : Step {};
+            }
+            else if (rng.nextFloat() < st.onset[i])
+            {
+                s = makeNote (idx, dir);
+            }
+
+            if (s.isEmpty() && previousWasNote && rng.nextFloat() < st.noteOff)
+                s.note = Step::noteOff;
+
+            previousWasNote = s.isNote();
+            target->setStep (t, r, s);
+        }
+    }
+
+    repaint();
+}
+
 void PatternEditor::transposeSelection (int semitones)
 {
     const auto rows = getSelectedRows();
@@ -1524,6 +1708,16 @@ void PatternEditor::showContextMenu()
     fill.addItem ("Expression...", [this, at = getMouseXYRelative()] { openFillPromptAsync (at); });
     m.addSubMenu ("Fill", fill);
     m.addItem ("Transpose...", [this, at = getMouseXYRelative()] { openTransposePromptAsync (at); });
+
+    juce::PopupMenu random;
+    random.addItem ("Plain (every row)", [this] { performUndoable ([this] { randomFillSelection(); }); });
+    random.addSeparator();
+
+    for (int i = 0; i < RandomStyles::numStyles(); ++i)
+        random.addItem (RandomStyles::all()[(size_t) i].name, [this, i] { performUndoable ([this, i] { randomFillStyle (i); }); });
+
+    m.addSubMenu ("Random", random);
+
 
     m.addItem ("Clear           DEL", [this] { performUndoable ([this] { clearSelectionContents(); }); });
     m.addItem ("Select row    Cmd+A", [this] { selectAll(); });

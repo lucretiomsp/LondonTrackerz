@@ -32,7 +32,10 @@ void TrackerSequencerPlugin::applyToBuffer (const te::PluginRenderContext& fc)
 
     // The engine asks for silence (playhead jump, mute...): downstream voices get killed
     if (midi->isAllNotesOff)
+    {
         activeNote = -1;
+        numExtraNotes = 0;
+    }
 
     const auto hadMessages = midi->isNotEmpty();
     const auto offset = fc.midiBufferOffset;
@@ -157,7 +160,12 @@ void TrackerSequencerPlugin::scheduleRow (const Pattern& pat, int row, double po
     if (auto d = step.findFx (Fx::noteDelay))
         pos += std::min<int> (d->value, Fx::ticksPerRow - 1) * tick;
 
-    const int8_t rowNote = step.isNote() ? (int8_t) step.note : (int8_t) -1;
+    // K / H: the row's chord. The lowest note is the track's main note (what X, A, N, P act on), the
+    // others are extra notes; repeat hits (R, roll) use "the sounding note" so they re-strike all of it.
+    std::array<int, Chords::maxVoices> chord {};
+    const int chordSize = step.isNote() ? Chords::build (step, step.note, chordVoices.load(), chord) : 1;
+    const int8_t rowNote = step.isNote() ? (int8_t) (chordSize > 1 ? chord[0] : step.note) : (int8_t) -1;
+    const int8_t hitNote = chordSize > 1 ? (int8_t) -1 : rowNote;
     const int roll = rollCC.load();
     const auto retrigVelocity = step.isNote() ? step.velocity : (uint8_t) 0xff;   // 0xff = the sounding note's
 
@@ -193,6 +201,10 @@ void TrackerSequencerPlugin::scheduleRow (const Pattern& pat, int row, double po
             schedule ({ pos, Event::slide, -1, 0, 0, 0.0f, 0.0 });
 
         schedule ({ pos, Event::noteOn, rowNote, step.velocity, 0 });
+
+        for (int k = 1; k < chordSize; ++k)
+            schedule ({ pos, Event::chordNote, (int8_t) chord[(size_t) k], step.velocity, 0 });
+
         lastPatternNote = step.note;
     }
     else if (step.isNoteOff())
@@ -216,7 +228,7 @@ void TrackerSequencerPlugin::scheduleRow (const Pattern& pat, int row, double po
             case Fx::retrigger:
                 if (f.value > 0)
                     for (int t = f.value; t < Fx::ticksPerRow; t += f.value)
-                        schedule ({ pos + t * tick, Event::noteOn, rowNote, retrigVelocity, 0 });
+                        schedule ({ pos + t * tick, Event::noteOn, hitNote, retrigVelocity, 0 });
                 break;
 
             case Fx::controlChange:
@@ -228,7 +240,7 @@ void TrackerSequencerPlugin::scheduleRow (const Pattern& pat, int row, double po
                     const auto interval = samplesPerRow * rowsPerBeat.load() / f.value;
 
                     for (int k = 1; k < maxRollHits && k * interval < samplesPerRow - 0.5; ++k)
-                        schedule ({ pos + k * interval, Event::noteOn, rowNote, retrigVelocity, 0 });
+                        schedule ({ pos + k * interval, Event::noteOn, hitNote, retrigVelocity, 0 });
                 }
                 break;
 
@@ -339,10 +351,35 @@ void TrackerSequencerPlugin::perform (const Event& e, double time)
                 return;
 
             const auto vel = e.a <= 0x7f ? e.a : activeVelocity;   // 0xff = reuse (retrigger)
+
+            // A repeat of the sounding note (note -1) strikes its whole chord again
+            const auto extras = extraNotes;
+            const int numExtras = e.note < 0 ? numExtraNotes : 0;
+
             releaseActiveNote (time);
             emit (midi2::noteOn (group, channel, (uint8_t) note, midi2::velocity7To16 (vel)), time);
             activeNote = note;
             activeVelocity = vel;
+
+            for (int k = 0; k < numExtras; ++k)
+            {
+                emit (midi2::noteOn (group, channel, (uint8_t) extras[(size_t) k], midi2::velocity7To16 (vel)), time);
+                extraNotes[(size_t) numExtraNotes++] = extras[(size_t) k];
+            }
+
+            break;
+        }
+
+        case Event::chordNote:
+        {
+            // Only alongside the main note, once per pitch, and within the track's voice limit
+            if (activeNote < 0 || note == activeNote || numExtraNotes >= (int) extraNotes.size()
+                 || numExtraNotes + 1 >= chordVoices.load()
+                 || std::find (extraNotes.begin(), extraNotes.begin() + numExtraNotes, note) != extraNotes.begin() + numExtraNotes)
+                return;
+
+            emit (midi2::noteOn (group, channel, (uint8_t) note, midi2::velocity7To16 (e.a <= 0x7f ? e.a : activeVelocity)), time);
+            extraNotes[(size_t) numExtraNotes++] = note;
             break;
         }
 
@@ -519,6 +556,11 @@ bool TrackerSequencerPlugin::applyMappedCC (int cc, int value)
 
 void TrackerSequencerPlugin::releaseActiveNote (double time)
 {
+    for (int k = 0; k < numExtraNotes; ++k)
+        emit (midi2::noteOff (umpGroup.load(), umpChannel.load(), (uint8_t) extraNotes[(size_t) k]), time);
+
+    numExtraNotes = 0;
+
     if (activeNote >= 0)
     {
         emit (midi2::noteOff (umpGroup.load(), umpChannel.load(), (uint8_t) activeNote), time);

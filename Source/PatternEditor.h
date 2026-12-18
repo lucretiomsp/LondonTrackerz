@@ -4,6 +4,7 @@
 #include "TrackerLookAndFeel.h"
 #include "FillPrompt.h"
 #include "Scales.h"
+#include "RandomStyles.h"
 #include <deque>
 
 namespace lt
@@ -122,6 +123,17 @@ public:
 
     /** Transpose...: opens the semitones prompt once the current event (the menu) has finished. */
     void openTransposePromptAsync (juce::Point<int> near);
+
+    /** Random fill (context menu "Random"): every row of the selection gets a random note in
+        lowNote..highNote (default C-2..C-4 = 36..72), at default velocity; with a scale selected
+        only notes of the scale. No selection = the whole pattern on the cursor track. Slice-key
+        tracks are skipped. Not wrapped in an undo step. See docs/RANDOM.md. */
+    void randomFillSelection (int lowNote = 36, int highNote = 72, int patternIndex = -1);
+    /** Random > <style>: like randomFillSelection but shaped by RandomStyles::all()[styleIndex]
+        (rhythm, note range, motif/walk/arp, staccato note-offs, accents). Scale selected = that
+        scale, else the style's own. Rows empty by the rhythm are cleared. Not an undo step. */
+    void randomFillStyle (int styleIndex, int patternIndex = -1);   // patternIndex >= 0: that whole pattern (all tracks, all rows)
+    void seedRandom (juce::int64 seed)              { rng.setSeed (seed); }
 
     /** Shifts every note in the selection (or the cursor step) by semitones, clamped to MIDI 0..127.
         Empty steps and note-offs are left alone. Not wrapped in an undo step. */
@@ -274,6 +286,7 @@ private:
     void showContextMenu();
 
     std::unique_ptr<FillPrompt> fillPrompt;
+    juce::Random rng;
     juce::String lastFillExpression { "#(5 16) euclidean" };
     juce::String lastTransposeText { "12" };
 

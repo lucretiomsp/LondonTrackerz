@@ -259,6 +259,7 @@ void TrackerEngine::setMode (int channel, Mode m)
 {
     ch (channel).mode = m;
     ch (channel).sequencer->setDeferOnAllNotesOff (m == Mode::midiOut);
+    ch (channel).sequencer->setChordVoices (getChordVoices (channel));
 
     updatePluginEnablement (ch (channel));
     updateCcMap (ch (channel));

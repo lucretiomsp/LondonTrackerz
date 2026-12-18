@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Pattern.h"
+#include "Chords.h"
 #include "Midi2.h"
 
 namespace lt
@@ -118,6 +119,11 @@ public:
     void setBendRange (int semitones) noexcept      { bendRange.store (juce::jlimit (1, 48, semitones)); }
     int getBendRange() const noexcept               { return bendRange.load(); }
 
+    /** How many notes a row can sound at once on this track: 1 = mono (sample tracks: the chord
+        commands K / H are ignored), up to Chords::maxVoices for instruments and MIDI OUT. */
+    void setChordVoices (int n) noexcept            { chordVoices.store (juce::jlimit (1, Chords::maxVoices, n)); }
+    int getChordVoices() const noexcept             { return chordVoices.load(); }
+
     /** Seeds the dice of the probability (Y) command (tests: reproducible renders). Call while stopped. */
     void setRandomSeed (juce::int64 seed) noexcept  { random.setSeed (seed); }
 
@@ -196,7 +202,8 @@ private:
                               polyPressure, pitchBend, programChange,
                               arpNote,     // note-on unless that note is already sounding (a = velocity)
                               slide,       // bend from `semitones` back to 0 over `duration` samples (0 = cancel)
-                              vibrato };   // a = cycles per bar, b = depth (1/16 semitone), for `duration` samples
+                              vibrato,     // a = cycles per bar, b = depth (1/16 semitone), for `duration` samples
+                              chordNote }; // an extra note of the row's chord: note-on, kept with the main note (a = velocity)
 
         double samplePos = 0;
         Type type = noteOn;
@@ -206,7 +213,7 @@ private:
         double duration = 0;
     };
 
-    static constexpr int maxEvents = 128;
+    static constexpr int maxEvents = 256;
 
     std::atomic<PatternBank*> patternBank { nullptr };
     std::atomic<int> trackIndex { 0 };
@@ -216,6 +223,7 @@ private:
     std::atomic<int> startRow { 0 };
     std::atomic<int> rollCC { defaultRollCC };
     std::atomic<int> bendRange { defaultBendRange };
+    std::atomic<int> chordVoices { Chords::maxVoices };
     std::atomic<int> playingRow { -1 }, playingPattern { 0 };
     std::atomic<uint8_t> umpGroup { 0 }, umpChannel { 0 };
 
@@ -240,6 +248,8 @@ private:
     int64_t timelineRow = -1;      // row index on the timeline (from 0 at the playback start): the latch key
     int activeNote = -1;
     uint8_t activeVelocity = 0;
+    std::array<int, Chords::maxVoices - 1> extraNotes {};   // the other notes of a chord sounding with activeNote
+    int numExtraNotes = 0;
     bool wasPlaying = false;
     int patternPass = 0;           // how many times the current pattern has looped (loop condition I)
     int lastPatternNote = -1;      // the last note the pattern played on this track (slide start, arpeggio base)

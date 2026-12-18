@@ -30,6 +30,8 @@ namespace Fx
         arpeggio        = 'J',   ///< J xx yy : arpeggio, ticks cycle note / +xx / +yy semitones
         slide           = 'S',   ///< S -- vv : slide (portamento) from the previous note over vv ticks
         vibrato         = 'V',   ///< V xx yy : vibrato, xx cycles per bar, yy depth in 1/16 semitone
+        chordIntervals  = 'K',   ///< K xx yy : chord, the note plus +xx and +yy semitones (instrument / MIDI OUT tracks)
+        chordType       = 'H',   ///< H tt yy : chord from the chord table (tt = type, yy = inversion)
     };
 
     inline bool isValid (int c) noexcept
@@ -39,6 +41,7 @@ namespace Fx
             case controlChange: case perNoteCC: case perNotePitch: case pitchBend: case polyPressure:
             case programChange: case noteDelay: case noteCut: case retrigger:
             case probability: case loopCondition: case arpeggio: case slide: case vibrato:
+            case chordIntervals: case chordType:
                 return true;
             default:
                 return false;
@@ -48,7 +51,8 @@ namespace Fx
     /** True for commands that use the INDEX field (otherwise it shows as "--"). */
     inline bool usesIndex (int c) noexcept
     {
-        return c == controlChange || c == perNoteCC || c == loopCondition || c == arpeggio || c == vibrato;
+        return c == controlChange || c == perNoteCC || c == loopCondition || c == arpeggio || c == vibrato
+                || c == chordIntervals || c == chordType;
     }
 
     constexpr int ticksPerRow = 6;   // ProTracker's default "speed"

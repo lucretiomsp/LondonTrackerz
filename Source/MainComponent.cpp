@@ -122,6 +122,16 @@ MainComponent::MainComponent (TrackerEngine& e)
         syncFromEditor();   // LENGTH box (a pasted pattern brings its own length)
     };
 
+    bankBar.onRandom = [this] (int index, int style)
+    {
+        patternEditor.performUndoable ([this, index, style]
+        {
+            if (style < 0)  patternEditor.randomFillSelection (36, 72, index);
+            else            patternEditor.randomFillStyle (style, index);
+        }, index);
+        syncFromEditor();
+    };
+
     patternEditor.preKeyHandler = [this] (const juce::KeyPress& k) { return bankBar.handleClipboardKey (k); };
     patternEditor.onStateChange = [this] { syncFromEditor(); };
     patternEditor.onTrackHeaderClicked = [this] (int track) { showTrackMenu (track); };
@@ -211,7 +221,8 @@ void MainComponent::paint (juce::Graphics& g)
     drawLogoBadge (g, logoArea);
     g.drawText (appDisplayName, titleTextArea, juce::Justification::centredLeft);
     g.setFont (trackerFont (13.0f));
-    g.drawFittedText (getProjectName().toUpperCase() + "     v0.2  -  8 CHANNELS  -  TRACKTION ENGINE  -  MIDI 2.0",
+    g.drawFittedText (getProjectName().toUpperCase() + "     v" + juce::String (ProjectInfo::versionString)
+                          + "  -  8 CHANNELS  -  TRACKTION ENGINE  -  MIDI 2.0  -  CLICK LOGO FOR HELP",
                       versionArea, juce::Justification::centredRight, 1, 1.0f);
 
 }

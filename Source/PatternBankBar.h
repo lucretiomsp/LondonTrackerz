@@ -1,5 +1,7 @@
 #pragma once
 
+#include "RandomStyles.h"
+
 #include "TrackerEngine.h"
 #include "TrackerLookAndFeel.h"
 
@@ -170,6 +172,10 @@ public:
         Not set: the edit just runs. */
     std::function<void (int index, const std::function<void()>& edit)> performEdit;
 
+    /** Random fill of the whole pattern `index` (all tracks, all rows); style -1 = plain, else an
+        index into RandomStyles::all(). Set by MainComponent (needs the editor's scale + undo). */
+    std::function<void (int index, int style)> onRandom;
+
 private:
     void showPatternMenu (int index, int cell)
     {
@@ -189,6 +195,19 @@ private:
         m.addItem ("Paste",  canPaste, false, [this, index, edit] { edit ([this, index] { pastePattern (index); }); });
         m.addSeparator();
         m.addItem ("Delete", [this, index, edit] { edit ([this, index] { deletePattern (index); }); });
+
+        if (onRandom != nullptr)
+        {
+            juce::PopupMenu random;
+            random.addItem ("Plain (every row)", [this, index] { onRandom (index, -1); });
+            random.addSeparator();
+
+            for (int i = 0; i < RandomStyles::numStyles(); ++i)
+                random.addItem (RandomStyles::all()[(size_t) i].name, [this, index, i] { onRandom (index, i); });
+
+            m.addSeparator();
+            m.addSubMenu ("Random (all tracks)", random);
+        }
 
         m.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea (localAreaToGlobal (patternCell (cell))));
     }

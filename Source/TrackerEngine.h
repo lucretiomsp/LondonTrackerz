@@ -119,6 +119,8 @@ public:
     void setSliceCC (int channel, int cc);
 
     /** CC number (0..119, default 30) whose "C xx vv" rolls the row's note (vv hits per row). */
+    /** Notes a row can sound at once: sample tracks are mono (chord FX K / H ignored), instruments and MIDI OUT take chords. */
+    int getChordVoices (int channel) const          { return getMode (channel) == Mode::sampler ? 1 : Chords::maxVoices; }
     int getRollCC (int channel) const               { return channels[(size_t) channel].sequencer->getRollCC(); }
     void setRollCC (int channel, int cc);
 

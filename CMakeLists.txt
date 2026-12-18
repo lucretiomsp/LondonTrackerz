@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(SoftComputingTracker VERSION 0.1.0)
+project(SoftComputingTracker VERSION 1.0.0)
 
 # Location of the Tracktion Engine checkout (contains modules/juce as well)
 set(TRACKTION_ENGINE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../tracktion_engine"

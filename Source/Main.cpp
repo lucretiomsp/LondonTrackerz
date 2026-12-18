@@ -15,10 +15,10 @@ public:
         return isPluginScanProcess (cl) || cl.contains ("--snapshot") || cl.contains ("--helpsnapshot")
                 || cl.contains ("--plugintest") || cl.contains ("--fxtest") || cl.contains ("--projecttest")
                 || cl.contains ("--cctest") || cl.contains ("--mutesolotest") || cl.contains ("--rangetest")
-                || cl.contains ("--scopetest") || cl.contains ("--projectload") || cl.contains ("--undotest") || cl.contains ("--transposetest")
+                || cl.contains ("--scopetest") || cl.contains ("--projectload") || cl.contains ("--undotest") || cl.contains ("--transposetest") || cl.contains ("--randomtest")
                 || cl.contains ("--duplicatetest") || cl.contains ("--cmajorviewtest") || cl.contains ("--scaletest")
                 || cl.contains ("--filltest") || cl.contains ("--mixertest") || cl.contains ("--monotest")
-                || cl.contains ("--melodictest") || cl.contains ("--playheadtest") || cl.contains ("--tunetest")
+                || cl.contains ("--melodictest") || cl.contains ("--chordtest") || cl.contains ("--playheadtest") || cl.contains ("--tunetest")
                 || cl.contains ("--detecttest") || cl.contains ("--midiexporttest");
     }
 
@@ -381,6 +381,14 @@ private:
             return true;
         }
 
+        if (auto i = args.indexOf ("--randomtest"); i >= 0)
+        {
+            const bool ok = lt::selftest::runRandomTest (*trackerEngine, argFile (i));
+            setApplicationReturnValue (ok ? 0 : 1);
+            quit();
+            return true;
+        }
+
         if (auto i = args.indexOf ("--transposetest"); i >= 0)
         {
             const bool ok = lt::selftest::runTransposeTest (*trackerEngine, argFile (i));
@@ -392,6 +400,14 @@ private:
         if (auto i = args.indexOf ("--melodictest"); i >= 0)
         {
             const bool ok = lt::selftest::runMelodicFxTest (*trackerEngine, argFile (i));
+            setApplicationReturnValue (ok ? 0 : 1);
+            quit();
+            return true;
+        }
+
+        if (auto i = args.indexOf ("--chordtest"); i >= 0)
+        {
+            const bool ok = lt::selftest::runChordTest (*trackerEngine, argFile (i));
             setApplicationReturnValue (ok ? 0 : 1);
             quit();
             return true;

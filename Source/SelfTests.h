@@ -38,9 +38,11 @@
                                             the playing tracks' scopes show a trace, the empty ones stay flat
       <app>         --undotest <out.txt>    10-level undo / redo of pattern edits
       <app>         --transposetest <out.txt>  Transpose...: semitone shift of the selection, clamped to 0..127, undo
+      <app>         --randomtest <out.txt>     Random > styles: notes in range / scale, undo
       <app>         --duplicatetest <out.txt>  DUPLICATE: pattern + copy of itself (32 -> 64, capped at 256), undo
       <app>         --melodictest <out.txt> Y chance / I loop condition / J arpeggio / S slide / V vibrato: the MIDI
                                             a stand-alone sequencer produces (offline), bend range per track
+      <app>         --chordtest <out.txt>   K / H chords (3..5 notes), voice limits, X / R on chords, MIDI export (offline)
       <app>         --midifxtest <out.txt>  J arpeggio / S slide / V vibrato on a MIDI OUT track, through the IAC
                                             loopback (live playback)
       <app>         --filltest <out.txt>    Fill > Expression prompt: keeps the focus through the menu closing,
@@ -438,6 +440,382 @@ inline bool runMelodicFxTest (TrackerEngine& engine, const juce::File& txt)
 }
 
 //==============================================================================
+/** Chords (K intervals, H chord table): stand-alone sequencers play their own pattern bank offline and
+    the MIDI they produce is checked event by event. 120 BPM, 4 rows per beat: a row = 0.125 s, a tick = 1/48 s. */
+inline bool runChordTest (TrackerEngine& engine, const juce::File& txt)
+{
+    juce::String log;
+    bool ok = true;
+
+    auto check = [&] (bool condition, const juce::String& what)
+    {
+        log << (condition ? "  ok      " : "  FAILED  ") << what << "\n";
+        ok = ok && condition;
+    };
+
+    struct Msg { double time; juce::MidiMessage m; };
+    constexpr double sr = 48000.0, rowTime = 0.125, tickTime = rowTime / Fx::ticksPerRow;
+    constexpr int block = 512;
+
+    auto makeSequencer = [&] (PatternBank& bank, int voices) -> juce::ReferenceCountedObjectPtr<TrackerSequencerPlugin>
+    {
+        auto p = engine.getEdit().getPluginCache().createNewPlugin (TrackerSequencerPlugin::xmlTypeName, {});
+        juce::ReferenceCountedObjectPtr<TrackerSequencerPlugin> seq (dynamic_cast<TrackerSequencerPlugin*> (p.get()));
+
+        if (seq != nullptr)
+        {
+            seq->setPatternBank (&bank);
+            seq->setTrackIndex (0);
+            seq->setBpm (120.0);
+            seq->setRowsPerBeat (4);
+            seq->setChordVoices (voices);
+            seq->initialise ({ tracktion::TimePosition(), sr, block });
+        }
+
+        return seq;
+    };
+
+    auto play = [&] (TrackerSequencerPlugin& seq, double seconds)
+    {
+        std::vector<Msg> out;
+        juce::AudioBuffer<float> audio (2, block);
+
+        for (juce::int64 s = 0; s < (juce::int64) (seconds * sr); s += block)
+        {
+            te::MidiMessageArray midi;
+            const auto t0 = (double) s / sr;
+            te::PluginRenderContext rc (&audio, 0, block, &midi, 0.0,
+                                        { tracktion::TimePosition::fromSeconds (t0), tracktion::TimePosition::fromSeconds ((double) (s + block) / sr) },
+                                        true, false, true, false);
+            seq.applyToBuffer (rc);
+
+            for (auto& m : midi)
+                out.push_back ({ t0 + m.getTimeStamp(), m });
+        }
+
+        return out;
+    };
+
+    // The notes of the note-ons (or note-offs) in [from, to), sorted, as "60 64 67"
+    auto notes = [] (const std::vector<Msg>& msgs, bool on, double from, double to)
+    {
+        std::vector<int> v;
+
+        for (auto& e : msgs)
+            if ((on ? e.m.isNoteOn() : e.m.isNoteOff()) && e.time >= from - 1.0e-6 && e.time < to - 1.0e-6)
+                v.push_back (e.m.getNoteNumber());
+
+        std::sort (v.begin(), v.end());
+        juce::String s;
+
+        for (auto n : v)
+            s << n << " ";
+
+        return s.trim();
+    };
+
+    // True when every such message in [from, to) is at time `at`
+    auto allAt = [] (const std::vector<Msg>& msgs, bool on, double from, double to, double at)
+    {
+        for (auto& e : msgs)
+            if ((on ? e.m.isNoteOn() : e.m.isNoteOff()) && e.time >= from - 1.0e-6 && e.time < to - 1.0e-6 && std::abs (e.time - at) > 0.0006)
+                return false;
+
+        return true;
+    };
+
+    //==============================================================================
+    // 1. The chord builder itself
+    {
+        std::array<int, Chords::maxVoices> out {};
+        const auto text = [&] (int n) { juce::String s; for (int i = 0; i < n; ++i) s << out[(size_t) i] << " "; return s.trim(); };
+
+        check (Fx::isValid ('K') && Fx::isValid ('H') && Fx::usesIndex ('K') && Fx::usesIndex ('H'), "K and H are FX commands using INDEX");
+
+        check (Chords::build (makeStep (60, 0x7f), 60, 5, out) == 1 && text (1) == "60", "no chord command: just the note");
+        check (Chords::build (makeStep (60, 0x7f, { Fx::chordIntervals, 4, 7 }), 60, 5, out) == 3 && text (3) == "60 64 67", "K 04 07 = major triad");
+        check (Chords::build (makeStep (60, 0x7f, { Fx::chordIntervals, 3, 7 }), 60, 5, out) == 3 && text (3) == "60 63 67", "K 03 07 = minor triad");
+        check (Chords::build (makeStep (60, 0x7f, { Fx::chordIntervals, 12, 0 }), 60, 5, out) == 2 && text (2) == "60 72", "K 0C 00 = octave (00 adds nothing)");
+        check (Chords::build (makeStep (60, 0x7f, { Fx::chordIntervals, 7, 7 }), 60, 5, out) == 2 && text (2) == "60 67", "K with equal intervals: no doubled note");
+        check (Chords::build (makeStep (60, 0x7f, { Fx::chordType, 0x08, 0 }), 60, 5, out) == 4 && text (4) == "60 64 67 70", "H 08 = dominant 7th (4 notes)");
+        check (Chords::build (makeStep (48, 0x7f, { Fx::chordType, 0x11, 0 }), 48, 5, out) == 5 && text (5) == "48 52 55 58 62", "H 11 = 9th (5 notes)");
+        check (Chords::build (makeStep (60, 0x7f, { Fx::chordType, 0x00, 1 }), 60, 5, out) == 3 && text (3) == "64 67 72", "H 00 01 = first inversion");
+        check (Chords::build (makeStep (60, 0x7f, { Fx::chordType, 0x00, 2 }), 60, 5, out) == 3 && text (3) == "67 72 76", "H 00 02 = second inversion");
+        check (Chords::build (makeStep (60, 0x7f, { Fx::chordType, 0x00, 9 }), 60, 5, out) == 3 && text (3) == "67 72 76", "inversion beyond the chord clamps");
+        check (Chords::build (makeStep (60, 0x7f, { Fx::chordType, 0x7f, 0 }), 60, 5, out) == 3 && text (3) == "60 67 72", "unknown chord type clamps to the last one");
+        check (Chords::build (makeStep (48, 0x7f, { Fx::chordType, 0x11, 0 }), 48, 3, out) == 3 && text (3) == "48 52 55", "voice cap 3: the highest notes drop");
+        check (Chords::build (makeStep (48, 0x7f, { Fx::chordType, 0x11, 0 }), 48, 1, out) == 1 && text (1) == "48", "voice cap 1 (sample tracks): the root only");
+        check (Chords::build (makeStep (125, 0x7f, { Fx::chordIntervals, 4, 7 }), 125, 5, out) == 1 && text (1) == "125", "notes above 127 are dropped");
+        check (Chords::build (makeStep (60, 0x7f, { Fx::controlChange, 4, 7 }, { Fx::chordIntervals, 5, 0 }), 60, 5, out) == 2 && text (2) == "60 65", "K in the second FX slot");
+    }
+
+    //==============================================================================
+    // 2. Playback: chords sound together, end together, re-strike on R, and nothing hangs
+    {
+        PatternBank bank;
+        auto& p = bank.get (0);
+        p.setLength (16);
+        p.setStep (0, 0,  makeStep (60, 0x7f, { Fx::chordIntervals, 0x04, 0x07 }));        // C-3 K 04 07
+        p.setStep (0, 2,  makeStep (62, 0x7f));                                            // D-3: ends the chord
+        p.setStep (0, 4,  makeStep (60, 0x7f, { Fx::chordType, 0x01, 0x00 }));             // C-3 H 01 00: minor
+        p.setStep (0, 6,  makeStep (Step::noteOff, 0));                                    // ===
+        p.setStep (0, 8,  makeStep (48, 0x7f, { Fx::chordType, 0x11, 0x00 }));             // C-2 H 11 00: 9th, 5 notes
+        p.setStep (0, 9,  makeStep (Step::noteOff, 0));
+        p.setStep (0, 10, makeStep (60, 0x7f, { Fx::chordType, 0x00, 0x01 }));             // C-3 H 00 01: first inversion
+        p.setStep (0, 11, makeStep (Step::noteOff, 0));
+        p.setStep (0, 12, makeStep (60, 0x7f, { Fx::chordType, 0x00, 0x00 }, { Fx::noteCut, 0, 3 }));   // C-3 H 00 00 X -- 03
+        p.setStep (0, 14, makeStep (60, 0x7f, { Fx::chordIntervals, 0x04, 0x07 }, { Fx::retrigger, 0, 3 }));   // C-3 K 04 07 R -- 03
+        p.setStep (0, 15, makeStep (Step::noteOff, 0));
+
+        auto seq = makeSequencer (bank, Chords::maxVoices);
+        check (seq != nullptr, "stand-alone sequencer created");
+
+        if (seq != nullptr)
+        {
+            const auto msgs = play (*seq, 1.95);   // (the pattern is 2 s: stay inside the first pass)
+            auto row = [&] (int r) { return std::make_pair (r * rowTime, (r + 1) * rowTime); };
+
+            auto [a0, a1] = row (0);
+            check (notes (msgs, true, a0, a1) == "60 64 67" && allAt (msgs, true, a0, a1, 0.0), "K 04 07: three note-ons at the same instant: " + notes (msgs, true, a0, a1));
+
+            auto [b0, b1] = row (2);
+            check (notes (msgs, false, b0, b1) == "60 64 67" && allAt (msgs, false, b0, b1, b0), "the next note releases the whole chord: " + notes (msgs, false, b0, b1));
+            check (notes (msgs, true, b0, b1) == "62", "...and plays alone");
+
+            auto [c0, c1] = row (4);
+            check (notes (msgs, true, c0, c1) == "60 63 67", "H 01 00 = C minor: " + notes (msgs, true, c0, c1));
+
+            auto [d0, d1] = row (6);
+            check (notes (msgs, false, d0, d1) == "60 63 67" && notes (msgs, true, d0, d1).isEmpty(), "=== releases every chord note");
+
+            auto [e0, e1] = row (8);
+            check (notes (msgs, true, e0, e1) == "48 52 55 58 62" && allAt (msgs, true, e0, e1, e0), "H 11 00: five-note 9th: " + notes (msgs, true, e0, e1));
+            check (notes (msgs, false, row (9).first, row (9).second) == "48 52 55 58 62", "...released together");
+
+            auto [f0, f1] = row (10);
+            check (notes (msgs, true, f0, f1) == "64 67 72", "H 00 01: first inversion: " + notes (msgs, true, f0, f1));
+
+            // X cut: all three notes end on tick 3
+            auto [g0, g1] = row (12);
+            check (notes (msgs, false, g0, g1) == "60 64 67" && allAt (msgs, false, g0, g1, g0 + 3 * tickTime), "X -- 03 cuts every chord note on tick 3");
+
+            // R retrigger: the chord is struck again every 3 ticks
+            auto [h0, h1] = row (14);
+            check (notes (msgs, true, h0, h0 + 2 * tickTime) == "60 64 67", "R: first hit is the chord");
+            check (notes (msgs, true, h0 + 2 * tickTime, h1) == "60 64 67" && notes (msgs, false, h0, h1) == "60 64 67",
+                   "R -- 03: the chord is struck again on tick 3, the old one released first");
+
+            // Nothing hangs: per note, note-ons == note-offs over the whole pattern
+            std::map<int, int> balance;
+
+            for (auto& e : msgs)
+            {
+                if (e.m.isNoteOn()) ++balance[e.m.getNoteNumber()];
+                if (e.m.isNoteOff()) --balance[e.m.getNoteNumber()];
+            }
+
+            bool balanced = true;
+
+            for (auto& [n, v] : balance)
+                balanced = balanced && v == 0;
+
+            check (balanced, "every note-on has its note-off (no hanging chord notes)");
+        }
+    }
+
+    //==============================================================================
+    // 3. Mono / limited tracks
+    {
+        PatternBank bank;
+        auto& p = bank.get (0);
+        p.setLength (16);
+        p.setStep (0, 0, makeStep (48, 0x7f, { Fx::chordType, 0x11, 0x00 }));   // a 5-note chord
+
+        auto mono = makeSequencer (bank, 1);
+        auto three = makeSequencer (bank, 3);
+
+        if (mono != nullptr && three != nullptr)
+        {
+            check (notes (play (*mono, 0.2), true, 0.0, rowTime) == "48", "voice limit 1 (sample track): K / H ignored, root only");
+            check (notes (play (*three, 0.2), true, 0.0, rowTime) == "48 52 55", "voice limit 3: the highest notes of the 5-note chord drop");
+        }
+    }
+
+    //==============================================================================
+    // 4. The engine: sample tracks mono, instruments and MIDI OUT polyphonic; MIDI export carries the chord
+    {
+        engine.resetToDefaults();
+        check (engine.getMode (0) == TrackerEngine::Mode::sampler && engine.getChordVoices (0) == 1, "sampler track: 1 voice");
+
+        engine.setMode (1, TrackerEngine::Mode::midiOut);
+        check (engine.getChordVoices (1) == Chords::maxVoices, "MIDI OUT track: " + juce::String (Chords::maxVoices) + " voices");
+
+        engine.setBpm (120);
+        auto& pat = engine.getPattern (0);
+        pat.setLength (16);
+        pat.setStep (0, 0, makeStep (60, 0x7f, { Fx::chordIntervals, 0x04, 0x07 }));
+        pat.setStep (1, 0, makeStep (60, 0x7f, { Fx::chordIntervals, 0x04, 0x07 }));
+        pat.setStep (0, 4, makeStep (Step::noteOff, 0));
+        pat.setStep (1, 4, makeStep (Step::noteOff, 0));
+
+        const auto file = txt.withFileExtension ("mid");
+        check (MidiExport::write (engine, { 0 }, file).isEmpty() && file.existsAsFile(), "MIDI file written");
+
+        juce::MidiFile mf;
+        juce::FileInputStream in (file);
+
+        if (! in.failedToOpen() && mf.readFrom (in) && mf.getNumTracks() == 9)
+        {
+            auto count = [&] (int track, bool on)
+            {
+                int n = 0;
+                auto* seq = mf.getTrack (track);
+
+                for (int i = 0; i < seq->getNumEvents(); ++i)
+                {
+                    auto& m = seq->getEventPointer (i)->message;
+
+                    if (on ? m.isNoteOn() : m.isNoteOff())
+                        ++n;
+                }
+
+                return n;
+            };
+
+            check (count (1, true) == 1 && count (1, false) == 1, "export, sampler track: the root only");
+            check (count (2, true) == 3 && count (2, false) == 3, "export, MIDI OUT track: three notes, three note-offs");
+        }
+        else
+            check (false, "MIDI file reads back");
+
+        engine.resetToDefaults();
+        check (engine.getChordVoices (1) == 1, "new project: back to a sample track (1 voice)");
+    }
+
+    //==============================================================================
+    // 5. Load: eight instrument tracks, each holding a five-note chord on every other row
+    {
+        std::vector<std::unique_ptr<PatternBank>> banks;
+        std::vector<juce::ReferenceCountedObjectPtr<TrackerSequencerPlugin>> seqs;
+
+        for (int t = 0; t < 8; ++t)
+        {
+            banks.push_back (std::make_unique<PatternBank>());
+            auto& p = banks.back()->get (0);
+            p.setLength (16);
+
+            for (int r = 0; r < 16; r += 2)
+                p.setStep (0, r, makeStep (36 + t * 3 + r, 0x7f, { Fx::chordType, 0x11, 0x00 }, { Fx::retrigger, 0, 3 }));
+
+            seqs.push_back (makeSequencer (*banks.back(), Chords::maxVoices));
+        }
+
+        const auto start = juce::Time::getMillisecondCounterHiRes();
+        size_t events = 0;
+
+        for (auto& s : seqs)
+            if (s != nullptr)
+                events += play (*s, 10.0).size();
+
+        const auto ms = juce::Time::getMillisecondCounterHiRes() - start;
+        log << "  info    8 tracks x 10 s with 5-note chords + retriggers: " << (int) events << " MIDI events, " << juce::String (ms, 1) << " ms to generate\n";
+        check (events > 0 && ms < 1000.0, "the sequencer side of 40 voices is negligible (" + juce::String (ms, 1) + " ms for 80 s of music)");
+    }
+
+    log << (ok ? "CHORD TEST PASSED" : "CHORD TEST FAILED") << "\n";
+    std::cout << log;
+    txt.replaceWithText (log);
+    return ok;
+}
+
+//==============================================================================
+/** Random fills: plain (scale-locked) and every style (notes in the style's scale and range, some
+    notes present); a selected scale wins over the style's; one undo step restores the pattern. */
+inline bool runRandomTest (TrackerEngine& engine, const juce::File& txt)
+{
+    engine.resetToDefaults();
+    MainComponent mc (engine);
+    auto& editor = mc.getPatternEditor();
+    auto& p = engine.getPattern();
+
+    juce::String log;
+    bool ok = true;
+
+    auto check = [&] (bool condition, const juce::String& what)
+    {
+        log << (condition ? "  ok      " : "  FAILED  ") << what << "\n";
+        ok = ok && condition;
+    };
+
+    editor.seedRandom (1234);
+    // No selection: the fills cover the whole pattern on the cursor track (track 0)
+    const juce::Range<int> rows { 0, p.getLength() }, tracks { 0, 1 };
+
+    auto forSelection = [&] (auto&& fn)
+    {
+        for (int t = tracks.getStart(); t < tracks.getEnd(); ++t)
+            for (int r = rows.getStart(); r < rows.getEnd(); ++r)
+                fn (p.getStep (t, r));
+    };
+
+    // Plain, chromatic: a note on every row, 36..72
+    editor.randomFillSelection();
+    int plain = 0, plainBad = 0;
+    forSelection ([&] (const Step& s) { ++plain; plainBad += (! s.isNote() || s.note < 36 || s.note > 72) ? 1 : 0; });
+    check (plain > 0 && plainBad == 0, "plain: " + juce::String (plain) + " steps all notes 36..72");
+
+    // Plain with a scale: only C Major Pentatonic
+    const int pent = Scales::indexOf ("Major Pentatonic");
+    editor.setScale (pent, 0);
+    editor.randomFillSelection();
+    int off = 0;
+    forSelection ([&] (const Step& s) { off += (! s.isNote() || ! Scales::contains (pent, 0, s.note)) ? 1 : 0; });
+    check (off == 0, "plain + Major Pentatonic: every note in the scale");
+
+    // Each style with its own scale
+    editor.setScale (Scales::chromatic, 0);
+
+    for (int i = 0; i < RandomStyles::numStyles(); ++i)
+    {
+        const auto& st = RandomStyles::all()[(size_t) i];
+        const int scale = Scales::indexOf (st.scale);
+        editor.randomFillStyle (i);
+
+        int notes = 0, bad = 0;
+        forSelection ([&] (const Step& s)
+        {
+            if (! s.isNote())
+                return;
+
+            ++notes;
+            bad += (s.note < st.low - 12 || s.note > st.high + 12 || ! Scales::contains (scale, 0, s.note)) ? 1 : 0;
+        });
+
+        check (notes > 0 && bad == 0, juce::String (st.name) + ": " + juce::String (notes) + " notes, "
+                                         + juce::String (bad) + " outside range/scale");
+    }
+
+    // A selected scale wins over the style's (Chaos = the 8th style)
+    editor.setScale (pent, 0);
+    editor.randomFillStyle (7);
+    int chaosBad = 0;
+    forSelection ([&] (const Step& s) { chaosBad += (s.isNote() && ! Scales::contains (pent, 0, s.note)) ? 1 : 0; });
+    check (chaosBad == 0, "Chaos + selected scale: notes in the selected scale");
+
+    // One undo step restores the pattern
+    editor.setScale (Scales::chromatic, 0);
+    const auto before = p.getSnapshot();
+    editor.performUndoable ([&] { editor.randomFillStyle (0); });
+    check (p.getSnapshot() != before, "style fill changed the pattern");
+    editor.keyPressed (juce::KeyPress ('Z', juce::ModifierKeys (juce::ModifierKeys::commandModifier), 0));
+    check (p.getSnapshot() == before, "one undo restores the previous pattern");
+
+    log << (ok ? "RANDOM TEST PASSED" : "RANDOM TEST FAILED") << "\n";
+    std::cout << log;
+    txt.replaceWithText (log);
+    return ok;
+}
+
 /** Transpose...: the selection's notes shift by the typed semitones, clamped to MIDI 0..127;
     empty steps, note-offs, velocities and FX untouched; bad text rejected; one undo step. */
 inline bool runTransposeTest (TrackerEngine& engine, const juce::File& txt)

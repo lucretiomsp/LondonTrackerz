@@ -77,7 +77,7 @@ inline juce::String parsePatternList (const juce::String& text, std::vector<int>
 //==============================================================================
 namespace detail
 {
-    enum class Kind { noteOn, noteOff, release, cc, bend, program, polyPressure, arpNote };
+    enum class Kind { noteOn, noteOff, release, cc, bend, program, polyPressure, arpNote, chordNote };
 
     struct Ev
     {
@@ -88,7 +88,7 @@ namespace detail
     };
 
     inline void schedulePattern (std::vector<Ev>& evs, const Pattern& pat, int track, juce::int64 start,
-                                 int rollCC, int& patternPass, int& lastNote, juce::Random& random)
+                                 int rollCC, int chordVoices, int& patternPass, int& lastNote, juce::Random& random)
     {
         constexpr int tickLen = ticksPerRow / Fx::ticksPerRow;
 
@@ -110,7 +110,10 @@ namespace detail
             if (auto* d = step.findFx (Fx::noteDelay))
                 pos += juce::jmin ((int) d->value, Fx::ticksPerRow - 1) * tickLen;
 
-            const int rowNote = step.isNote() ? step.note : -1;
+            std::array<int, Chords::maxVoices> chord {};
+            const int chordSize = step.isNote() ? Chords::build (step, step.note, chordVoices, chord) : 1;
+            const int rowNote = step.isNote() ? (chordSize > 1 ? chord[0] : step.note) : -1;
+            const int hitNote = chordSize > 1 ? -1 : rowNote;   // repeat hits re-strike the whole chord
             const int retrigVel = step.isNote() ? step.velocity : -1;   // -1 = the sounding note's
 
             for (auto& f : step.fx)
@@ -122,7 +125,11 @@ namespace detail
 
             if (step.isNote())
             {
-                evs.push_back ({ pos, Kind::noteOn, step.note, step.velocity, 0 });
+                evs.push_back ({ pos, Kind::noteOn, rowNote, step.velocity, 0 });
+
+                for (int k = 1; k < chordSize; ++k)
+                    evs.push_back ({ pos, Kind::chordNote, chord[(size_t) k], step.velocity, 0 });
+
                 lastNote = step.note;
             }
             else if (step.isNoteOff())
@@ -145,7 +152,7 @@ namespace detail
                     case Fx::retrigger:
                         if (f.value > 0)
                             for (int t = f.value; t < Fx::ticksPerRow; t += f.value)
-                                evs.push_back ({ pos + t * tickLen, Kind::noteOn, rowNote, retrigVel, 0 });
+                                evs.push_back ({ pos + t * tickLen, Kind::noteOn, hitNote, retrigVel, 0 });
                         break;
 
                     case Fx::controlChange:
@@ -155,7 +162,7 @@ namespace detail
                             const double interval = (double) ticksPerRow * rowsPerBeat / f.value;
 
                             for (int k = 1; k < TrackerSequencerPlugin::maxRollHits && k * interval < ticksPerRow - 0.5; ++k)
-                                evs.push_back ({ pos + (juce::int64) std::llround (k * interval), Kind::noteOn, rowNote, retrigVel, 0 });
+                                evs.push_back ({ pos + (juce::int64) std::llround (k * interval), Kind::noteOn, hitNote, retrigVel, 0 });
                         }
                         break;
 
@@ -184,10 +191,16 @@ namespace detail
 
         juce::MidiMessageSequence seq;
         int active = -1, activeVel = 100;
+        std::vector<int> extras;   // the other notes of a chord sounding with `active`
 
         auto add = [&] (juce::MidiMessage m, juce::int64 t) { m.setTimeStamp ((double) t); seq.addEvent (m); };
         auto release = [&] (juce::int64 t)
         {
+            for (auto n : extras)
+                add (juce::MidiMessage::noteOff (midiChannel, n), t);
+
+            extras.clear();
+
             if (active >= 0)
                 add (juce::MidiMessage::noteOff (midiChannel, active), t);
 
@@ -210,10 +223,28 @@ namespace detail
                     const int note = e.note >= 0 ? e.note : active;   // R / roll on a row without a note repeats the sounding one
 
                     if (note >= 0)
+                    {
+                        const auto keep = e.note < 0 ? extras : std::vector<int>();   // a repeat strikes the chord again
                         start (note, e.a >= 0 ? e.a : activeVel, e.tick);
+
+                        for (auto n : keep)
+                        {
+                            add (juce::MidiMessage::noteOn (midiChannel, n, (juce::uint8) activeVel), e.tick);
+                            extras.push_back (n);
+                        }
+                    }
 
                     break;
                 }
+
+                case Kind::chordNote:
+                    if (active >= 0 && e.note != active && std::find (extras.begin(), extras.end(), e.note) == extras.end())
+                    {
+                        add (juce::MidiMessage::noteOn (midiChannel, e.note, (juce::uint8) activeVel), e.tick);
+                        extras.push_back (e.note);
+                    }
+
+                    break;
 
                 case Kind::noteOff:   if (e.note >= 0 && e.note == active) release (e.tick); break;
                 case Kind::release:   release (e.tick); break;
@@ -280,7 +311,7 @@ inline juce::String write (TrackerEngine& engine, const std::vector<int>& sequen
         {
             passes = p == previous ? passes + 1 : 0;   // the I command counts consecutive passes of a pattern
             previous = p;
-            detail::schedulePattern (evs, engine.getPattern (p), track, start, engine.getRollCC (track), passes, lastNote, random);
+            detail::schedulePattern (evs, engine.getPattern (p), track, start, engine.getRollCC (track), engine.getChordVoices (track), passes, lastNote, random);
             start += (juce::int64) engine.getPattern (p).getLength() * ticksPerRow;
         }
 
