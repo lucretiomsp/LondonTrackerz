@@ -33,6 +33,7 @@ namespace Palette
     const juce::Colour playRow      { 0xff2c5a2c };
     const juce::Colour cursor       { 0xffaaaaff };
     const juce::Colour selection    { 0x553366ff };
+    const juce::Colour columnSelection { 0xc07a2ed0 };   // purple: a whole column selected (Cmd+A)
     const juce::Colour separator    { 0xff555555 };
 
     const juce::Colour valueBg      { 0xff000000 };

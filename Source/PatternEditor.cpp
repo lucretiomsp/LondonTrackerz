@@ -757,7 +757,9 @@ void PatternEditor::paint (juce::Graphics& g)
 
             if (t1 > t0)
             {
-                g.setColour (Palette::selection);
+                // A whole column (every row of a track, e.g. Cmd+A) shows in purple so it stands out
+                const bool wholeColumn = selRows.getStart() == 0 && selRows.getEnd() >= length;
+                g.setColour (wholeColumn ? Palette::columnSelection : Palette::selection);
                 g.fillRect (trackX (t0), y, trackX (t1) - trackX (t0), rowHeight);
             }
         }
@@ -1261,10 +1263,10 @@ void PatternEditor::extendSelection (int deltaRows, int deltaTracks)
 
 void PatternEditor::selectAll()
 {
-    // Only the cursor's row, across all tracks
-    anchorRow = endRow = cursorRow;
-    anchorTrack = 0;
-    endTrack = numTracks - 1;
+    // The cursor's track (column), every row of the pattern
+    anchorRow = 0;
+    endRow = pattern->getLength() - 1;
+    anchorTrack = endTrack = cursorTrack;
     repaint();
 }
 
@@ -1851,7 +1853,7 @@ void PatternEditor::showContextMenu()
 
 
     m.addItem ("Clear           DEL", [this] { performUndoable ([this] { clearSelectionContents(); }); });
-    m.addItem ("Select row    Cmd+A", [this] { selectAll(); });
+    m.addItem ("Select column    Cmd+A", [this] { selectAll(); });
 
     m.showMenuAsync (juce::PopupMenu::Options().withMousePosition());
 }

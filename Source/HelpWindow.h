@@ -60,10 +60,106 @@ inline std::vector<HelpPage> getHelpPages()
         "  MIXER / Cmd+M / F3 the mixer on / off (ESC: back to the pattern)\n"
         "  HELP / Cmd+/       this window\n"
         "\n"
+        "  Every shortcut on one page: the SHORTCUTS tab (press 2)\n"
+        "\n"
         "THIS WINDOW\n"
         "  Tabs               click one, or press Left / Right or 1-9\n"
         "  Up/Dn, PgUp/PgDn   scroll (or the mouse wheel)\n"
         "  ESC                close\n" });
+
+    //==========================================================================
+    pages.push_back ({ "SHORTCUTS",
+        "ALL SHORTCUTS  (Cmd = the Command key;  details on the KEYS / SLICE / MIXER tabs)\n"
+        "\n"
+        "GLOBAL  (pattern, slice screen and mixer)\n"
+        "  SPACE              play / stop from the top\n"
+        "  Cmd+E              EDIT mode on / off\n"
+        "  CAPS LOCK          EDIT mode on / off (every press flips it)\n"
+        "  Cmd+L              LIVE REC on / off\n"
+        "  Cmd+Shift+E        LIVE REC overdub <-> replace\n"
+        "  Cmd+R              rows view <-> SLICE screen\n"
+        "  Cmd+M / F3         MIXER on / off\n"
+        "  Alt+TAB            pattern <-> MIXER\n"
+        "  Cmd+/              help (this window)\n"
+        "  Cmd+N              new project\n"
+        "  Cmd+O              open project\n"
+        "  Cmd+S              save\n"
+        "  Cmd+Shift+S        save as\n"
+        "\n"
+        "PATTERN - TRANSPORT & MODES\n"
+        "  RETURN             play / stop from the cursor row\n"
+        "  ESC                EDIT mode on / off\n"
+        "\n"
+        "PATTERN - MOVING\n"
+        "  Up / Down          1 row  (while playing: only in EDIT)\n"
+        "  PgUp / PgDn        16 rows  (while playing: only in EDIT)\n"
+        "  Home / End         first / last row\n"
+        "  Left / Right       previous / next column\n"
+        "  TAB / Shift+TAB    next / previous track\n"
+        "\n"
+        "PATTERN - SELECTION & CLIPBOARD\n"
+        "  Shift+arrows       extend the selection (Left / Right: by track)\n"
+        "  Shift+PgUp/PgDn    extend the selection by 16 rows\n"
+        "  Cmd+A              select the cursor column (whole track)\n"
+        "  Cmd+C / X / V      copy / cut / paste the selection\n"
+        "  Cmd+C / V          with the mouse over a PATT button: copy / paste that pattern\n"
+        "  Cmd+Z              undo\n"
+        "  Cmd+Shift+Z, Cmd+Y redo\n"
+        "  DEL / BKSP         clear the selection\n"
+        "\n"
+        "PATTERN - EDITING  (EDIT mode)\n"
+        "  DEL / BKSP         clear the cell and move down\n"
+        "  Shift+BKSP         delete row (rows below move up)\n"
+        "  Cmd+I / Insert     insert row\n"
+        "  Cmd+Up / Cmd+Dn    transpose the note +1 / -1 semitone\n"
+        "  Cmd+Shift+Up / Dn  transpose +12 / -12\n"
+        "  Cmd+K              slice keys (SK) on / off for the cursor track\n"
+        "\n"
+        "NOTE COLUMN\n"
+        "  A W S E D F T G Y H U J K O L P ; '\n"
+        "                     piano keys  C C# D D# E F F# G G# A A# B C C# D D# E F\n"
+        "  1  `  \\            note off (===)\n"
+        "  Z / X              octave down / up\n"
+        "  F1 / F2            octave down / up (any column)\n"
+        "  C / V              default velocity -20 / +20\n"
+        "\n"
+        "FX COMMAND COLUMN\n"
+        "  C N P B A G D X R  enter that command (see the FX tab)\n"
+        "  Y I J K H S V\n"
+        "  .                  clear\n"
+        "\n"
+        "VELOCITY / FX INDEX / FX VALUE COLUMNS\n"
+        "  0-9 A-F            hex digit (00-7F)\n"
+        "\n"
+        "SLICE SCREEN\n"
+        "  + / -              zoom in / out\n"
+        "  0                  show the whole sample\n"
+        "  Cmd+K              slice keys on / off\n"
+        "  Note keys, Z X C V audition (nothing is written)\n"
+        "  ESC                back to the pattern\n"
+        "\n"
+        "MIXER\n"
+        "  Left / Right, TAB  previous / next track (Shift+TAB: previous)\n"
+        "  Up / Down          gain +1 / -1 dB  (Shift: 0.1 dB)\n"
+        "  M / S              mute / solo the selected track\n"
+        "  ESC                back to the pattern\n"
+        "\n"
+        "PROMPTS  (Fill, Transpose, Fade, MIDI learn CC box)\n"
+        "  RETURN             apply\n"
+        "  ESC                close / stop learning\n"
+        "\n"
+        "HELP WINDOW\n"
+        "  Left / Right, 1-9  previous / next tab, go to tab\n"
+        "  Up / Dn, PgUp/PgDn scroll;  Home / End: top / bottom\n"
+        "  ESC                close\n"
+        "\n"
+        "MOUSE MODIFIERS\n"
+        "  Shift+click / drag select a block of steps\n"
+        "  Right-click        context menu (Fill, Transpose, Fade, Random, clipboard)\n"
+        "  Cmd/Alt-click S    solo this track only\n"
+        "  Shift+drag / wheel fine (faders, PAN) / coarse (value boxes)\n"
+        "  Shift+wheel        scroll tracks sideways\n"
+        "  Double-click       value box: type a value;  fader / PAN: reset\n" });
 
     //==========================================================================
     pages.push_back ({ "KEYS",
@@ -103,7 +199,7 @@ inline std::vector<HelpPage> getHelpPages()
         "\n"
         "FX COMMAND COLUMN\n"
         "  C N P B A G D X R  enter a command (see the FX tab)\n"
-        "  Y I J S V\n"
+        "  Y I J K H S V\n"
         "  .                  clear\n"
         "\n"
         "EDITING\n"
@@ -131,7 +227,7 @@ inline std::vector<HelpPage> getHelpPages()
         "  Shift+arrows       extend selection (Shift+PgUp/PgDn: 16 rows)\n"
         "  Shift+click / drag select a block of steps (works while playing too;\n"
         "                     the view holds still while the button is down)\n"
-        "  Cmd+A              select the cursor row (all tracks)\n"
+        "  Cmd+A              select the cursor column (whole track)\n"
         "  Cmd+K              slice keys (SK) on/off for the cursor track\n"
         "  Cmd+C / X / V      copy / cut / paste\n"
         "  Cmd+Z              undo (10 levels; any pattern edit, CLEAR, DUPLICATE, LENGTH,\n"
@@ -508,7 +604,7 @@ private:
 class HelpContent  : public juce::Component
 {
 public:
-    static constexpr int tabBarHeight = 32;
+    static constexpr int tabRowHeight = 32;
 
     HelpContent()
         : pages (getHelpPages()), scrollPositions (pages.size(), 0)
@@ -536,7 +632,10 @@ public:
     const juce::String& getPageName (int i) const   { return pages[(size_t) i].tab; }
 
     /** Tab strip + the whole current page (for the headless snapshot). */
-    int getFullHeight() const noexcept          { return tabBarHeight + text.getHeight(); }
+    int getFullHeight() const                   { return getTabBarHeight() + text.getHeight(); }
+
+    /** The tabs wrap onto more rows when they don't fit the width. */
+    int getTabBarHeight() const                 { return tabRowHeight * juce::jmax (1, layoutTabs (getWidth(), false)); }
 
     void showPage (int index)
     {
@@ -582,29 +681,46 @@ public:
     void paint (juce::Graphics& g) override
     {
         g.fillAll (Palette::patternBg);
-        drawPanel (g, getLocalBounds().removeFromTop (tabBarHeight));
+        drawPanel (g, getLocalBounds().removeFromTop (getTabBarHeight()));
     }
 
     void resized() override
     {
         auto r = getLocalBounds();
-        auto strip = r.removeFromTop (tabBarHeight).reduced (5, 4);
-
-        const auto font = trackerFont (13.0f);
-
-        for (auto* b : tabs)
-        {
-            const int w = juce::GlyphArrangement::getStringWidthInt (font, b->getButtonText()) + 18;
-            b->setBounds (strip.removeFromLeft (w));
-            strip.removeFromLeft (3);
-        }
-
-        viewport.setBounds (r);
+        layoutTabs (getWidth(), true);
+        viewport.setBounds (r.withTrimmedTop (getTabBarHeight()));
         text.setSize (juce::jmax (HelpText::defaultWidth, viewport.getMaximumVisibleWidth()), text.getHeight());
     }
 
 private:
     void scrollBy (int dy)      { viewport.setViewPosition (0, viewport.getViewPositionY() + dy); }
+
+    /** Lays the tabs out left to right, starting a new row when one doesn't fit;
+        returns the number of rows (positions the buttons only if apply). */
+    int layoutTabs (int width, bool apply) const
+    {
+        const auto font = trackerFont (13.0f);
+        const int left = 5, right = juce::jmax (left + 1, width - 5), gap = 3;
+        int x = left, row = 0;
+
+        for (auto* b : tabs)
+        {
+            const int w = juce::GlyphArrangement::getStringWidthInt (font, b->getButtonText()) + 18;
+
+            if (x > left && x + w > right)
+            {
+                ++row;
+                x = left;
+            }
+
+            if (apply)
+                b->setBounds (x, row * tabRowHeight + 4, w, tabRowHeight - 8);
+
+            x += w + gap;
+        }
+
+        return row + 1;
+    }
 
     std::vector<HelpPage> pages;
     std::vector<int> scrollPositions;

@@ -5,7 +5,7 @@
     "name":             "Pro54",
     "description":      "A faithful Cmajor port of the classic Native Instruments Pro-53 synth",
     "category":         "generator",
-    "manufacturer":     "Cmajor",
+    "manufacturer":     "Cmajor Software Ltd",
     "URL":              "https://github.com/cmajor-lang/cmajor/tree/main/examples/patches/Pro54",
     "isInstrument":     true,
     "icon":             "icon.png",
