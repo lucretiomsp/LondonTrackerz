@@ -85,6 +85,9 @@ public:
 
     Format getFormat() const                        { return format; }
 
+    /** The next take may replace an existing file of that name (the user confirmed it in the save dialog). */
+    void setOverwrite (bool shouldOverwrite)        { overwriteNext = shouldOverwrite; }
+
     void setFormat (Format f)
     {
         f.bitsPerSample = f.bitsPerSample == 16 ? 16 : 24;
@@ -297,7 +300,13 @@ private:
 
         const auto baseName = format.fileName.isNotEmpty() ? format.fileName
                                                            : "LondonTracker-" + juce::Time::getCurrentTime().formatted ("%Y-%m-%d-%H%M%S");
-        auto file = folder.getChildFile (baseName + ".wav").getNonexistentSibling();   // never overwrites
+        auto file = folder.getChildFile (baseName + ".wav");
+
+        // never overwrites, except the first take after the user confirmed the name in the save dialog
+        if (! std::exchange (overwriteNext, false))
+            file = file.getNonexistentSibling();
+        else if (file.existsAsFile())
+            file.deleteFile();
 
         if (deviceManager.getSampleRate() > 0)
             state->sampleRate = deviceManager.getSampleRate();
@@ -385,7 +394,7 @@ private:
     juce::File folder = juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile ("LondonTracker");
     juce::File lastTake;
     Format format;
-    bool armed = false, tailing = false;
+    bool armed = false, tailing = false, overwriteNext = false;
     juce::int64 takeStartSample = 0, takeEndSample = 0, tailStartSample = 0;
     double tailStartMs = 0;
 

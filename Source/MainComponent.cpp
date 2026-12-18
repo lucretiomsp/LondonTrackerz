@@ -482,27 +482,32 @@ void MainComponent::showRecordMenu()
     });
     m.addSeparator();
 
-    m.addItem ("File name:  " + (fmt.fileName.isNotEmpty() ? fmt.fileName + ".wav" : juce::String ("LondonTracker-<date>-<time>.wav")) + "...",
+    m.addItem ("Save as:  " + (fmt.fileName.isNotEmpty() ? fmt.fileName + ".wav" : juce::String ("LondonTracker-<date>-<time>.wav")) + "...",
                idle, false, [this, &rec, fmt, setFormat]
     {
-        auto* w = new juce::AlertWindow ("REC OUT - file name",
-                                         "Name of the WAV file (without .wav). Leave empty for LondonTracker-<date>-<time>. "
-                                         "An existing file is never overwritten: a number is added.",
-                                         juce::MessageBoxIconType::NoIcon, this);
-        w->addTextEditor ("name", fmt.fileName);
-        w->addButton ("OK", 1, juce::KeyPress (juce::KeyPress::returnKey));
-        w->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
-        w->enterModalState (true, juce::ModalCallbackFunction::create ([this, w, fmt, setFormat] (int result)
+        // native save dialog: picks the folder and the file name in one go
+        const auto start = rec.getFolder().getChildFile ((fmt.fileName.isNotEmpty() ? fmt.fileName : juce::String ("LondonTracker")) + ".wav");
+        rec.getFolder().createDirectory();
+
+        chooser = std::make_shared<juce::FileChooser> ("REC OUT - save the recording as", start, "*.wav");
+        chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
+                                  | juce::FileBrowserComponent::warnAboutOverwriting,
+                              [this, &rec, fmt, setFormat] (const juce::FileChooser& fc)
         {
-            if (result == 1)
+            const auto file = fc.getResult();
+
+            if (file != juce::File())
             {
                 auto f = fmt;
-                f.fileName = w->getTextEditorContents ("name");
+                f.fileName = file.getFileNameWithoutExtension();
                 setFormat (f);
+                rec.setFolder (file.getParentDirectory());
+                engine.getEngine().getPropertyStorage().getPropertiesFile().setValue (recFolderKey, file.getParentDirectory().getFullPathName());
+                rec.setOverwrite (true);   // the user confirmed the name in the dialog
             }
 
             restorePatternFocus();
-        }), true);
+        });
     });
 
     juce::PopupMenu bits, rates, chans;
