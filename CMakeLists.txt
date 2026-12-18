@@ -42,7 +42,7 @@ juce_generate_juce_header(SoftComputingTracker)
 # assets/SoftComputing-logo.png (AppIcon.png = the same logo on the macOS icon tile)
 juce_add_binary_data(SoftComputingTrackerData SOURCES assets/SoftComputing-logo-640.png)
 
-target_sources(SoftComputingTracker PRIVATE
+set(LT_APP_SOURCES
     Source/Main.cpp
     Source/TrackerEngine.cpp
     Source/TrackerSequencerPlugin.cpp
@@ -54,6 +54,14 @@ target_sources(SoftComputingTracker PRIVATE
     Source/PluginWindow.cpp
     Source/ProjectFile.cpp)
 
+target_sources(SoftComputingTracker PRIVATE ${LT_APP_SOURCES})
+
+# JUCE's recommended warnings (-Wconversion, -Wsign-conversion, -Wshadow-all, ...) on the app's own
+# sources only: linking juce::juce_recommended_warning_flags would also apply them to the JUCE and
+# Tracktion module sources compiled into this target.
+get_target_property(LT_WARNING_FLAGS juce::juce_recommended_warning_flags INTERFACE_COMPILE_OPTIONS)
+set_source_files_properties(${LT_APP_SOURCES} PROPERTIES COMPILE_OPTIONS "${LT_WARNING_FLAGS}")
+
 target_include_directories(SoftComputingTracker PRIVATE Source)
 
 target_compile_definitions(SoftComputingTracker PRIVATE
@@ -61,8 +69,7 @@ target_compile_definitions(SoftComputingTracker PRIVATE
     JUCE_MODAL_LOOPS_PERMITTED=1
     JUCE_STRICT_REFCOUNTEDPOINTER=1
     JUCE_USE_CURL=0
-    JUCE_WEB_BROWSER=0
-    JUCE_DISPLAY_SPLASH_SCREEN=0)
+    JUCE_WEB_BROWSER=0)
 
 target_link_libraries(SoftComputingTracker PRIVATE
     SoftComputingTrackerData

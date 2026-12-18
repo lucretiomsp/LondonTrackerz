@@ -109,7 +109,7 @@ void MixerView::resized()
         if (i == master)
             area.removeFromLeft (masterGap);
 
-        auto& s = strips[(size_t) i];
+        auto& s = strips[static_cast<size_t> (i)];
         s.bounds = i == master ? area : area.removeFromLeft (stripW);
 
         auto r = s.bounds.reduced (4);
@@ -151,14 +151,14 @@ juce::Rectangle<int> MixerView::faderTrack (int strip) const
 juce::Rectangle<int> MixerView::faderCap (int strip) const
 {
     const auto track = faderTrack (strip);
-    const int y = track.getBottom() - juce::roundToInt (gainToPos (getGain (strip)) * (float) track.getHeight());
+    const int y = track.getBottom() - juce::roundToInt (gainToPos (getGain (strip)) * static_cast<float> (track.getHeight()));
     return { track.getX() + 3, y - capHeight / 2, track.getWidth() - 6, capHeight };
 }
 
 int MixerView::stripAt (juce::Point<int> p) const
 {
     for (int i = 0; i < numStrips; ++i)
-        if (strips[(size_t) i].bounds.contains (p))
+        if (strips[static_cast<size_t> (i)].bounds.contains (p))
             return i;
 
     return -1;
@@ -194,13 +194,13 @@ void MixerView::paintInput (juce::Graphics& g)
 
     const auto inner = inputMeter.reduced (2);
     const int barH = juce::jmax (2, (inner.getHeight() - 1) / 2);
-    auto xFor = [&] (float dB) { return inner.getX() + juce::roundToInt (juce::jlimit (0.0f, 1.0f, (dB + 60.0f) / 66.0f) * (float) inner.getWidth()); };
+    auto xFor = [&] (float dB) { return inner.getX() + juce::roundToInt (juce::jlimit (0.0f, 1.0f, (dB + 60.0f) / 66.0f) * static_cast<float> (inner.getWidth())); };
     const int xWarn = xFor (-6.0f), xZero = xFor (0.0f);
 
     for (int side = 0; side < 2; ++side)
     {
         const int y = inner.getY() + side * (barH + 1);
-        const int right = xFor (inputDb[(size_t) side]);
+        const int right = xFor (inputDb[static_cast<size_t> (side)]);
         auto band = [&] (int from, int to, juce::Colour c)
         {
             const int b = std::min (to, right);
@@ -216,7 +216,7 @@ void MixerView::paintInput (juce::Graphics& g)
         band (xWarn, xZero, Palette::accent);
         band (xZero, inner.getRight(), Palette::scopeClip);
 
-        const float peak = inputPeakDb[(size_t) side];
+        const float peak = inputPeakDb[static_cast<size_t> (side)];
 
         if (peak > -60.0f)
         {
@@ -230,7 +230,7 @@ void MixerView::paintInput (juce::Graphics& g)
     g.fillRect (inputSlider);
     drawAmigaBevel (g, inputSlider, true, 1);
     const float pos = (in.getGainDb() - inputMinDb) / (inputMaxDb - inputMinDb);
-    const int capX = inputSlider.getX() + 3 + juce::roundToInt (pos * (float) (inputSlider.getWidth() - 12));
+    const int capX = inputSlider.getX() + 3 + juce::roundToInt (pos * static_cast<float> (inputSlider.getWidth() - 12));
     auto cap = juce::Rectangle<int> (capX, inputSlider.getY() + 2, 6, inputSlider.getHeight() - 4);
     g.setColour (Palette::panel);
     g.fillRect (cap);
@@ -246,7 +246,7 @@ void MixerView::paintInput (juce::Graphics& g)
 
 void MixerView::setInputGainFromX (int x)
 {
-    const float pos = (float) (x - inputSlider.getX() - 6) / (float) juce::jmax (1, inputSlider.getWidth() - 12);
+    const float pos = static_cast<float> (x - inputSlider.getX() - 6) / static_cast<float> (juce::jmax (1, inputSlider.getWidth() - 12));
     float dB = inputMinDb + juce::jlimit (0.0f, 1.0f, pos) * (inputMaxDb - inputMinDb);
 
     if (std::abs (dB) < 0.6f)
@@ -258,7 +258,7 @@ void MixerView::setInputGainFromX (int x)
 
 void MixerView::paintStrip (juce::Graphics& g, int i)
 {
-    const auto& s = strips[(size_t) i];
+    const auto& s = strips[static_cast<size_t> (i)];
     const bool isMaster = i == master;
     const bool selected = ! isMaster && i == selectedTrack;
     const bool midiOut = ! isMaster && engine.getMode (i) == TrackerEngine::Mode::midiOut;
@@ -299,7 +299,7 @@ void MixerView::paintStrip (juce::Graphics& g, int i)
         const auto inner = s.pan.reduced (2);
         const float pan = engine.getChannelPan (i);
         const int cx = inner.getCentreX();
-        const int px = cx + juce::roundToInt (pan * (float) inner.getWidth() * 0.5f);
+        const int px = cx + juce::roundToInt (pan * static_cast<float> (inner.getWidth()) * 0.5f);
 
         g.setColour (Palette::fxValue.withAlpha (midiOut ? 0.25f : 0.5f));
         g.fillRect (juce::Rectangle<int>::leftTopRightBottom (std::min (cx, px), inner.getY(), std::max (cx, px) + 1, inner.getBottom()));
@@ -329,7 +329,7 @@ void MixerView::paintStrip (juce::Graphics& g, int i)
 
     for (int slot = 0; slot < TrackerEngine::maxEffects; ++slot)
     {
-        const auto r = s.slots[(size_t) slot];
+        const auto r = s.slots[static_cast<size_t> (slot)];
         auto* fx = isMaster ? engine.getMasterEffect (slot) : engine.getEffect (i, slot);
         const bool bypassed = isMaster ? engine.isMasterEffectBypassed (slot) : engine.isEffectBypassed (i, slot);
 
@@ -369,10 +369,10 @@ void MixerView::paintStrip (juce::Graphics& g, int i)
 
         for (float mark : { 6.0f, 0.0f, -6.0f, -12.0f, -24.0f, -48.0f })
         {
-            const int y = track.getBottom() - juce::roundToInt (gainToPos (mark) * (float) track.getHeight());
+            const int y = track.getBottom() - juce::roundToInt (gainToPos (mark) * static_cast<float> (track.getHeight()));
             g.setColour (mark == 0.0f ? Palette::panelText : Palette::bevelDark);
             g.fillRect (s.fader.getRight() - 6, y, 5, 1);
-            g.drawText (mark > 0 ? "+" + juce::String ((int) mark) : juce::String ((int) mark),
+            g.drawText (mark > 0 ? "+" + juce::String (static_cast<int> (mark)) : juce::String (static_cast<int> (mark)),
                         scale.getX(), y - 6, scale.getWidth(), 12, juce::Justification::centredRight, false);
         }
 
@@ -396,13 +396,13 @@ void MixerView::paintStrip (juce::Graphics& g, int i)
         const auto inner = s.meter;
         const int barW = juce::jmax (2, (inner.getWidth() - 1) / 2);
 
-        auto yFor = [&] (float dB) { return inner.getBottom() - juce::roundToInt (gainToPos (juce::jlimit (meterFloorDb, 6.0f, dB)) * (float) inner.getHeight()); };
+        auto yFor = [&] (float dB) { return inner.getBottom() - juce::roundToInt (gainToPos (juce::jlimit (meterFloorDb, 6.0f, dB)) * static_cast<float> (inner.getHeight())); };
         const int yZero = yFor (0.0f), yWarn = yFor (-6.0f);
 
         for (int side = 0; side < 2; ++side)
         {
             const int x = inner.getX() + side * (barW + 1);
-            const float level = meterDb[(size_t) i][(size_t) side];
+            const float level = meterDb[static_cast<size_t> (i)][static_cast<size_t> (side)];
 
             if (level > meterFloorDb)
             {
@@ -423,7 +423,7 @@ void MixerView::paintStrip (juce::Graphics& g, int i)
                 fillBand (yZero, inner.getY(), Palette::scopeClip);
             }
 
-            const float peak = peakDb[(size_t) i][(size_t) side];
+            const float peak = peakDb[static_cast<size_t> (i)][static_cast<size_t> (side)];
 
             if (peak > meterFloorDb)
             {
@@ -471,9 +471,9 @@ void MixerView::timerCallback()
         for (int side = 0; side < 2; ++side)
         {
             const float level = juce::jmax (-100.0f, side == 0 ? lv.first : lv.second);
-            auto& shown = inputDb[(size_t) side];
-            auto& peak = inputPeakDb[(size_t) side];
-            auto& hold = inputHold[(size_t) side];
+            auto& shown = inputDb[static_cast<size_t> (side)];
+            auto& peak = inputPeakDb[static_cast<size_t> (side)];
+            auto& hold = inputHold[static_cast<size_t> (side)];
             const float newShown = juce::jmax (level, shown - fallDbPerTick * 2.0f, -100.0f);
             float newPeak = peak;
 
@@ -481,7 +481,7 @@ void MixerView::timerCallback()
             else if (hold > 0)                { --hold; }
             else                              { newPeak = juce::jmax (-100.0f, peak - fallDbPerTick * 0.5f); }
 
-            changed = changed || newShown != shown || newPeak != peak;
+            changed = changed || ! juce::exactlyEqual (newShown, shown) || ! juce::exactlyEqual (newPeak, peak);
             shown = newShown;
             peak = newPeak;
         }
@@ -493,15 +493,15 @@ void MixerView::timerCallback()
     for (int i = 0; i < numStrips; ++i)
     {
         const auto levels = engine.getAndClearLevels (i == master ? -1 : i);
-        const auto& s = strips[(size_t) i];
+        const auto& s = strips[static_cast<size_t> (i)];
         bool changed = false;
 
         for (int side = 0; side < 2; ++side)
         {
             const float level = juce::jmax (meterFloorDb, side == 0 ? levels.first : levels.second);
-            auto& shown = meterDb[(size_t) i][(size_t) side];
-            auto& peak = peakDb[(size_t) i][(size_t) side];
-            auto& hold = peakHold[(size_t) i][(size_t) side];
+            auto& shown = meterDb[static_cast<size_t> (i)][static_cast<size_t> (side)];
+            auto& peak = peakDb[static_cast<size_t> (i)][static_cast<size_t> (side)];
+            auto& hold = peakHold[static_cast<size_t> (i)][static_cast<size_t> (side)];
 
             const float newShown = juce::jmax (level, shown - fallDbPerTick, meterFloorDb);
             float newPeak = peak;
@@ -510,7 +510,7 @@ void MixerView::timerCallback()
             else if (hold > 0)                { --hold; }
             else                              { newPeak = juce::jmax (meterFloorDb, peak - fallDbPerTick * 0.5f); }
 
-            changed = changed || newShown != shown || newPeak != peak;
+            changed = changed || ! juce::exactlyEqual (newShown, shown) || ! juce::exactlyEqual (newPeak, peak);
             shown = newShown;
             peak = newPeak;
         }
@@ -537,7 +537,7 @@ void MixerView::mouseDown (const juce::MouseEvent& e)
     if (i < 0)
         return;
 
-    const auto& s = strips[(size_t) i];
+    const auto& s = strips[static_cast<size_t> (i)];
     const bool isMaster = i == master;
 
     if (! isMaster && onSelectTrack != nullptr)
@@ -569,7 +569,7 @@ void MixerView::mouseDown (const juce::MouseEvent& e)
 
     for (int slot = 0; slot < TrackerEngine::maxEffects; ++slot)
     {
-        if (s.slots[(size_t) slot].contains (p))
+        if (s.slots[static_cast<size_t> (slot)].contains (p))
         {
             const int track = isMaster ? -1 : i;
             const bool loaded = (isMaster ? engine.getMasterEffect (slot) : engine.getEffect (i, slot)) != nullptr;
@@ -584,7 +584,7 @@ void MixerView::mouseDown (const juce::MouseEvent& e)
 
             if (onEffectsMenu != nullptr)
             {
-                const auto area = localAreaToGlobal (s.slots[(size_t) slot]);
+                const auto area = localAreaToGlobal (s.slots[static_cast<size_t> (slot)]);
 
                 if (! loaded)
                     onEffectsMenu (track, slot, area);
@@ -611,7 +611,7 @@ void MixerView::mouseDown (const juce::MouseEvent& e)
         if (! faderCap (i).contains (p))
         {
             const auto track = faderTrack (i);
-            setGain (i, posToGain ((float) (track.getBottom() - p.y) / (float) track.getHeight()));
+            setGain (i, posToGain (static_cast<float> (track.getBottom() - p.y) / static_cast<float> (track.getHeight())));
         }
 
         drag = Drag::fader;
@@ -649,19 +649,19 @@ void MixerView::mouseDrag (const juce::MouseEvent& e)
     {
         const auto track = faderTrack (dragStrip);
         const float startPos = gainToPos (dragStartValue);
-        setGain (dragStrip, posToGain (startPos - fine * (float) e.getDistanceFromDragStartY() / (float) track.getHeight()));
+        setGain (dragStrip, posToGain (startPos - fine * static_cast<float> (e.getDistanceFromDragStartY()) / static_cast<float> (track.getHeight())));
     }
     else if (drag == Drag::pan)
     {
-        const auto& s = strips[(size_t) dragStrip];
-        engine.setChannelPan (dragStrip, dragStartValue + fine * (float) e.getDistanceFromDragStartX() / ((float) s.pan.getWidth() * 0.5f));
+        const auto& s = strips[static_cast<size_t> (dragStrip)];
+        engine.setChannelPan (dragStrip, dragStartValue + fine * static_cast<float> (e.getDistanceFromDragStartX()) / (static_cast<float> (s.pan.getWidth()) * 0.5f));
     }
 }
 
 void MixerView::mouseUp (const juce::MouseEvent&)
 {
     if (drag == Drag::fader && dragStrip >= 0)
-        repaint (strips[(size_t) dragStrip].fader);
+        repaint (strips[static_cast<size_t> (dragStrip)].fader);
 
     drag = Drag::none;
     dragStrip = -1;
@@ -682,7 +682,7 @@ void MixerView::mouseDoubleClick (const juce::MouseEvent& e)
     if (i < 0)
         return;
 
-    const auto& s = strips[(size_t) i];
+    const auto& s = strips[static_cast<size_t> (i)];
 
     if (s.fader.contains (p))
         setGain (i, 0.0f);
@@ -698,7 +698,7 @@ void MixerView::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWhee
     if (i < 0)
         return;
 
-    const auto& s = strips[(size_t) i];
+    const auto& s = strips[static_cast<size_t> (i)];
     const float delta = (std::abs (wheel.deltaY) > std::abs (wheel.deltaX) ? wheel.deltaY : -wheel.deltaX) * (wheel.isReversed ? -1.0f : 1.0f);
 
     if (s.fader.contains (p) || s.meter.contains (p) || s.value.contains (p))

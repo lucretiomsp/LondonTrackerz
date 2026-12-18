@@ -6,6 +6,7 @@
 #include "OutputRecorder.h"
 #include "SampleRecorder.h"
 #include "PluginHosting.h"
+#include "PluginAutoScan.h"
 
 namespace lt
 {
@@ -90,11 +91,11 @@ public:
 
     //==============================================================================
     // Per channel
-    Mode getMode (int channel) const                { return channels[(size_t) channel].mode; }
+    Mode getMode (int channel) const                { return channels[static_cast<size_t> (channel)].mode; }
     void setMode (int channel, Mode);
 
     /** MIDI channel 1..16 used by this channel (for MIDI OUT and for the sampler). */
-    int getMidiChannel (int channel) const          { return channels[(size_t) channel].midiChannel; }
+    int getMidiChannel (int channel) const          { return channels[static_cast<size_t> (channel)].midiChannel; }
     void setMidiChannel (int channel, int midiChannel);
 
     bool isMuted (int channel) const;
@@ -110,38 +111,38 @@ public:
     bool isAudible (int channel) const;
 
     /** Slice keys mode: typed notes become C-3 + "C14 xx" (slice xx = semitones above C-3). */
-    bool isSliceKeys (int channel) const            { return channels[(size_t) channel].sliceKeys; }
+    bool isSliceKeys (int channel) const            { return channels[static_cast<size_t> (channel)].sliceKeys; }
     void setSliceKeys (int channel, bool);
 
     /** CC number (0..119, default 20) that selects the slice: used by the slicer, slice keys
         entry and slice auditioning (also what's sent to MIDI OUT). */
-    int getSliceCC (int channel) const              { return channels[(size_t) channel].sliceCC; }
+    int getSliceCC (int channel) const              { return channels[static_cast<size_t> (channel)].sliceCC; }
     void setSliceCC (int channel, int cc);
 
     /** CC number (0..119, default 30) whose "C xx vv" rolls the row's note (vv hits per row). */
     /** Notes a row can sound at once: sample tracks are mono (chord FX K / H ignored), instruments and MIDI OUT take chords. */
     int getChordVoices (int channel) const          { return getMode (channel) == Mode::sampler ? 1 : Chords::maxVoices; }
-    int getRollCC (int channel) const               { return channels[(size_t) channel].sequencer->getRollCC(); }
+    int getRollCC (int channel) const               { return channels[static_cast<size_t> (channel)].sequencer->getRollCC(); }
     void setRollCC (int channel, int cc);
 
     /** Pitch bend range of the track's instrument in semitones (default 2): how far slide (S) and
         vibrato (V) bend. Also sets the sampler's range; for plugins / MIDI out set the same in the synth. */
-    int getBendRange (int channel) const            { return channels[(size_t) channel].sequencer->getBendRange(); }
+    int getBendRange (int channel) const            { return channels[static_cast<size_t> (channel)].sequencer->getBendRange(); }
     void setBendRange (int channel, int semitones);
 
     /** Sampler bitcrusher: 0 = off, 12 or 8 bit. */
-    int getCrushBits (int channel) const            { return channels[(size_t) channel].slicer->getCrushBits(); }
+    int getCrushBits (int channel) const            { return channels[static_cast<size_t> (channel)].slicer->getCrushBits(); }
     void setCrushBits (int channel, int bits);
 
     /** Sampler tune in cents (-2400..+2400, 0 = original pitch). */
-    int getTuneCents (int channel) const            { return channels[(size_t) channel].slicer->getTuneCents(); }
+    int getTuneCents (int channel) const            { return channels[static_cast<size_t> (channel)].slicer->getTuneCents(); }
     void setTuneCents (int channel, int cents);
-    int getGainDb (int channel) const               { return channels[(size_t) channel].slicer->getGainDb(); }
+    int getGainDb (int channel) const               { return channels[static_cast<size_t> (channel)].slicer->getGainDb(); }
     void setGainDb (int channel, int db);
 
     /** The tempo of the track's sample in BPM (0 = unknown): set by detectSampleBpm() or typed
         on the slice screen. A new sample resets it to 0. */
-    double getSampleBpm (int channel) const         { return channels[(size_t) channel].sampleBpm; }
+    double getSampleBpm (int channel) const         { return channels[static_cast<size_t> (channel)].sampleBpm; }
     void setSampleBpm (int channel, double bpm);
 
     /** Guesses the tempo of the sample between its start / end points with Tracktion's TempoDetect
@@ -161,18 +162,18 @@ public:
 
     /** Puts already-decoded audio (1 or 2 channels) into a channel's slicer (one slice = whole sample). */
     void setSample (int channel, SlicerSamplerPlugin::SampleBuffer, double sampleRate, const juce::String& name);
-    juce::String getSampleName (int channel) const                      { return channels[(size_t) channel].sampleName; }
-    SlicerSamplerPlugin::SampleBuffer getSampleBuffer (int channel) const { return channels[(size_t) channel].sample; }
-    double getSampleRate (int channel) const                            { return channels[(size_t) channel].sampleRate; }
+    juce::String getSampleName (int channel) const                      { return channels[static_cast<size_t> (channel)].sampleName; }
+    SlicerSamplerPlugin::SampleBuffer getSampleBuffer (int channel) const { return channels[static_cast<size_t> (channel)].sample; }
+    double getSampleRate (int channel) const                            { return channels[static_cast<size_t> (channel)].sampleRate; }
 
     /** Slice start positions in samples; always sorted and starting with 0. */
-    const std::vector<int>& getSlices (int channel) const               { return channels[(size_t) channel].slices; }
+    const std::vector<int>& getSlices (int channel) const               { return channels[static_cast<size_t> (channel)].slices; }
     void setSlices (int channel, std::vector<int>);
 
     /** Start / end points in samples: only [start, end) plays (slices are clipped to it).
         A new sample resets them to the whole sample (0, length). */
-    int getSampleStart (int channel) const                              { return channels[(size_t) channel].rangeStart; }
-    int getSampleEnd (int channel) const                                { return channels[(size_t) channel].rangeEnd; }
+    int getSampleStart (int channel) const                              { return channels[static_cast<size_t> (channel)].rangeStart; }
+    int getSampleEnd (int channel) const                                { return channels[static_cast<size_t> (channel)].rangeEnd; }
     void setSampleRange (int channel, int start, int end);
 
     /** Transient slices within the start / end points. */
@@ -191,7 +192,7 @@ public:
     std::vector<int> getPlayPositions (int channel) const
     {
         std::vector<int> positions;
-        const auto& c = channels[(size_t) channel];
+        const auto& c = channels[static_cast<size_t> (channel)];
 
         if (c.mode == Mode::sampler)
             c.slicer->getPlayPositions (positions);
@@ -205,7 +206,7 @@ public:
 
     /** The channel's scope tap (end of the chain, before volume): what the header scope shows.
         Disabled (silent) in MIDI OUT mode. */
-    const ScopeTapPlugin* getScopeTap (int channel) const               { return channels[(size_t) channel].scope.get(); }
+    const ScopeTapPlugin* getScopeTap (int channel) const               { return channels[static_cast<size_t> (channel)].scope.get(); }
 
     /** Short description for headers: "SMP name", "MIDI CH 3" or "VST name". */
     juce::String describeChannel (int channel) const;
@@ -219,7 +220,7 @@ public:
         switches the channel to PLUGIN mode. Returns an error or {}. */
     juce::String loadInstrument (int channel, const juce::PluginDescription&);
     void removeInstrument (int channel);
-    te::ExternalPlugin* getInstrument (int channel) const               { return channels[(size_t) channel].instrument.get(); }
+    te::ExternalPlugin* getInstrument (int channel) const               { return channels[static_cast<size_t> (channel)].instrument.get(); }
 
     void showInstrumentEditor (int channel);
 
@@ -275,8 +276,18 @@ public:
     /** Opens a plugin's editor window, or brings it to the front if it's already open. */
     void showPluginEditor (te::Plugin*);
 
-    /** Opens the plugin manager / scanner window. */
+    /** Opens the plugin manager / scanner window (stops a running auto-scan: the window scans itself). */
     void showPluginList();
+
+    /** Scans new / changed VST3 and AU plugins in the background (see PluginAutoScanner).
+        Started by the app at launch - not by the self-tests. */
+    void startPluginAutoScan();
+    bool isScanningPlugins() const;
+
+    /** A plugin a project names that isn't in the list: looks for it in the search paths (by file
+        name, so a copy installed in another folder than where it was saved is found) and scans it now.
+        Message thread; pauses a running auto-scan meanwhile. */
+    std::optional<juce::PluginDescription> scanForMissingPlugin (const juce::PluginDescription& saved);
 
     /** The channel an instrument / insert FX plugin belongs to, or -1. */
     int getChannelOf (const te::Plugin&) const;
@@ -368,6 +379,7 @@ private:
     std::unique_ptr<te::Edit> edit;
     std::unique_ptr<OutputRecorder> recorder;
     std::unique_ptr<SampleRecorder> sampleRecorder;
+    std::unique_ptr<PluginAutoScanner> autoScan;
     int takeChannel = 0;
     std::array<Channel, numChannels> channels;
     juce::String midiOutputId;
@@ -389,7 +401,7 @@ private:
 
     void timerCallback() override;                      // watches Cmajor patches' (re)builds
 
-    Channel& ch (int i)                             { return channels[(size_t) juce::jlimit (0, numChannels - 1, i)]; }
+    Channel& ch (int i)                             { return channels[static_cast<size_t> (juce::jlimit (0, numChannels - 1, i))]; }
     void updateOutputRouting();
     void ensureStereoOutput();
     void updatePluginEnablement (Channel&);

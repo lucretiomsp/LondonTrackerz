@@ -51,7 +51,7 @@ void TrackerSequencerPlugin::applyToBuffer (const te::PluginRenderContext& fc)
         for (auto i : { std::make_pair (scope.startIndex1, scope.blockSize1), std::make_pair (scope.startIndex2, scope.blockSize2) })
             for (int k = 0; k < i.second; ++k)
             {
-                const auto word = liveCCs[(size_t) (i.first + k)];
+                const auto word = liveCCs[static_cast<size_t> (i.first + k)];
                 applyMappedCC (word >> 8, word & 0x7f);
             }
     }
@@ -60,7 +60,7 @@ void TrackerSequencerPlugin::applyToBuffer (const te::PluginRenderContext& fc)
     auto* bank = patternBank.load (std::memory_order_acquire);
     const bool playing = fc.isPlaying && bank != nullptr;
 
-    const auto samplesPerRow = currentSampleRate * 60.0 / (bpm.load() * (double) rowsPerBeat.load());
+    const auto samplesPerRow = currentSampleRate * 60.0 / (bpm.load() * static_cast<double> (rowsPerBeat.load()));
     const auto blockStart = fc.editTime.getStart().inSeconds();
     currentSamplesPerRow = samplesPerRow;
 
@@ -86,7 +86,7 @@ void TrackerSequencerPlugin::applyToBuffer (const te::PluginRenderContext& fc)
             // Playback start: play the requested pattern (a relocation keeps the current one)
             if (! wasPlaying)
             {
-                currentPattern = bank->latch ((int64_t) nextRowIndex);
+                currentPattern = bank->latch (static_cast<int64_t> (nextRowIndex));
                 patternPass = 0;
                 lastPatternNote = -1;
             }
@@ -94,8 +94,8 @@ void TrackerSequencerPlugin::applyToBuffer (const te::PluginRenderContext& fc)
             const int length = bank->get (currentPattern).getLength();
 
             samplesUntilNextRow = (nextRowIndex - rowsElapsed) * samplesPerRow;
-            currentRow = (int) ((startRow.load() + (int64_t) nextRowIndex) % length) - 1;
-            timelineRow = (int64_t) nextRowIndex - 1;
+            currentRow = static_cast<int> ((startRow.load() + static_cast<int64_t> (nextRowIndex)) % length) - 1;
+            timelineRow = static_cast<int64_t> (nextRowIndex) - 1;
         }
     }
     else if (wasPlaying)
@@ -111,7 +111,7 @@ void TrackerSequencerPlugin::applyToBuffer (const te::PluginRenderContext& fc)
 
     if (playing)
     {
-        const auto numSamples = (double) fc.bufferNumSamples;
+        const auto numSamples = static_cast<double> (fc.bufferNumSamples);
 
         while (samplesUntilNextRow < numSamples)
         {
@@ -164,10 +164,10 @@ void TrackerSequencerPlugin::scheduleRow (const Pattern& pat, int row, double po
     // others are extra notes; repeat hits (R, roll) use "the sounding note" so they re-strike all of it.
     std::array<int, Chords::maxVoices> chord {};
     const int chordSize = step.isNote() ? Chords::build (step, step.note, chordVoices.load(), chord) : 1;
-    const int8_t rowNote = step.isNote() ? (int8_t) (chordSize > 1 ? chord[0] : step.note) : (int8_t) -1;
-    const int8_t hitNote = chordSize > 1 ? (int8_t) -1 : rowNote;
+    const int8_t rowNote = step.isNote() ? static_cast<int8_t> (chordSize > 1 ? chord[0] : step.note) : static_cast<int8_t> (-1);
+    const int8_t hitNote = chordSize > 1 ? static_cast<int8_t> (-1) : rowNote;
     const int roll = rollCC.load();
-    const auto retrigVelocity = step.isNote() ? step.velocity : (uint8_t) 0xff;   // 0xff = the sounding note's
+    const auto retrigVelocity = step.isNote() ? step.velocity : static_cast<uint8_t> (0xff);   // 0xff = the sounding note's
 
     // Channel-wide messages go *before* the row's note, so e.g. a slice select (CC20),
     // program change or bend on the same row already applies to that note
@@ -196,14 +196,14 @@ void TrackerSequencerPlugin::scheduleRow (const Pattern& pat, int row, double po
         const int range = bendRange.load();
 
         if (s != nullptr && s->value > 0 && lastPatternNote >= 0 && lastPatternNote != step.note)
-            schedule ({ pos, Event::slide, -1, 0, 0, (float) juce::jlimit (-range, range, lastPatternNote - step.note), s->value * tick });
+            schedule ({ pos, Event::slide, -1, 0, 0, static_cast<float> (juce::jlimit (-range, range, lastPatternNote - step.note)), s->value * tick });
         else
             schedule ({ pos, Event::slide, -1, 0, 0, 0.0f, 0.0 });
 
         schedule ({ pos, Event::noteOn, rowNote, step.velocity, 0 });
 
         for (int k = 1; k < chordSize; ++k)
-            schedule ({ pos, Event::chordNote, (int8_t) chord[(size_t) k], step.velocity, 0 });
+            schedule ({ pos, Event::chordNote, static_cast<int8_t> (chord[static_cast<size_t> (k)]), step.velocity, 0 });
 
         lastPatternNote = step.note;
     }
@@ -249,11 +249,11 @@ void TrackerSequencerPlugin::scheduleRow (const Pattern& pat, int row, double po
                 // track's last note if the row has none; only while a note is sounding)
                 if (lastPatternNote >= 0 && (f.index > 0 || f.value > 0))
                 {
-                    const int offsets[] = { 0, f.index, f.value };
+                    const std::array<int, 3> offsets { 0, f.index, f.value };
 
                     for (int t = 0; t < Fx::ticksPerRow; ++t)
-                        if (const int n = lastPatternNote + offsets[t % 3]; n <= 127)
-                            schedule ({ pos + t * tick, Event::arpNote, (int8_t) n, retrigVelocity, 0 });
+                        if (const int n = lastPatternNote + offsets[static_cast<size_t> (t % 3)]; n <= 127)
+                            schedule ({ pos + t * tick, Event::arpNote, static_cast<int8_t> (n), retrigVelocity, 0 });
                 }
                 break;
 
@@ -276,7 +276,7 @@ bool TrackerSequencerPlugin::rowPasses (const Step& step) noexcept
     if (auto* c = step.findFx (Fx::loopCondition); c != nullptr && c->value > 0)
     {
         const int every = c->value;
-        const int which = juce::jlimit (1, every, (int) c->index);
+        const int which = juce::jlimit (1, every, static_cast<int> (c->index));
         passes = patternPass % every == which - 1;
     }
 
@@ -295,13 +295,13 @@ void TrackerSequencerPlugin::schedule (Event e) noexcept
     // Keep the list sorted by time; equal times keep insertion order
     int i = numEvents;
 
-    while (i > 0 && events[(size_t) (i - 1)].samplePos > e.samplePos)
+    while (i > 0 && events[static_cast<size_t> (i - 1)].samplePos > e.samplePos)
     {
-        events[(size_t) i] = events[(size_t) (i - 1)];
+        events[static_cast<size_t> (i)] = events[static_cast<size_t> (i - 1)];
         --i;
     }
 
-    events[(size_t) i] = e;
+    events[static_cast<size_t> (i)] = e;
     ++numEvents;
 }
 
@@ -312,9 +312,9 @@ void TrackerSequencerPlugin::dispatchEvents (int numSamples, double timeOffset, 
 
     // When holding back, nothing is performed now: everything shifts into the next block
     // (events that end up with negative positions are performed at its very start)
-    while (! holdBack && done < numEvents && events[(size_t) done].samplePos < numSamples)
+    while (! holdBack && done < numEvents && events[static_cast<size_t> (done)].samplePos < numSamples)
     {
-        const auto& e = events[(size_t) done];
+        const auto& e = events[static_cast<size_t> (done)];
         const auto at = std::max (0.0, e.samplePos);
 
         // Slide / vibrato bends run between the events, so an event sees the modulation as of its time
@@ -330,8 +330,8 @@ void TrackerSequencerPlugin::dispatchEvents (int numSamples, double timeOffset, 
 
     for (int i = done; i < numEvents; ++i)
     {
-        events[(size_t) (i - done)] = events[(size_t) i];
-        events[(size_t) (i - done)].samplePos -= numSamples;
+        events[static_cast<size_t> (i - done)] = events[static_cast<size_t> (i)];
+        events[static_cast<size_t> (i - done)].samplePos -= numSamples;
     }
 
     numEvents -= done;
@@ -357,14 +357,14 @@ void TrackerSequencerPlugin::perform (const Event& e, double time)
             const int numExtras = e.note < 0 ? numExtraNotes : 0;
 
             releaseActiveNote (time);
-            emit (midi2::noteOn (group, channel, (uint8_t) note, midi2::velocity7To16 (vel)), time);
+            emit (midi2::noteOn (group, channel, static_cast<uint8_t> (note), midi2::velocity7To16 (vel)), time);
             activeNote = note;
             activeVelocity = vel;
 
             for (int k = 0; k < numExtras; ++k)
             {
-                emit (midi2::noteOn (group, channel, (uint8_t) extras[(size_t) k], midi2::velocity7To16 (vel)), time);
-                extraNotes[(size_t) numExtraNotes++] = extras[(size_t) k];
+                emit (midi2::noteOn (group, channel, static_cast<uint8_t> (extras[static_cast<size_t> (k)]), midi2::velocity7To16 (vel)), time);
+                extraNotes[static_cast<size_t> (numExtraNotes++)] = extras[static_cast<size_t> (k)];
             }
 
             break;
@@ -373,13 +373,13 @@ void TrackerSequencerPlugin::perform (const Event& e, double time)
         case Event::chordNote:
         {
             // Only alongside the main note, once per pitch, and within the track's voice limit
-            if (activeNote < 0 || note == activeNote || numExtraNotes >= (int) extraNotes.size()
+            if (activeNote < 0 || note == activeNote || numExtraNotes >= static_cast<int> (extraNotes.size())
                  || numExtraNotes + 1 >= chordVoices.load()
                  || std::find (extraNotes.begin(), extraNotes.begin() + numExtraNotes, note) != extraNotes.begin() + numExtraNotes)
                 return;
 
-            emit (midi2::noteOn (group, channel, (uint8_t) note, midi2::velocity7To16 (e.a <= 0x7f ? e.a : activeVelocity)), time);
-            extraNotes[(size_t) numExtraNotes++] = note;
+            emit (midi2::noteOn (group, channel, static_cast<uint8_t> (note), midi2::velocity7To16 (e.a <= 0x7f ? e.a : activeVelocity)), time);
+            extraNotes[static_cast<size_t> (numExtraNotes++)] = note;
             break;
         }
 
@@ -399,17 +399,17 @@ void TrackerSequencerPlugin::perform (const Event& e, double time)
 
         case Event::perNoteCC:
             if (note >= 0)
-                emit (midi2::perNoteController (group, channel, (uint8_t) note, e.a, midi2::value7To32 (e.b)), time);
+                emit (midi2::perNoteController (group, channel, static_cast<uint8_t> (note), e.a, midi2::value7To32 (e.b)), time);
             break;
 
         case Event::perNotePitch:
             if (note >= 0)
-                emit (midi2::perNotePitchBend (group, channel, (uint8_t) note, midi2::value7To32 (e.b)), time);
+                emit (midi2::perNotePitchBend (group, channel, static_cast<uint8_t> (note), midi2::value7To32 (e.b)), time);
             break;
 
         case Event::polyPressure:
             if (note >= 0)
-                emit (midi2::polyPressure (group, channel, (uint8_t) note, midi2::value7To32 (e.b)), time);
+                emit (midi2::polyPressure (group, channel, static_cast<uint8_t> (note), midi2::value7To32 (e.b)), time);
             break;
 
         case Event::pitchBend:
@@ -428,14 +428,14 @@ void TrackerSequencerPlugin::perform (const Event& e, double time)
 
             const auto vel = e.a <= 0x7f ? e.a : activeVelocity;
             releaseActiveNote (time);
-            emit (midi2::noteOn (group, channel, (uint8_t) note, midi2::velocity7To16 (vel)), time);
+            emit (midi2::noteOn (group, channel, static_cast<uint8_t> (note), midi2::velocity7To16 (vel)), time);
             activeNote = note;
             activeVelocity = vel;
             break;
         }
 
         case Event::slide:
-            if (e.duration > 0 && e.semitones != 0)
+            if (e.duration > 0 && ! juce::exactlyEqual (e.semitones, 0.0f))
             {
                 slideOffset = e.semitones;
                 slideDuration = e.duration;
@@ -443,7 +443,7 @@ void TrackerSequencerPlugin::perform (const Event& e, double time)
                 sendModulation (time, true);
                 samplesUntilModUpdate = currentSampleRate / modRateHz;
             }
-            else if (slideOffset != 0)   // a plain note cuts a slide short: back to its own pitch
+            else if (! juce::exactlyEqual (slideOffset, 0.0))   // a plain note cuts a slide short: back to its own pitch
             {
                 slideOffset = 0;
                 sendModulation (time, false);
@@ -502,7 +502,7 @@ void TrackerSequencerPlugin::runModulation (double fromSample, double toSample, 
 
 void TrackerSequencerPlugin::advanceModulation (double samples) noexcept
 {
-    if (slideOffset != 0)
+    if (! juce::exactlyEqual (slideOffset, 0.0))
     {
         slideElapsed += samples;
 
@@ -521,7 +521,7 @@ void TrackerSequencerPlugin::sendModulation (double timeInBlock, bool force)
 {
     double semitones = 0;
 
-    if (slideOffset != 0 && slideDuration > 0)
+    if (! juce::exactlyEqual (slideOffset, 0.0) && slideDuration > 0)
         semitones += slideOffset * (1.0 - std::min (1.0, slideElapsed / slideDuration));
 
     if (vibratoRemaining > 0)
@@ -531,7 +531,7 @@ void TrackerSequencerPlugin::sendModulation (double timeInBlock, bool force)
 
     if (force || bend14 != lastBend14)
     {
-        emit (midi2::pitchBend (umpGroup.load(), umpChannel.load(), (uint32_t) bend14 << 18), timeInBlock);
+        emit (midi2::pitchBend (umpGroup.load(), umpChannel.load(), static_cast<uint32_t> (bend14) << 18), timeInBlock);
         lastBend14 = bend14;
     }
 }
@@ -557,13 +557,13 @@ bool TrackerSequencerPlugin::applyMappedCC (int cc, int value)
 void TrackerSequencerPlugin::releaseActiveNote (double time)
 {
     for (int k = 0; k < numExtraNotes; ++k)
-        emit (midi2::noteOff (umpGroup.load(), umpChannel.load(), (uint8_t) extraNotes[(size_t) k]), time);
+        emit (midi2::noteOff (umpGroup.load(), umpChannel.load(), static_cast<uint8_t> (extraNotes[static_cast<size_t> (k)])), time);
 
     numExtraNotes = 0;
 
     if (activeNote >= 0)
     {
-        emit (midi2::noteOff (umpGroup.load(), umpChannel.load(), (uint8_t) activeNote), time);
+        emit (midi2::noteOff (umpGroup.load(), umpChannel.load(), static_cast<uint8_t> (activeNote)), time);
         activeNote = -1;
     }
 }

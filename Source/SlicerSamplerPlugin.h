@@ -145,7 +145,7 @@ private:
     int appliedTuneCents = 0;                  // audio thread: what tuneFactor was computed for
     double tuneFactor = 1.0;
     double crushPhase = 1.0;                   // sample & hold rate reduction state
-    float crushHeld[2] {};
+    std::array<float, 2> crushHeld {};
 
     // Voice positions published for the UI after each block (-1 = voice silent)
     std::array<std::atomic<int>, numVoices> playPositions;

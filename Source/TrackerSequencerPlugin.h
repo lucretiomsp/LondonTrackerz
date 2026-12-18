@@ -30,10 +30,10 @@ public:
     explicit CcMap (std::vector<Target> t)  : targets (std::move (t))
     {
         for (auto& target : targets)
-            mapped[(size_t) (target.cc & 0x7f)] = true;
+            mapped[static_cast<size_t> (target.cc & 0x7f)] = true;
     }
 
-    bool isMapped (int cc) const noexcept        { return juce::isPositiveAndBelow (cc, 128) && mapped[(size_t) cc]; }
+    bool isMapped (int cc) const noexcept        { return juce::isPositiveAndBelow (cc, 128) && mapped[static_cast<size_t> (cc)]; }
 
     /** Sets every parameter mapped to `cc` (value 0..127 -> the whole parameter range).
         Returns false (and does nothing) for an unmapped CC. Any thread. */
@@ -42,7 +42,7 @@ public:
         if (! isMapped (cc))
             return false;
 
-        const auto normalised = (float) juce::jlimit (0, 127, value) / 127.0f;
+        const auto normalised = static_cast<float> (juce::jlimit (0, 127, value)) / 127.0f;
 
         for (auto& t : targets)
         {
@@ -161,7 +161,7 @@ public:
         const auto scope = liveCCFifo.write (1);
 
         if (scope.blockSize1 > 0)
-            liveCCs[(size_t) scope.startIndex1] = (uint16_t) (((cc & 0x7f) << 8) | (value & 0x7f));
+            liveCCs[static_cast<size_t> (scope.startIndex1)] = static_cast<uint16_t> (((cc & 0x7f) << 8) | (value & 0x7f));
     }
 
     uint8_t getGroup() const noexcept               { return umpGroup.load(); }
@@ -273,7 +273,7 @@ private:
     void advanceModulation (double samples) noexcept;
     void sendModulation (double timeInBlock, bool force);
     void resetModulation (double timeInBlock);
-    bool isModulating() const noexcept      { return slideOffset != 0 || vibratoRemaining > 0; }
+    bool isModulating() const noexcept      { return ! juce::exactlyEqual (slideOffset, 0.0) || vibratoRemaining > 0; }
     void perform (const Event&, double timeInBlock);
     void releaseActiveNote (double timeInBlock);
     void emit (const midi2::ump::PacketX2&, double timeInBlock);

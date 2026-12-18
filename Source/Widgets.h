@@ -24,7 +24,7 @@ public:
         g.fillRect (r);
         drawAmigaBevel (g, r, down);
 
-        auto a = r.toFloat().reduced ((float) r.getWidth() * 0.3f, (float) r.getHeight() * 0.32f);
+        auto a = r.toFloat().reduced (static_cast<float> (r.getWidth()) * 0.3f, static_cast<float> (r.getHeight()) * 0.32f);
 
         if (down)
             a.translate (1.0f, 1.0f);

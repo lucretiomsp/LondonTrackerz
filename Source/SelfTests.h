@@ -63,7 +63,7 @@ inline Step makeStep (int note, int vel, FxSlot fx0 = {}, FxSlot fx1 = {})
 {
     Step s;
     s.note = note;
-    s.velocity = (uint8_t) vel;
+    s.velocity = static_cast<uint8_t> (vel);
     s.fx = { fx0, fx1 };
     return s;
 }
@@ -269,12 +269,12 @@ inline bool runMelodicFxTest (TrackerEngine& engine, const juce::File& txt)
         std::vector<Msg> out;
         juce::AudioBuffer<float> audio (2, block);
 
-        for (juce::int64 s = 0; s < (juce::int64) (seconds * sr); s += block)
+        for (juce::int64 s = 0; s < static_cast<juce::int64> (seconds * sr); s += block)
         {
             te::MidiMessageArray midi;
-            const auto t0 = (double) s / sr;
+            const auto t0 = static_cast<double> (s) / sr;
             te::PluginRenderContext rc (&audio, 0, block, &midi, 0.0,
-                                        { tracktion::TimePosition::fromSeconds (t0), tracktion::TimePosition::fromSeconds ((double) (s + block) / sr) },
+                                        { tracktion::TimePosition::fromSeconds (t0), tracktion::TimePosition::fromSeconds (static_cast<double> (s + block) / sr) },
                                         true, false, true, false);
             seq.applyToBuffer (rc);
 
@@ -336,7 +336,7 @@ inline bool runMelodicFxTest (TrackerEngine& engine, const juce::File& txt)
             for (size_t i = 0; i < arp.size(); ++i)
             {
                 arpText << arp[i].second << " ";
-                arpTimes = arpTimes && std::abs (arp[i].first - (double) i * tickTime) < 0.001;
+                arpTimes = arpTimes && std::abs (arp[i].first - static_cast<double> (i) * tickTime) < 0.001;
             }
 
             check (arpText.trim() == "60 64 67 60 64 67" && arpTimes, "J 04 07 arpeggio, one note per tick: " + arpText.trim());
@@ -385,7 +385,7 @@ inline bool runMelodicFxTest (TrackerEngine& engine, const juce::File& txt)
             // Loop condition: C-4 only on the 2nd of the 4 passes
             juce::String passes;
             for (int pass = 0; pass < 4; ++pass)
-                passes << (int) noteOnsBetween (msgs, pass * 16 * rowTime + 12 * rowTime, pass * 16 * rowTime + 13 * rowTime).size();
+                passes << static_cast<int> (noteOnsBetween (msgs, pass * 16 * rowTime + 12 * rowTime, pass * 16 * rowTime + 13 * rowTime).size());
 
             check (passes == "0100", "I 02 04 plays on pass 2 of 4 only (passes: " + passes + ")");
 
@@ -402,17 +402,17 @@ inline bool runMelodicFxTest (TrackerEngine& engine, const juce::File& txt)
         p.setLength (Pattern::maxLength);
 
         for (int r = 0; r < Pattern::maxLength; ++r)
-            p.setStep (0, r, makeStep (60 + r % 3, 0x60, { Fx::probability, 0, (uint8_t) (r % 3 == 0 ? 0x7f : (r % 3 == 1 ? 0 : 0x40)) }));
+            p.setStep (0, r, makeStep (60 + r % 3, 0x60, { Fx::probability, 0, static_cast<uint8_t> (r % 3 == 0 ? 0x7f : (r % 3 == 1 ? 0 : 0x40)) }));
 
         if (auto seq = makeSequencer (bank))
         {
             seq->setRandomSeed (1234);
             const auto msgs = play (*seq, Pattern::maxLength * rowTime);
-            int counts[3] {};
+            std::array<int, 3> counts {};
 
             for (auto& n : noteOnsBetween (msgs, 0.0, Pattern::maxLength * rowTime))
                 if (n.second >= 60 && n.second <= 62)
-                    ++counts[n.second - 60];
+                    ++counts[static_cast<size_t> (n.second - 60)];
 
             check (counts[0] == 86, "Y 7F always plays (" + juce::String (counts[0]) + " / 86)");
             check (counts[1] == 0, "Y 00 never plays (" + juce::String (counts[1]) + " / 85)");
@@ -436,6 +436,122 @@ inline bool runMelodicFxTest (TrackerEngine& engine, const juce::File& txt)
 
     log << (ok ? "MELODIC FX TEST PASSED" : "MELODIC FX TEST FAILED") << "\n";
     std::cout << log;
+    txt.replaceWithText (log);
+    return ok;
+}
+
+//==============================================================================
+/** Plugin auto-scan (PluginAutoScanner): a plugin missing from the list is found again by the startup scan,
+    a second scan has nothing to do, an uninstalled plugin's entry is dropped, a project's plugin saved at
+    another path (/Library instead of ~/Library) is found by file name, and a background scan stopped
+    half-way blacklists nothing. Uses the real plugin list and the known-good SqrSynthPolySimo.vst3 in
+    ~/Library/Audio/Plug-Ins/VST3 (left in the list as found). */
+inline bool runAutoScanTest (TrackerEngine& engine, const juce::File& txt)
+{
+    auto& pm = engine.getEngine().getPluginManager();
+    auto& list = pm.knownPluginList;
+    const auto plugin = juce::File::getSpecialLocation (juce::File::userHomeDirectory)
+                            .getChildFile ("Library/Audio/Plug-Ins/VST3/SqrSynthPolySimo.vst3");
+    const auto path = plugin.getFullPathName();
+
+    juce::String log;
+    bool ok = true;
+
+    auto check = [&] (bool condition, const juce::String& what)
+    {
+        log << (condition ? "  ok      " : "  FAILED  ") << what << "\n";
+        std::cout << (condition ? "  ok      " : "  FAILED  ") << what << std::endl;
+        ok = ok && condition;
+    };
+
+    auto known = [&] (const juce::String& file)
+    {
+        for (const auto& d : list.getTypes())
+            if (d.fileOrIdentifier == file)
+                return std::optional<juce::PluginDescription> (d);
+
+        return std::optional<juce::PluginDescription>();
+    };
+
+    auto forget = [&] (const juce::String& file)
+    {
+        for (const auto& d : list.getTypes())
+            if (d.fileOrIdentifier == file)
+                list.removeType (d);
+
+        list.removeFromBlacklist (file);
+    };
+
+    if (! plugin.exists())
+    {
+        txt.replaceWithText ("autoscantest FAILED: " + path + " not installed\n");
+        std::cout << "autoscantest FAILED: " << path << " not installed" << std::endl;
+        return false;
+    }
+
+    PluginAutoScanner scanner (engine.getEngine());
+
+    // 1. not in the list -> the startup scan finds it (along with anything else not scanned yet)
+    forget (path);
+    auto t0 = juce::Time::getMillisecondCounterHiRes();
+    const int first = scanner.scanNow();
+    check (known (path).has_value(), "missing plugin found by the scan (" + juce::String (first) + " files scanned, "
+             + juce::String ((juce::Time::getMillisecondCounterHiRes() - t0) / 1000.0, 1) + " s)");
+    const auto desc = known (path);
+
+    // 2. nothing new -> nothing scanned
+    check (scanner.scanNow() == 0, "second scan: nothing new or changed, nothing scanned");
+
+    // 3. an uninstalled plugin's entry is dropped
+    juce::PluginDescription gone;
+    gone.name = "LT gone";
+    gone.pluginFormatName = juce::VST3PluginFormat::getFormatName();
+    gone.fileOrIdentifier = "/Library/Audio/Plug-Ins/VST3/__lt_uninstalled__.vst3";
+    gone.uniqueId = gone.deprecatedUid = 0x4c54;
+    list.addType (gone);
+    check (known (gone.fileOrIdentifier).has_value(), "(stale entry added)");
+    scanner.scanNow();
+    check (! known (gone.fileOrIdentifier).has_value(), "uninstalled plugin dropped from the list");
+
+    // 4. a project saved where the plugin was in the shared folder: found in ~/Library by file name
+    if (desc)
+    {
+        forget (path);
+        auto saved = *desc;
+        saved.fileOrIdentifier = "/Library/Audio/Plug-Ins/VST3/SqrSynthPolySimo.vst3";
+        const bool sharedCopy = juce::File (saved.fileOrIdentifier).exists();
+        const auto found = engine.scanForMissingPlugin (saved);
+        check (found.has_value() && found->name == desc->name
+                 && (sharedCopy || found->fileOrIdentifier == path),
+               "plugin saved at " + saved.fileOrIdentifier + " found at "
+                 + (found ? found->fileOrIdentifier : juce::String ("(nothing)")));
+        check (known (path).has_value(), "and added to the list");
+    }
+
+    // 5. background scan, stopped half-way: nothing blacklisted, the plugin is found by the next one
+    forget (path);
+    const auto blacklisted = list.getBlacklistedFiles().size();
+    scanner.start();
+    check (scanner.isScanning(), "background scan running");
+    juce::Thread::sleep (50);   // into the child-process scan
+    scanner.stop();             // = what the plugin list window and scanForMissingPlugin() do
+    check (! scanner.isScanning(), "stopped");
+    check (list.getBlacklistedFiles().size() == blacklisted && ! list.getBlacklistedFiles().contains (path),
+           "nothing blacklisted by the stop");
+
+    forget (path);   // (in case the stopped scan got to it first)
+    engine.startPluginAutoScan();
+    check (engine.isScanningPlugins(), "engine's background scan running");
+    t0 = juce::Time::getMillisecondCounterHiRes();
+
+    while (engine.isScanningPlugins() && juce::Time::getMillisecondCounterHiRes() - t0 < 120000.0)
+        juce::Thread::sleep (20);
+
+    check (! engine.isScanningPlugins() && known (path).has_value(), "background scan finds it ("
+             + juce::String ((juce::Time::getMillisecondCounterHiRes() - t0) / 1000.0, 1) + " s)");
+
+    log << (ok ? "autoscantest PASSED\n" : "autoscantest FAILED\n");
+    std::cout << (ok ? "autoscantest PASSED" : "autoscantest FAILED") << std::endl;
     txt.replaceWithText (log);
     return ok;
 }
@@ -481,12 +597,12 @@ inline bool runChordTest (TrackerEngine& engine, const juce::File& txt)
         std::vector<Msg> out;
         juce::AudioBuffer<float> audio (2, block);
 
-        for (juce::int64 s = 0; s < (juce::int64) (seconds * sr); s += block)
+        for (juce::int64 s = 0; s < static_cast<juce::int64> (seconds * sr); s += block)
         {
             te::MidiMessageArray midi;
-            const auto t0 = (double) s / sr;
+            const auto t0 = static_cast<double> (s) / sr;
             te::PluginRenderContext rc (&audio, 0, block, &midi, 0.0,
-                                        { tracktion::TimePosition::fromSeconds (t0), tracktion::TimePosition::fromSeconds ((double) (s + block) / sr) },
+                                        { tracktion::TimePosition::fromSeconds (t0), tracktion::TimePosition::fromSeconds (static_cast<double> (s + block) / sr) },
                                         true, false, true, false);
             seq.applyToBuffer (rc);
 
@@ -529,7 +645,7 @@ inline bool runChordTest (TrackerEngine& engine, const juce::File& txt)
     // 1. The chord builder itself
     {
         std::array<int, Chords::maxVoices> out {};
-        const auto text = [&] (int n) { juce::String s; for (int i = 0; i < n; ++i) s << out[(size_t) i] << " "; return s.trim(); };
+        const auto text = [&] (int n) { juce::String s; for (int i = 0; i < n; ++i) s << out[static_cast<size_t> (i)] << " "; return s.trim(); };
 
         check (Fx::isValid ('K') && Fx::isValid ('H') && Fx::usesIndex ('K') && Fx::usesIndex ('H'), "K and H are FX commands using INDEX");
 
@@ -719,7 +835,7 @@ inline bool runChordTest (TrackerEngine& engine, const juce::File& txt)
                 events += play (*s, 10.0).size();
 
         const auto ms = juce::Time::getMillisecondCounterHiRes() - start;
-        log << "  info    8 tracks x 10 s with 5-note chords + retriggers: " << (int) events << " MIDI events, " << juce::String (ms, 1) << " ms to generate\n";
+        log << "  info    8 tracks x 10 s with 5-note chords + retriggers: " << static_cast<int> (events) << " MIDI events, " << juce::String (ms, 1) << " ms to generate\n";
         check (events > 0 && ms < 1000.0, "the sequencer side of 40 voices is negligible (" + juce::String (ms, 1) + " ms for 80 s of music)");
     }
 
@@ -778,7 +894,7 @@ inline bool runRandomTest (TrackerEngine& engine, const juce::File& txt)
 
     for (int i = 0; i < RandomStyles::numStyles(); ++i)
     {
-        const auto& st = RandomStyles::all()[(size_t) i];
+        const auto& st = RandomStyles::all()[static_cast<size_t> (i)];
         const int scale = Scales::indexOf (st.scale);
         editor.randomFillStyle (i);
 
@@ -1107,7 +1223,7 @@ inline bool runMidiExportTest (TrackerEngine& engine, const juce::File& txt)
         for (int i = 0; i < t1->getNumEvents(); ++i)
         {
             auto& m = t1->getEventPointer (i)->message;
-            if (m.isNoteOn())  ons.push_back ({ (int) m.getTimeStamp(), m.getNoteNumber() });
+            if (m.isNoteOn())  ons.push_back ({ static_cast<int> (m.getTimeStamp()), m.getNoteNumber() });
             if (m.isNoteOff()) ++offs;
         }
 
@@ -1226,7 +1342,7 @@ inline bool runFillTest (TrackerEngine& engine, const juce::File& txt)
     auto type = [&] (const juce::String& text)
     {
         for (auto ch : text)
-            peer->handleKeyPress (juce::KeyPress ((int) ch, {}, ch));
+            peer->handleKeyPress (juce::KeyPress (static_cast<int> (ch), {}, ch));
 
         pump (50);
     };
@@ -1320,7 +1436,7 @@ inline bool runFillTest (TrackerEngine& engine, const juce::File& txt)
 inline void runSliceTest (TrackerEngine& engine, const juce::File& dir)
 {
     const double sr = 44100.0;
-    juce::AudioBuffer<float> loop (1, (int) (sr * 2.0));
+    juce::AudioBuffer<float> loop (1, static_cast<int> (sr * 2.0));
     loop.clear();
     juce::Random rng (1);
     std::vector<int> truth;
@@ -1328,16 +1444,16 @@ inline void runSliceTest (TrackerEngine& engine, const juce::File& dir)
     // 8 hits at slightly irregular positions, hit k = 200 * (k + 1) Hz
     for (int k = 0; k < 8; ++k)
     {
-        const int start = (int) (sr * (k * 0.24 + 0.011 * (k % 3)));
+        const int start = static_cast<int> (sr * (k * 0.24 + 0.011 * (k % 3)));
         const double hz = 200.0 * (k + 1);
         truth.push_back (start);
 
-        for (int n = 0; n < (int) (sr * 0.2) && start + n < loop.getNumSamples(); ++n)
+        for (int n = 0; n < static_cast<int> (sr * 0.2) && start + n < loop.getNumSamples(); ++n)
         {
             const double t = n / sr;
             const double env = std::exp (-t * 18.0);
             const double click = n < 200 ? (rng.nextFloat() * 2.0 - 1.0) * (1.0 - n / 200.0) * 0.5 : 0.0;
-            loop.addSample (0, start + n, (float) (0.7 * env * std::sin (juce::MathConstants<double>::twoPi * hz * t) + click));
+            loop.addSample (0, start + n, static_cast<float> (0.7 * env * std::sin (juce::MathConstants<double>::twoPi * hz * t) + click));
         }
     }
 
@@ -1357,7 +1473,7 @@ inline void runSliceTest (TrackerEngine& engine, const juce::File& dir)
     p.clear();
 
     for (int k = 0; k < 8; ++k)
-        p.setStep (0, k * 4, makeStep (60, 0x7f, { Fx::controlChange, (uint8_t) SlicerSamplerPlugin::sliceSelectCC, (uint8_t) (7 - k) }));
+        p.setStep (0, k * 4, makeStep (60, 0x7f, { Fx::controlChange, static_cast<uint8_t> (SlicerSamplerPlugin::sliceSelectCC), static_cast<uint8_t> (7 - k) }));
 
     const auto out = dir.getChildFile ("slicetest_render.wav");
     std::cout << "render: " << (engine.renderToFile (out, 4.0) ? "ok " : "FAILED ") << out.getFullPathName() << std::endl;
@@ -1385,13 +1501,13 @@ inline bool runSliceKeysTest (TrackerEngine& engine, const juce::File& png)
     pe.setSize (1200, 600);
     pe.setEditMode (true);
 
-    const char keys[] = { 'a', 'w', 's', 'k' };
-    const int expected[] = { 0x00, 0x01, 0x02, 0x0c };
+    constexpr std::array<char, 4> keys { 'a', 'w', 's', 'k' };
+    constexpr std::array<int, 4> expected { 0x00, 0x01, 0x02, 0x0c };
     bool ok = true;
 
-    for (int i = 0; i < 4; ++i)
+    for (const char key : keys)
     {
-        pe.keyPressed (juce::KeyPress (keys[i], 0, keys[i]));
+        pe.keyPressed (juce::KeyPress (key, 0, static_cast<juce::juce_wchar> (key)));
         pe.keyStateChanged (false);
     }
 
@@ -1400,7 +1516,7 @@ inline bool runSliceKeysTest (TrackerEngine& engine, const juce::File& png)
         const auto s = engine.getPattern().getStep (0, i);
         const auto* f = s.findFx (Fx::controlChange);
         const bool rowOk = s.note == TrackerEngine::rootNote && f != nullptr
-                            && f->index == SlicerSamplerPlugin::sliceSelectCC && f->value == expected[i];
+                            && f->index == SlicerSamplerPlugin::sliceSelectCC && f->value == expected[static_cast<size_t> (i)];
         std::cout << "row " << i << ": " << NoteNames::toString (s) << "  "
                   << (f != nullptr ? "C" + hex2 (f->index) + " " + hex2 (f->value) : juce::String ("(no fx)"))
                   << (rowOk ? "  ok" : "  FAILED") << std::endl;
@@ -1510,7 +1626,7 @@ inline bool runPluginTest (TrackerEngine& engine, const juce::File& pluginFile, 
 
     if (auto reader = std::unique_ptr<juce::AudioFormatReader> (wav.createReaderFor (outWav.createInputStream().release(), true)))
     {
-        juce::AudioBuffer<float> b ((int) reader->numChannels, (int) reader->lengthInSamples);
+        juce::AudioBuffer<float> b (static_cast<int> (reader->numChannels), static_cast<int> (reader->lengthInSamples));
         reader->read (&b, 0, b.getNumSamples(), 0, true, true);
         peak = b.getMagnitude (0, b.getNumSamples());
     }
@@ -1529,7 +1645,7 @@ inline juce::AudioBuffer<float> readWav (const juce::File& f)
 
     if (auto reader = std::unique_ptr<juce::AudioFormatReader> (wav.createReaderFor (f.createInputStream().release(), true)))
     {
-        b.setSize ((int) reader->numChannels, (int) reader->lengthInSamples);
+        b.setSize (static_cast<int> (reader->numChannels), static_cast<int> (reader->lengthInSamples));
         reader->read (&b, 0, b.getNumSamples(), 0, true, true);
     }
 
@@ -1729,7 +1845,7 @@ inline bool runFxTest (TrackerEngine& engine, const juce::File& instrumentFile, 
         {
             const double d = wet.getSample (c, i) - dry.getSample (c, i);
             diff += d * d;
-            energy += (double) wet.getSample (c, i) * wet.getSample (c, i);
+            energy += static_cast<double> (wet.getSample (c, i)) * wet.getSample (c, i);
         }
 
     const auto rms = [n, numCh] (double sum) { return std::sqrt (sum / std::max (1, n * numCh)); };
@@ -1782,13 +1898,13 @@ inline bool runProjectTest (TrackerEngine& engine, const juce::File& projectFile
     // --- a stereo 48 kHz sample (via a 24-bit WAV, like a real file) on track 2, shared with track 5
     {
         const double sr = 48000.0;
-        juce::AudioBuffer<float> b (2, (int) (sr * 0.5));
+        juce::AudioBuffer<float> b (2, static_cast<int> (sr * 0.5));
 
         for (int i = 0; i < b.getNumSamples(); ++i)
         {
             const double t = i / sr, env = std::exp (-t * 6.0);
-            b.setSample (0, i, (float) (0.6 * env * std::sin (juce::MathConstants<double>::twoPi * 110.0 * t)));
-            b.setSample (1, i, (float) (0.5 * env * std::sin (juce::MathConstants<double>::twoPi * 165.0 * t)));
+            b.setSample (0, i, static_cast<float> (0.6 * env * std::sin (juce::MathConstants<double>::twoPi * 110.0 * t)));
+            b.setSample (1, i, static_cast<float> (0.5 * env * std::sin (juce::MathConstants<double>::twoPi * 165.0 * t)));
         }
 
         const auto wav = projectFile.getSiblingFile (projectFile.getFileNameWithoutExtension() + "_sample.wav");
@@ -2102,7 +2218,7 @@ inline bool runCcMapTest (TrackerEngine& engine, const juce::File& instrumentFil
 
     const auto mappings = engine.getCcMappings (*plugin);
     check (mappings.size() == 2 && mappings[0].cc == 0x50 && mappings[0].paramIndex == mappable[0]
-             && mappings[1].cc == 0x51, "getCcMappings: 2, sorted, A remapped (" + juce::String ((int) mappings.size()) + ")");
+             && mappings[1].cc == 0x51, "getCcMappings: 2, sorted, A remapped (" + juce::String (static_cast<int> (mappings.size())) + ")");
 
     // --- pattern: track 1 sets A to 7F then 20; track 2 sends C 50 00 later (another track: no effect)
     auto& pattern = engine.getPattern();
@@ -2208,12 +2324,12 @@ inline bool runMixerTest (TrackerEngine& engine, const juce::File& png, const ju
                 continue;
 
             for (int s = 0; s < b.getNumSamples(); ++s)
-                sum += (double) b.getSample (c, s) * b.getSample (c, s);
+                sum += static_cast<double> (b.getSample (c, s)) * b.getSample (c, s);
 
             count += b.getNumSamples();
         }
 
-        return count > 0 ? (float) std::sqrt (sum / count) : 0.0f;
+        return count > 0 ? static_cast<float> (std::sqrt (sum / count)) : 0.0f;
     };
 
     check (std::abs (engine.getMasterGainDb() - TrackerEngine::defaultMasterGainDb) < 0.01f,
@@ -2576,11 +2692,11 @@ inline bool runPlayheadTest (TrackerEngine& engine, const juce::File& png)
     };
 
     const double sr = 44100.0;
-    const int len = (int) sr;
+    const int len = static_cast<int> (sr);
     auto sine = std::make_shared<juce::AudioBuffer<float>> (1, len);
 
     for (int i = 0; i < len; ++i)
-        sine->setSample (0, i, 0.5f * (float) std::sin (juce::MathConstants<double>::twoPi * 440.0 * i / sr));
+        sine->setSample (0, i, 0.5f * static_cast<float> (std::sin (juce::MathConstants<double>::twoPi * 440.0 * i / sr)));
 
     engine.setSample (0, sine, sr, "sine");
 
@@ -2609,10 +2725,10 @@ inline bool runPlayheadTest (TrackerEngine& engine, const juce::File& png)
     };
 
     const int c3 = positionAfter (60, 0.3);
-    check (std::abs (c3 - 0.3 * sr) < tolerance, "C-3 after 0.3 s: playhead at " + juce::String (c3) + " (~" + juce::String ((int) (0.3 * sr)) + ")");
+    check (std::abs (c3 - 0.3 * sr) < tolerance, "C-3 after 0.3 s: playhead at " + juce::String (c3) + " (~" + juce::String (static_cast<int> (0.3 * sr)) + ")");
 
     const int c4 = positionAfter (72, 0.3);
-    check (std::abs (c4 - 0.6 * sr) < tolerance, "C-4 (double speed) after 0.3 s: playhead at " + juce::String (c4) + " (~" + juce::String ((int) (0.6 * sr)) + ")");
+    check (std::abs (c4 - 0.6 * sr) < tolerance, "C-4 (double speed) after 0.3 s: playhead at " + juce::String (c4) + " (~" + juce::String (static_cast<int> (0.6 * sr)) + ")");
 
     const int ended = positionAfter (72, 0.7);
     check (ended == -1, "the note has played to the end: no playhead (" + juce::String (ended) + ")");
@@ -2663,11 +2779,11 @@ inline bool runRangeTest (TrackerEngine& engine, const juce::File& png)
     };
 
     const double sr = 44100.0;
-    const int len = (int) sr;
+    const int len = static_cast<int> (sr);
     auto sine = std::make_shared<juce::AudioBuffer<float>> (1, len);
 
     for (int i = 0; i < len; ++i)
-        sine->setSample (0, i, 0.5f * (float) std::sin (juce::MathConstants<double>::twoPi * 440.0 * i / sr));
+        sine->setSample (0, i, 0.5f * static_cast<float> (std::sin (juce::MathConstants<double>::twoPi * 440.0 * i / sr)));
 
     engine.setSample (0, sine, sr, "sine");
     check (engine.getSampleStart (0) == 0 && engine.getSampleEnd (0) == len, "a new sample: start 0, end = length");
@@ -2687,7 +2803,7 @@ inline bool runRangeTest (TrackerEngine& engine, const juce::File& png)
     auto soundingLength = [&] (const juce::String& name, int slice) -> double
     {
         p.clear();
-        p.setStep (0, 0, makeStep (60, 0x7f, { Fx::controlChange, (uint8_t) SlicerSamplerPlugin::sliceSelectCC, (uint8_t) slice }));
+        p.setStep (0, 0, makeStep (60, 0x7f, { Fx::controlChange, static_cast<uint8_t> (SlicerSamplerPlugin::sliceSelectCC), static_cast<uint8_t> (slice) }));
         const auto f = dir.getChildFile (png.getFileNameWithoutExtension() + "_" + name + ".wav");
 
         if (! engine.renderToFile (f, 1.5))
@@ -2703,7 +2819,7 @@ inline bool runRangeTest (TrackerEngine& engine, const juce::File& png)
                 last = s;
             }
 
-        return first < 0 ? 0.0 : (double) (last - first);
+        return first < 0 ? 0.0 : static_cast<double> (last - first);
     };
 
     const double full = soundingLength ("full", 0);
@@ -2713,7 +2829,7 @@ inline bool runRangeTest (TrackerEngine& engine, const juce::File& png)
     const double ranged = soundingLength ("range", 0);
     check (std::abs (ranged / full - 0.25) < 0.02, "start 0.25 s / end 0.5 s: plays a quarter (" + juce::String (ranged / full, 3) + ")");
 
-    engine.setSlices (0, { (int) (len * 0.4), (int) (len * 0.75) });
+    engine.setSlices (0, { static_cast<int> (len * 0.4), static_cast<int> (len * 0.75) });
     const double slice1 = soundingLength ("slice1", 1);
     check (std::abs (slice1 / full - 0.1) < 0.02, "slice 01 (0.4 s) stops at the end point: 0.1 (" + juce::String (slice1 / full, 3) + ")");
     const double slice2 = soundingLength ("slice2", 2);
@@ -2731,10 +2847,10 @@ inline bool runRangeTest (TrackerEngine& engine, const juce::File& png)
     wave.zoomAll();
 
     const auto area = wave.getLocalBounds().reduced (2).withTrimmedTop (18);   // (SliceWaveform::getWaveArea)
-    auto xAt = [&] (double proportion) { return (float) area.getX() + (float) (proportion * area.getWidth()); };
+    auto xAt = [&] (double proportion) { return static_cast<float> (area.getX()) + static_cast<float> (proportion * area.getWidth()); };
     auto mouse = [&wave] (float x, int clicks)
     {
-        const juce::Point<float> pos (x, (float) wave.getHeight() / 2);
+        const juce::Point<float> pos (x, static_cast<float> (wave.getHeight()) / 2);
         const auto now = juce::Time::getCurrentTime();
         return juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), pos, juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier),
                                  0.0f, 0.0f, 0.0f, 0.0f, 0.0f, &wave, &wave, now, pos, now, clicks, false);
@@ -2743,7 +2859,7 @@ inline bool runRangeTest (TrackerEngine& engine, const juce::File& png)
     wave.mouseDown (mouse (xAt (0.5) - 1.0f, 1));
     wave.mouseDrag (mouse (xAt (0.75), 1));
     wave.mouseUp (mouse (xAt (0.75), 1));
-    const double samplesPerPixel = (double) len / area.getWidth();
+    const double samplesPerPixel = static_cast<double> (len) / area.getWidth();
     check (engine.getSampleStart (0) == len / 4 && std::abs (engine.getSampleEnd (0) - len * 0.75) <= 2.0 * samplesPerPixel,
            "drag E to 0.75 s -> end " + juce::String (engine.getSampleEnd (0)) + " (start unchanged)");
     check (engine.getSlices (0).size() == 3, "slices untouched by the range");
@@ -2788,11 +2904,11 @@ inline bool runTuneTest (TrackerEngine& engine, const juce::File& png)
 
     // --- tune: a 1 s sine, C-3 for 0.3 s plays 0.3 s of it; +12 st plays 0.6 s
     {
-        const int len = (int) sr;
+        const int len = static_cast<int> (sr);
         auto sine = std::make_shared<juce::AudioBuffer<float>> (1, len);
 
         for (int i = 0; i < len; ++i)
-            sine->setSample (0, i, 0.5f * (float) std::sin (juce::MathConstants<double>::twoPi * 440.0 * i / sr));
+            sine->setSample (0, i, 0.5f * static_cast<float> (std::sin (juce::MathConstants<double>::twoPi * 440.0 * i / sr)));
 
         engine.setSample (0, sine, sr, "sine");
         auto& p = engine.getPattern();
@@ -2814,11 +2930,11 @@ inline bool runTuneTest (TrackerEngine& engine, const juce::File& png)
         engine.setTuneCents (0, 1200);
         check (engine.getTuneCents (0) == 1200, "tune set to +1200 cents");
         const int up = positionAfter (0.3);
-        check (std::abs (up - 0.6 * sr) < tolerance, "TUNE +12: after 0.3 s the playhead is at " + juce::String (up) + " (~" + juce::String ((int) (0.6 * sr)) + ")");
+        check (std::abs (up - 0.6 * sr) < tolerance, "TUNE +12: after 0.3 s the playhead is at " + juce::String (up) + " (~" + juce::String (static_cast<int> (0.6 * sr)) + ")");
 
         engine.setTuneCents (0, -1200);
         const int down = positionAfter (0.4);
-        check (std::abs (down - 0.2 * sr) < tolerance, "TUNE -12: after 0.4 s the playhead is at " + juce::String (down) + " (~" + juce::String ((int) (0.2 * sr)) + ")");
+        check (std::abs (down - 0.2 * sr) < tolerance, "TUNE -12: after 0.4 s the playhead is at " + juce::String (down) + " (~" + juce::String (static_cast<int> (0.2 * sr)) + ")");
 
         engine.setTuneCents (0, 9999);
         check (engine.getTuneCents (0) == SlicerSamplerPlugin::maxTuneCents, "tune clamped to +2400");
@@ -2838,15 +2954,15 @@ inline bool runTuneTest (TrackerEngine& engine, const juce::File& png)
     {
         for (int i = 0; i < beatLen / 2; ++i)   // kick: 55 Hz sine with a fast decay
         {
-            const float env = std::exp (-(float) i / (float) (sr * 0.06));
-            const float s = 0.9f * env * (float) std::sin (juce::MathConstants<double>::twoPi * 55.0 * i / sr);
+            const float env = std::exp (-static_cast<float> (i) / static_cast<float> (sr * 0.06));
+            const float s = 0.9f * env * static_cast<float> (std::sin (juce::MathConstants<double>::twoPi * 55.0 * i / sr));
             loop->addSample (0, beat * beatLen + i, s);
             loop->addSample (1, beat * beatLen + i, s);
         }
 
         for (int i = 0; i < beatLen / 4; ++i)   // hat: noise burst on the off-beat
         {
-            const float env = std::exp (-(float) i / (float) (sr * 0.01));
+            const float env = std::exp (-static_cast<float> (i) / static_cast<float> (sr * 0.01));
             const float s = 0.3f * env * (rng.nextFloat() * 2.0f - 1.0f);
             loop->addSample (0, beat * beatLen + beatLen / 2 + i, s);
             loop->addSample (1, beat * beatLen + beatLen / 2 + i, s);
@@ -3013,7 +3129,7 @@ private:
             p.clear();
 
             for (int r = 0; r < 32; r += 4)
-                p.setStep (1, r, makeStep (60 + r / 4, 0x40 + r, { Fx::controlChange, 0x4a, (uint8_t) (r * 4) }));
+                p.setStep (1, r, makeStep (60 + r / 4, 0x40 + r, { Fx::controlChange, 0x4a, static_cast<uint8_t> (r * 4) }));
 
             p.setStep (1, 30, makeStep (Step::noteOff, 0));
 
@@ -3199,7 +3315,7 @@ private:
         };
 
         const auto firstOn = std::find_if (received.begin(), received.end(), [] (const Msg& e) { return e.m.isNoteOn(); });
-        check (firstOn != received.end(), "notes came back through the loopback (" + juce::String ((int) received.size()) + " messages)");
+        check (firstOn != received.end(), "notes came back through the loopback (" + juce::String (static_cast<int> (received.size())) + " messages)");
 
         if (firstOn != received.end())
         {
@@ -3229,7 +3345,7 @@ private:
             for (size_t i = 0; i < arp.size(); ++i)
             {
                 arpText << arp[i].m.getNoteNumber() << " ";
-                maxTickError = std::max (maxTickError, std::abs (arp[i].ms - t0 - (double) i * tickMs));
+                maxTickError = std::max (maxTickError, std::abs (arp[i].ms - t0 - static_cast<double> (i) * tickMs));
             }
 
             check (arpText.trim() == "60 64 67 60 64 67", "J 04 07 arpeggio notes: " + arpText.trim());
@@ -3258,7 +3374,7 @@ private:
             check (slideBend != received.end() && slideNote != received.end() && slideBend < slideNote,
                    "the bend arrives before the slid G-3 note-on");
             check (rising && ! slide.empty() && slide.back().m.getPitchWheelValue() == 8192 && std::abs (rowOf (slide.back()) - 6.0) < 0.3,
-                   "slide rises to the centre in 2 rows (" + juce::String ((int) slide.size()) + " bends, last at row "
+                   "slide rises to the centre in 2 rows (" + juce::String (static_cast<int> (slide.size())) + " bends, last at row "
                      + juce::String (slide.empty() ? 0.0 : rowOf (slide.back()), 2) + ")");
 
             // Vibrato: +/- 1 semitone (683 at range 12) for 2 rows, then at rest
@@ -3373,11 +3489,11 @@ private:
             output = juce::MidiOutput::openDevice (outID);
 
             // Note on, note off; vel-0 note on also releases
-            send (juce::MidiMessage::noteOn (1, 60, (juce::uint8) 100));
+            send (juce::MidiMessage::noteOn (1, 60, static_cast<juce::uint8> (100)));
             send (juce::MidiMessage::noteOff (1, 60));
-            send (juce::MidiMessage::noteOn (1, 64, (juce::uint8) 50));
-            send (juce::MidiMessage::noteOn (1, 64, (juce::uint8) 0));
-            send (juce::MidiMessage::noteOn (3, 67, (juce::uint8) 127));   // any channel
+            send (juce::MidiMessage::noteOn (1, 64, static_cast<juce::uint8> (50)));
+            send (juce::MidiMessage::noteOn (1, 64, static_cast<juce::uint8> (0)));
+            send (juce::MidiMessage::noteOn (3, 67, static_cast<juce::uint8> (127)));   // any channel
             send (juce::MidiMessage::noteOff (3, 67));
             stage = 1;
             startTimer (500);
@@ -3385,9 +3501,9 @@ private:
         else if (stage == 1)
         {
             ui->getPatternEditor().setCursorTrack (1);
-            send (juce::MidiMessage::noteOn (1, 62, (juce::uint8) 90));
+            send (juce::MidiMessage::noteOn (1, 62, static_cast<juce::uint8> (90)));
             send (juce::MidiMessage::noteOff (1, 62));
-            send (juce::MidiMessage::noteOn (1, 48, (juce::uint8) 90));    // below C-3: ignored in SK mode
+            send (juce::MidiMessage::noteOn (1, 48, static_cast<juce::uint8> (90)));    // below C-3: ignored in SK mode
             send (juce::MidiMessage::noteOff (1, 48));
             stage = 2;
             startTimer (500);
@@ -3793,17 +3909,17 @@ private:
         if (reader == nullptr)
             return;
 
-        const double secs = (double) reader->lengthInSamples / reader->sampleRate;
+        const double secs = static_cast<double> (reader->lengthInSamples) / reader->sampleRate;
         const double deviceRate = engine.getEngine().getDeviceManager().getSampleRate();
         log.add ("        " + f.getFileName() + ": " + juce::String (secs, 3) + " s, " + juce::String (reader->sampleRate)
-                 + " Hz, " + juce::String ((int) reader->numChannels) + " ch, " + juce::String ((int) reader->bitsPerSample) + " bit, "
+                 + " Hz, " + juce::String (static_cast<int> (reader->numChannels)) + " ch, " + juce::String (static_cast<int> (reader->bitsPerSample)) + " bit, "
                  + juce::String (f.getSize() / 1024) + " KB");
 
         check (reader->numChannels == 2 && reader->bitsPerSample == 24, "stereo 24-bit");
         check (std::abs (reader->sampleRate - deviceRate) < 1.0, "at the device sample rate");
         check (std::abs (secs - expectedSeconds) < 0.35, "length ~" + juce::String (expectedSeconds, 1) + " s");
 
-        const auto played = (int) juce::jmin ((juce::int64) (reader->sampleRate * 1.0), reader->lengthInSamples);
+        const auto played = static_cast<int> (juce::jmin (static_cast<juce::int64> (reader->sampleRate * 1.0), reader->lengthInSamples));
         juce::AudioBuffer<float> buf (2, played);
         reader->read (&buf, 0, played, 0, true, true);
         const float peak = buf.getMagnitude (0, played);

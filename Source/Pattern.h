@@ -98,13 +98,13 @@ struct Step
     */
     uint64_t pack() const noexcept
     {
-        const uint64_t code = isNote() ? (uint64_t) (note + 1) : (isNoteOff() ? 255u : 0u);
-        uint64_t v = code | ((uint64_t) (velocity & 0x7f) << 8);
+        const uint64_t code = isNote() ? static_cast<uint64_t> (note + 1) : (isNoteOff() ? 255u : 0u);
+        uint64_t v = code | (static_cast<uint64_t> (velocity & 0x7f) << 8);
 
         for (int i = 0; i < numFx; ++i)
         {
-            const auto& f = fx[(size_t) i];
-            const uint64_t slot = (uint64_t) f.command | ((uint64_t) (f.index & 0x7f) << 8) | ((uint64_t) (f.value & 0x7f) << 16);
+            const auto& f = fx[static_cast<size_t> (i)];
+            const uint64_t slot = static_cast<uint64_t> (f.command) | (static_cast<uint64_t> (f.index & 0x7f) << 8) | (static_cast<uint64_t> (f.value & 0x7f) << 16);
             v |= slot << (16 + 24 * i);
         }
 
@@ -114,17 +114,17 @@ struct Step
     static Step unpack (uint64_t v) noexcept
     {
         Step s;
-        const auto code = (unsigned) (v & 0xffu);
-        s.note = code == 0 ? empty : (code == 255 ? noteOff : (int) code - 1);
-        s.velocity = (uint8_t) ((v >> 8) & 0x7f);
+        const auto code = static_cast<unsigned> (v & 0xffu);
+        s.note = code == 0 ? empty : (code == 255 ? noteOff : static_cast<int> (code) - 1);
+        s.velocity = static_cast<uint8_t> ((v >> 8) & 0x7f);
 
         for (int i = 0; i < numFx; ++i)
         {
             const auto slot = v >> (16 + 24 * i);
-            auto& f = s.fx[(size_t) i];
-            f.command = (uint8_t) (slot & 0xff);
-            f.index   = (uint8_t) ((slot >> 8) & 0x7f);
-            f.value   = (uint8_t) ((slot >> 16) & 0x7f);
+            auto& f = s.fx[static_cast<size_t> (i)];
+            f.command = static_cast<uint8_t> (slot & 0xff);
+            f.index   = static_cast<uint8_t> ((slot >> 8) & 0x7f);
+            f.value   = static_cast<uint8_t> ((slot >> 16) & 0x7f);
         }
 
         return s;
@@ -170,7 +170,7 @@ public:
         if (! juce::isPositiveAndBelow (track, numTracks) || ! juce::isPositiveAndBelow (row, maxLength))
             return {};
 
-        return Step::unpack (steps[(size_t) track][(size_t) row].load (std::memory_order_acquire));
+        return Step::unpack (steps[static_cast<size_t> (track)][static_cast<size_t> (row)].load (std::memory_order_acquire));
     }
 
     void setStep (int track, int row, const Step& s)
@@ -178,7 +178,7 @@ public:
         if (! juce::isPositiveAndBelow (track, numTracks) || ! juce::isPositiveAndBelow (row, maxLength))
             return;
 
-        steps[(size_t) track][(size_t) row].store (s.pack(), std::memory_order_release);
+        steps[static_cast<size_t> (track)][static_cast<size_t> (row)].store (s.pack(), std::memory_order_release);
         sendChangeMessage();
     }
 
@@ -203,7 +203,7 @@ public:
 
         for (auto& track : steps)
             for (int r = len; r < newLength; ++r)
-                track[(size_t) r].store (track[(size_t) (r - len)].load (std::memory_order_acquire), std::memory_order_release);
+                track[static_cast<size_t> (r)].store (track[static_cast<size_t> (r - len)].load (std::memory_order_acquire), std::memory_order_release);
 
         length.store (newLength, std::memory_order_release);
         sendChangeMessage();
@@ -238,7 +238,7 @@ public:
             juce::StringArray cells;
 
             for (int t = 0; t < numTracks; ++t)
-                cells.add (juce::String::toHexString ((juce::int64) getStep (t, r).pack()).paddedLeft ('0', 16));
+                cells.add (juce::String::toHexString (static_cast<juce::int64> (getStep (t, r).pack())).paddedLeft ('0', 16));
 
             text << cells.joinIntoString (" ") << "\n";
         }
@@ -274,7 +274,7 @@ public:
 
             for (int t = 0; t < cells.size() && t < numTracks; ++t)
                 if (cells[t].containsOnly ("0123456789abcdefABCDEF"))
-                    steps[(size_t) t][(size_t) r].store (Step::unpack ((uint64_t) cells[t].getHexValue64()).pack(),
+                    steps[static_cast<size_t> (t)][static_cast<size_t> (r)].store (Step::unpack (static_cast<uint64_t> (cells[t].getHexValue64())).pack(),
                                                          std::memory_order_release);
         }
 
@@ -298,7 +298,7 @@ public:
     {
         Snapshot s;
         s.length = getLength();
-        s.steps.reserve ((size_t) (numTracks * maxLength));
+        s.steps.reserve (static_cast<size_t> (numTracks * maxLength));
 
         for (auto& track : steps)
             for (auto& step : track)
@@ -309,7 +309,7 @@ public:
 
     void restore (const Snapshot& s)
     {
-        if (s.steps.size() != (size_t) (numTracks * maxLength))
+        if (s.steps.size() != static_cast<size_t> (numTracks * maxLength))
             return;
 
         size_t i = 0;
@@ -360,7 +360,7 @@ public:
     static juce::String getName (int index)
     {
         index = clampIndex (index);
-        return juce::String::charToString ((juce::juce_wchar) ('A' + index / patternsPerBank))
+        return juce::String::charToString (static_cast<juce::juce_wchar> ('A' + index / patternsPerBank))
                  + juce::String (index % patternsPerBank + 1).paddedLeft ('0', 2);
     }
 
@@ -379,12 +379,12 @@ public:
         for (;;)
         {
             if ((current >> 8) == rowKey)
-                return (int) (current & 0xff);
+                return static_cast<int> (current & 0xff);
 
-            const auto decided = (rowKey << 8) | (int64_t) getRequested();
+            const auto decided = (rowKey << 8) | static_cast<int64_t> (getRequested());
 
             if (latched.compare_exchange_weak (current, decided, std::memory_order_acq_rel))
-                return (int) (decided & 0xff);
+                return static_cast<int> (decided & 0xff);
         }
     }
 
@@ -408,9 +408,9 @@ namespace NoteNames
         if (s.isNoteOff())  return "===";
         if (! s.isNote())   return "---";
 
-        static const char* names[] = { "C-", "C#", "D-", "D#", "E-", "F-", "F#", "G-", "G#", "A-", "A#", "B-" };
+        static constexpr std::array<const char*, 12> names { "C-", "C#", "D-", "D#", "E-", "F-", "F#", "G-", "G#", "A-", "A#", "B-" };
         const int octave = s.note / 12 - 2;
-        return juce::String (names[s.note % 12]) + (octave < 0 ? juce::String ("-") : juce::String (octave));
+        return juce::String (names[static_cast<size_t> (s.note % 12)]) + (octave < 0 ? juce::String ("-") : juce::String (octave));
     }
 }
 

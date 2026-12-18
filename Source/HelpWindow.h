@@ -34,6 +34,7 @@ inline std::vector<HelpPage> getHelpPages()
         "  Title bar          transport, BPM and the pattern banks (BANK A-H, PATT 1-16)\n"
         "  Buttons            TRACK, LOAD SAMPLE, INSTR, FX, SLICE, MIXER, AUDIO/MIDI, HELP\n"
         "  Track headers      track name and mode, M / S (mute / solo), live scope\n"
+        "                     (click it: instrument window / SLICE screen)\n"
         "  Pattern            one column group per track:  NOTE  VELOCITY  CMD INDEX VALUE\n"
         "                     the playing row is green, the edit line is in the middle\n"
         "\n"
@@ -346,8 +347,7 @@ inline std::vector<HelpPage> getHelpPages()
         "                     vibrato (V) commands assume; saved with the project\n"
         "\n"
         "MUTE / SOLO\n"
-        "  M / S              in the track header (or the track menu); clicking a\n"
-        "                     track's scope also mutes it\n"
+        "  M / S              in the track header (or the track menu)\n"
         "  Solo               while any track is soloed only soloed tracks play\n"
         "  Cmd/Alt-click S    solo this track only (again = clear)\n"
         "\n"
@@ -609,9 +609,9 @@ public:
     HelpContent()
         : pages (getHelpPages()), scrollPositions (pages.size(), 0)
     {
-        for (int i = 0; i < (int) pages.size(); ++i)
+        for (int i = 0; i < static_cast<int> (pages.size()); ++i)
         {
-            auto* b = tabs.add (new juce::TextButton (pages[(size_t) i].tab));
+            auto* b = tabs.add (new juce::TextButton (pages[static_cast<size_t> (i)].tab));
             b->setRadioGroupId (1);
             b->setWantsKeyboardFocus (false);   // keys stay with the window
             b->onClick = [this, i] { showPage (i); };
@@ -627,9 +627,9 @@ public:
         setSize (HelpText::defaultWidth + viewport.getScrollBarThickness(), 680);
     }
 
-    int getNumPages() const noexcept            { return (int) pages.size(); }
+    int getNumPages() const noexcept            { return static_cast<int> (pages.size()); }
     int getCurrentPage() const noexcept         { return current; }
-    const juce::String& getPageName (int i) const   { return pages[(size_t) i].tab; }
+    const juce::String& getPageName (int i) const   { return pages[static_cast<size_t> (i)].tab; }
 
     /** Tab strip + the whole current page (for the headless snapshot). */
     int getFullHeight() const                   { return getTabBarHeight() + text.getHeight(); }
@@ -642,15 +642,15 @@ public:
         index = juce::jlimit (0, getNumPages() - 1, index);
 
         if (current >= 0)
-            scrollPositions[(size_t) current] = viewport.getViewPositionY();
+            scrollPositions[static_cast<size_t> (current)] = viewport.getViewPositionY();
 
         current = index;
-        text.setText (pages[(size_t) index].text, index == 0);
+        text.setText (pages[static_cast<size_t> (index)].text, index == 0);
 
         for (int i = 0; i < tabs.size(); ++i)
             tabs[i]->setToggleState (i == index, juce::dontSendNotification);
 
-        viewport.setViewPosition (0, scrollPositions[(size_t) index]);
+        viewport.setViewPosition (0, scrollPositions[static_cast<size_t> (index)]);
     }
 
     /** Tab switching and scrolling; returns false for keys it doesn't use. */

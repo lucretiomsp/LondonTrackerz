@@ -24,7 +24,7 @@ inline int parsePatternName (juce::String s)
 {
     s = s.trim().toUpperCase();
 
-    if (s.length() < 2 || s[0] < 'A' || s[0] >= (juce::juce_wchar) ('A' + PatternBank::numBanks))
+    if (s.length() < 2 || s[0] < 'A' || s[0] >= static_cast<juce::juce_wchar> ('A' + PatternBank::numBanks))
         return -1;
 
     const auto digits = s.substring (1);
@@ -34,7 +34,7 @@ inline int parsePatternName (juce::String s)
 
     const int n = digits.getIntValue();
     return juce::isPositiveAndBelow (n - 1, PatternBank::patternsPerBank)
-             ? (int) (s[0] - 'A') * PatternBank::patternsPerBank + n - 1 : -1;
+             ? static_cast<int> (s[0] - 'A') * PatternBank::patternsPerBank + n - 1 : -1;
 }
 
 /** "A01 A02x2, B01-B04": names separated by spaces or commas; "NAMExN" repeats a pattern N times,
@@ -95,12 +95,12 @@ namespace detail
         for (int row = 0; row < pat.getLength(); ++row)
         {
             const auto step = pat.getStep (track, row);
-            const juce::int64 rowTick = start + (juce::int64) row * ticksPerRow;
+            const juce::int64 rowTick = start + static_cast<juce::int64> (row) * ticksPerRow;
             juce::int64 pos = rowTick;
 
             // Ixxyy / Yvv: the row is skipped whole
             if (auto* c = step.findFx (Fx::loopCondition); c != nullptr && c->value > 0)
-                if (patternPass % c->value != juce::jlimit (1, (int) c->value, (int) c->index) - 1)
+                if (patternPass % c->value != juce::jlimit (1, static_cast<int> (c->value), static_cast<int> (c->index)) - 1)
                     continue;
 
             if (auto* p = step.findFx (Fx::probability))
@@ -108,7 +108,7 @@ namespace detail
                     continue;
 
             if (auto* d = step.findFx (Fx::noteDelay))
-                pos += juce::jmin ((int) d->value, Fx::ticksPerRow - 1) * tickLen;
+                pos += juce::jmin (static_cast<int> (d->value), Fx::ticksPerRow - 1) * tickLen;
 
             std::array<int, Chords::maxVoices> chord {};
             const int chordSize = step.isNote() ? Chords::build (step, step.note, chordVoices, chord) : 1;
@@ -128,7 +128,7 @@ namespace detail
                 evs.push_back ({ pos, Kind::noteOn, rowNote, step.velocity, 0 });
 
                 for (int k = 1; k < chordSize; ++k)
-                    evs.push_back ({ pos, Kind::chordNote, chord[(size_t) k], step.velocity, 0 });
+                    evs.push_back ({ pos, Kind::chordNote, chord[static_cast<size_t> (k)], step.velocity, 0 });
 
                 lastNote = step.note;
             }
@@ -159,20 +159,20 @@ namespace detail
                         if (f.index == rollCC && f.value > 0)
                         {
                             // vv hits per beat starting with the row's note
-                            const double interval = (double) ticksPerRow * rowsPerBeat / f.value;
+                            const double interval = static_cast<double> (ticksPerRow) * rowsPerBeat / f.value;
 
                             for (int k = 1; k < TrackerSequencerPlugin::maxRollHits && k * interval < ticksPerRow - 0.5; ++k)
-                                evs.push_back ({ pos + (juce::int64) std::llround (k * interval), Kind::noteOn, hitNote, retrigVel, 0 });
+                                evs.push_back ({ pos + static_cast<juce::int64> (std::llround (k * interval)), Kind::noteOn, hitNote, retrigVel, 0 });
                         }
                         break;
 
                     case Fx::arpeggio:
                         if (lastNote >= 0 && (f.index > 0 || f.value > 0))
                         {
-                            const int offsets[] = { 0, f.index, f.value };
+                            const std::array<int, 3> offsets { 0, f.index, f.value };
 
                             for (int t = 0; t < Fx::ticksPerRow; ++t)
-                                if (const int n = lastNote + offsets[t % 3]; n <= 127)
+                                if (const int n = lastNote + offsets[static_cast<size_t> (t % 3)]; n <= 127)
                                     evs.push_back ({ pos + t * tickLen, Kind::arpNote, n, retrigVel, 0 });
                         }
                         break;
@@ -193,7 +193,7 @@ namespace detail
         int active = -1, activeVel = 100;
         std::vector<int> extras;   // the other notes of a chord sounding with `active`
 
-        auto add = [&] (juce::MidiMessage m, juce::int64 t) { m.setTimeStamp ((double) t); seq.addEvent (m); };
+        auto add = [&] (juce::MidiMessage m, juce::int64 t) { m.setTimeStamp (static_cast<double> (t)); seq.addEvent (m); };
         auto release = [&] (juce::int64 t)
         {
             for (auto n : extras)
@@ -211,7 +211,7 @@ namespace detail
             release (t);
             activeVel = juce::jlimit (1, 127, vel);
             active = note;
-            add (juce::MidiMessage::noteOn (midiChannel, note, (juce::uint8) activeVel), t);
+            add (juce::MidiMessage::noteOn (midiChannel, note, static_cast<juce::uint8> (activeVel)), t);
         };
 
         for (auto& e : evs)
@@ -229,7 +229,7 @@ namespace detail
 
                         for (auto n : keep)
                         {
-                            add (juce::MidiMessage::noteOn (midiChannel, n, (juce::uint8) activeVel), e.tick);
+                            add (juce::MidiMessage::noteOn (midiChannel, n, static_cast<juce::uint8> (activeVel)), e.tick);
                             extras.push_back (n);
                         }
                     }
@@ -240,7 +240,7 @@ namespace detail
                 case Kind::chordNote:
                     if (active >= 0 && e.note != active && std::find (extras.begin(), extras.end(), e.note) == extras.end())
                     {
-                        add (juce::MidiMessage::noteOn (midiChannel, e.note, (juce::uint8) activeVel), e.tick);
+                        add (juce::MidiMessage::noteOn (midiChannel, e.note, static_cast<juce::uint8> (activeVel)), e.tick);
                         extras.push_back (e.note);
                     }
 
@@ -290,7 +290,7 @@ inline juce::String write (TrackerEngine& engine, const std::vector<int>& sequen
         auto name = juce::MidiMessage::textMetaEvent (3, "Soft Computing Tracker");
         name.setTimeStamp (0);
         conductor.addEvent (name);
-        auto tempo = juce::MidiMessage::tempoMetaEvent ((int) std::llround (60.0e6 / engine.getBpm()));
+        auto tempo = juce::MidiMessage::tempoMetaEvent (static_cast<int> (std::llround (60.0e6 / engine.getBpm())));
         tempo.setTimeStamp (0);
         conductor.addEvent (tempo);
         auto sig = juce::MidiMessage::timeSignatureMetaEvent (4, 4);
@@ -312,7 +312,7 @@ inline juce::String write (TrackerEngine& engine, const std::vector<int>& sequen
             passes = p == previous ? passes + 1 : 0;   // the I command counts consecutive passes of a pattern
             previous = p;
             detail::schedulePattern (evs, engine.getPattern (p), track, start, engine.getRollCC (track), engine.getChordVoices (track), passes, lastNote, random);
-            start += (juce::int64) engine.getPattern (p).getLength() * ticksPerRow;
+            start += static_cast<juce::int64> (engine.getPattern (p).getLength()) * ticksPerRow;
         }
 
         auto seq = detail::render (evs, track + 1, endTick);

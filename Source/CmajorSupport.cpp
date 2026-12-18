@@ -99,7 +99,7 @@ juce::String readWebResource (const juce::String& path, const juce::File& patchM
             manifest.initialiseWithFile (patchManifest.getFullPathName().toStdString());
 
         if (auto content = ::cmaj::readJavascriptResource (path.toStdString(), patchManifest.existsAsFile() ? &manifest : nullptr))
-            return juce::String::fromUTF8 (content->data(), (int) content->size());
+            return juce::String::fromUTF8 (content->data(), static_cast<int> (content->size()));
     }
     catch (...) {}
 
@@ -130,7 +130,7 @@ juce::File getRuntimeFile()     { return loadedRuntime; }
 
 bool waitUntilPlayable (te::Plugin& p, int timeoutMs)
 {
-    const auto end = juce::Time::getMillisecondCounter() + (juce::uint32) timeoutMs;
+    const auto end = juce::Time::getMillisecondCounter() + static_cast<juce::uint32> (timeoutMs);
 
     while (! isPlayable (p))
     {

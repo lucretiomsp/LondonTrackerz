@@ -1,6 +1,7 @@
 #pragma once
 
 #include <JuceHeader.h>
+#include <array>
 #include <vector>
 
 namespace lt
@@ -27,7 +28,7 @@ struct RandomStyle
     int low, high;                 // MIDI note range
     const char* scale;             // used when no SCALE is selected ("Chromatic" = anything)
     Mode mode;
-    float onset[16];               // chance of a note per 16th of the bar
+    std::array<float, 16> onset;   // chance of a note per 16th of the bar
     float noteOff;                 // chance that a note is cut on the following empty row (staccato)
     float rootBias;                // chance the note is the scale root instead of a free pick
     float octaveJump;              // chance the note jumps an octave up/down
@@ -45,16 +46,16 @@ struct RandomStyles
         //                                               low high scale                 mode        onset on each 16th of the bar                                        off  root oct  acc  vel  acc  walk
         static const std::vector<RandomStyle> styles
         {
-            { "Chiptune",  60, 84, "Major Pentatonic", M::walk,   { .9,.9,.9,.9, .9,.9,.9,.9, .9,.9,.9,.9, .9,.9,.9,.9 },        0.f, .10f, .25f, .20f, 100, 127, 2 },
-            { "Electro",   36, 60, "Minor Pentatonic", M::motif,  { 1,0,0,.6, 0,0,.7,0, .9,0,0,.5, 0,.6,0,.4 },                  .6f, .35f, .10f, .30f,  95, 127, 0 },
-            { "House",     36, 60, "Dorian",           M::motif,  { 0,0,.9,0, 0,0,.9,0, 0,0,.9,0, 0,.3f,.9,0 },                  .5f, .30f, .15f, .30f,  95, 120, 0 },
-            { "DnB",       28, 52, "Minor Pentatonic", M::random, { .9,0,.2f,0, 0,.1f,.6f,0, .1f,0,.8f,0, 0,.2f,.4f,0 },         .5f, .50f, .10f, .25f, 100, 127, 0 },
-            { "Dubstep",   24, 48, "Phrygian",         M::random, { .9,0,0,0, 0,0,0,.3f, .6f,0,0,0, 0,0,.3f,0 },                 0.f, .60f, .15f, .30f, 105, 127, 0 },
-            { "Breakbeat", 36, 60, "Minor Pentatonic", M::random, { .9,0,.3f,0, 0,.5f,0,.6f, 0,.5f,.4f,0, .3f,0,.6f,.3f },       .3f, .35f, .10f, .25f, 100, 127, 0 },
+            { "Chiptune",  60, 84, "Major Pentatonic", M::walk,   { .9f,.9f,.9f,.9f, .9f,.9f,.9f,.9f, .9f,.9f,.9f,.9f, .9f,.9f,.9f,.9f },        0.f, .10f, .25f, .20f, 100, 127, 2 },
+            { "Electro",   36, 60, "Minor Pentatonic", M::motif,  { 1,0,0,.6f, 0,0,.7f,0, .9f,0,0,.5f, 0,.6f,0,.4f },                  .6f, .35f, .10f, .30f,  95, 127, 0 },
+            { "House",     36, 60, "Dorian",           M::motif,  { 0,0,.9f,0, 0,0,.9f,0, 0,0,.9f,0, 0,.3f,.9f,0 },                  .5f, .30f, .15f, .30f,  95, 120, 0 },
+            { "DnB",       28, 52, "Minor Pentatonic", M::random, { .9f,0,.2f,0, 0,.1f,.6f,0, .1f,0,.8f,0, 0,.2f,.4f,0 },         .5f, .50f, .10f, .25f, 100, 127, 0 },
+            { "Dubstep",   24, 48, "Phrygian",         M::random, { .9f,0,0,0, 0,0,0,.3f, .6f,0,0,0, 0,0,.3f,0 },                 0.f, .60f, .15f, .30f, 105, 127, 0 },
+            { "Breakbeat", 36, 60, "Minor Pentatonic", M::random, { .9f,0,.3f,0, 0,.5f,0,.6f, 0,.5f,.4f,0, .3f,0,.6f,.3f },       .3f, .35f, .10f, .25f, 100, 127, 0 },
             { "Arp",       48, 84, "Aeolian (Minor)",  M::arp,    { 1,1,1,1, 1,1,1,1, 1,1,1,1, 1,1,1,1 },                        0.f, 0.f,  0.f,  .15f,  95, 120, 1 },
-            { "Chaos",     24, 96, "Chromatic",        M::random, { .5,.5,.5,.5, .5,.5,.5,.5, .5,.5,.5,.5, .5,.5,.5,.5 },        .3f, .05f, .30f, .50f,   0, 127, 0 },
+            { "Chaos",     24, 96, "Chromatic",        M::random, { .5f,.5f,.5f,.5f, .5f,.5f,.5f,.5f, .5f,.5f,.5f,.5f, .5f,.5f,.5f,.5f },        .3f, .05f, .30f, .50f,   0, 127, 0 },
             { "Techno",    36, 60, "Minor Pentatonic", M::motif,  { .95f,.4f,.9f,.4f, .95f,.4f,.9f,.4f, .95f,.4f,.9f,.4f, .95f,.4f,.9f,.5f }, .2f, .50f, .15f, .25f, 100, 127, 0 },
-            { "Acid",      36, 60, "Phrygian",         M::motif,  { .9,.7,.8,.7, .9,.7,.8,.7, .9,.7,.8,.7, .9,.7,.8,.7 },        .15f, .30f, .30f, .35f,  95, 127, 0 },
+            { "Acid",      36, 60, "Phrygian",         M::motif,  { .9f,.7f,.8f,.7f, .9f,.7f,.8f,.7f, .9f,.7f,.8f,.7f, .9f,.7f,.8f,.7f },        .15f, .30f, .30f, .35f,  95, 127, 0 },
             { "Trance",    48, 84, "Aeolian (Minor)",  M::walk,   { 1,1,1,1, 1,1,1,1, 1,1,1,1, 1,1,1,1 },                        0.f, .20f, .10f, .20f,  95, 120, 1 },
             { "Ambient",   36, 84, "Lydian",           M::random, { .8f,0,0,0, .3f,0,0,0, .4f,0,0,0, .2f,0,0,0 },                 0.f, .25f, .20f, 0.f,   75,  75, 0 },
         };
@@ -62,7 +63,7 @@ struct RandomStyles
         return styles;
     }
 
-    static int numStyles()    { return (int) all().size(); }
+    static int numStyles()    { return static_cast<int> (all().size()); }
 };
 
 } // namespace lt

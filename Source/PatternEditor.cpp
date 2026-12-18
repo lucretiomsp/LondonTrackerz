@@ -160,7 +160,7 @@ void PatternEditor::performUndoable (const std::function<void()>& edit, int patt
 
     undoStack.push_back (std::move (before));
 
-    while ((int) undoStack.size() > maxUndoLevels)
+    while (static_cast<int> (undoStack.size()) > maxUndoLevels)
         undoStack.pop_front();
 }
 
@@ -177,7 +177,7 @@ PatternEditor::UndoState PatternEditor::applyState (const UndoState& state)
     stopAudition();
     clearSelection();
     cursorRow = juce::jlimit (0, target.getLength() - 1, state.cursorRow);
-    cursorColumn = juce::jlimit (0, (int) getColumns().size() - 1, state.cursorColumn);
+    cursorColumn = juce::jlimit (0, static_cast<int> (getColumns().size()) - 1, state.cursorColumn);
     setCursorTrack (state.cursorTrack);
     repaint();
 
@@ -291,7 +291,7 @@ void PatternEditor::resized()
     {
         charWidth = juce::GlyphArrangement::getStringWidth (trackerFont (fontHeight), "0");
         rowNumberWidth = juce::roundToInt (charWidth * 5.0f);
-        trackWidth = juce::roundToInt (charWidth * ((float) cellTextChars + 2.0f * cellPadChars));
+        trackWidth = juce::roundToInt (charWidth * (static_cast<float> (cellTextChars) + 2.0f * cellPadChars));
 
         if (fontHeight <= minFontHeight || rowNumberWidth + trackWidth * numTracks <= getWidth())
             break;
@@ -304,7 +304,7 @@ void PatternEditor::resized()
     // Scopes: near-square, in the black band between the grey strip and the rows - but never
     // more than a quarter of the editor, so short windows still show plenty of rows
     scopeHeight = juce::jlimit (30, juce::jmax (30, (getHeight() - controlsHeight) / 4),
-                                juce::roundToInt ((float) trackWidth * 0.62f));
+                                juce::roundToInt (static_cast<float> (trackWidth) * 0.62f));
     headerHeight = controlsHeight + scopeHeight + scopeBandPad * 2;
 
     // Centre the table when every track fits, otherwise start at the left
@@ -431,7 +431,7 @@ int PatternEditor::getFirstVisibleRow (int centreRow) const
 
 int PatternEditor::rowAtY (int y, int centreRow) const
 {
-    const int offset = (int) std::floor ((y - headerHeight) / (double) rowHeight);
+    const int offset = static_cast<int> (std::floor ((y - headerHeight) / static_cast<double> (rowHeight)));
     return getFirstVisibleRow (centreRow) + offset;
 }
 
@@ -453,7 +453,7 @@ void PatternEditor::drawCell (juce::Graphics& g, const Step& step, int track, in
     auto text = [&] (const juce::String& s, float pos, juce::Colour c)
     {
         g.setColour (dim ? c.withMultipliedAlpha (0.35f) : c);
-        g.drawText (s, charX (track, pos), y, juce::roundToInt (charWidth * ((float) s.length() + 0.5f)), rowHeight,
+        g.drawText (s, charX (track, pos), y, juce::roundToInt (charWidth * (static_cast<float> (s.length()) + 0.5f)), rowHeight,
                     juce::Justification::centredLeft, false);
     };
 
@@ -465,8 +465,8 @@ void PatternEditor::drawCell (juce::Graphics& g, const Step& step, int track, in
 
     for (int i = 0; i < Step::numFx; ++i)
     {
-        const auto& f = step.fx[(size_t) i];
-        const float base = 7.0f + 7.0f * (float) i;
+        const auto& f = step.fx[static_cast<size_t> (i)];
+        const float base = 7.0f + 7.0f * static_cast<float> (i);
 
         if (f.isEmpty())
         {
@@ -475,7 +475,7 @@ void PatternEditor::drawCell (juce::Graphics& g, const Step& step, int track, in
             continue;
         }
 
-        text (juce::String::charToString ((juce::juce_wchar) f.command), base, Palette::fxCommand);
+        text (juce::String::charToString (static_cast<juce::juce_wchar> (f.command)), base, Palette::fxCommand);
         text (Fx::usesIndex (f.command) ? hex2 (f.index) : juce::String ("--"), base + 1.0f,
               Fx::usesIndex (f.command) ? Palette::fxIndex : Palette::emptyText);
         text (hex2 (f.value), base + 4.0f, Palette::fxValue);
@@ -491,14 +491,14 @@ void PatternEditor::updateScopes()
 
     for (int t = firstVisibleTrack; t < lastTrack; ++t)
     {
-        auto& d = scopeData[(size_t) t];
+        auto& d = scopeData[static_cast<size_t> (t)];
         bool silent = true;
 
         // A tap that stopped moving (device stopped) or is off (MIDI OUT) reads as silence,
         // so a frozen waveform never hangs around
         auto* tap = engine.getScopeTap (t);
         const int writePos = tap != nullptr ? tap->getWritePosition() : 0;
-        const bool moving = std::exchange (scopeWritePos[(size_t) t], writePos) != writePos;
+        const bool moving = std::exchange (scopeWritePos[static_cast<size_t> (t)], writePos) != writePos;
 
         if (tap != nullptr && tap->isEnabled() && moving)
         {
@@ -512,7 +512,7 @@ void PatternEditor::updateScopes()
             d.fill (0.0f);
 
         // Flat and still flat: nothing to redraw (the grain only crawls while there's sound)
-        const bool wasSilent = std::exchange (scopeSilent[(size_t) t], silent);
+        const bool wasSilent = std::exchange (scopeSilent[static_cast<size_t> (t)], silent);
 
         if (! (silent && wasSilent))
             repaint (getScopeArea (t));
@@ -542,26 +542,26 @@ void PatternEditor::drawScope (juce::Graphics& g, int track) const
     const int y0 = inner.getY() + (inner.getHeight() - rows * px) / 2;
     const int mid = rows / 2;
     const bool muted = ! engine.isAudible (track);   // muted, or silenced by another track's solo
-    const auto& d = scopeData[(size_t) track];
+    const auto& d = scopeData[static_cast<size_t> (track)];
 
     juce::RectangleList<int> grain, trace, clipped;
 
     // Grain: sparse noise that crawls a little every frame (cheap LCG)
-    uint32_t seed = (scopeFrame * 2654435761u) ^ ((uint32_t) (track + 1) * 40503u);
+    uint32_t seed = (scopeFrame * 2654435761u) ^ (static_cast<uint32_t> (track + 1) * 40503u);
 
     for (int i = 0, n = cols * rows / 40; i < n; ++i)
     {
         seed = seed * 1664525u + 1013904223u;
-        grain.addWithoutMerging ({ x0 + (int) ((seed >> 8) % (uint32_t) cols) * px,
-                                   y0 + (int) ((seed >> 20) % (uint32_t) rows) * px, px, px - 1 });
+        grain.addWithoutMerging ({ x0 + static_cast<int> ((seed >> 8) % static_cast<uint32_t> (cols)) * px,
+                                   y0 + static_cast<int> ((seed >> 20) % static_cast<uint32_t> (rows)) * px, px, px - 1 });
     }
 
     // Trace: nearest sample per column (no interpolation, no smoothing), snapped to the
     // pixel grid - single dots, like PT's scopes. Overdriven dots go red at the edges.
     for (int c = 0; c < cols; ++c)
     {
-        const float s = d[(size_t) (c * scopeSamples / cols)] * 1.5f;
-        const int y = juce::jlimit (0, rows - 1, mid - (int) std::floor (s * (float) mid));
+        const float s = d[static_cast<size_t> (c * scopeSamples / cols)] * 1.5f;
+        const int y = juce::jlimit (0, rows - 1, mid - static_cast<int> (std::floor (s * static_cast<float> (mid))));
         const juce::Rectangle<int> dot { x0 + c * px, y0 + y * px, px, px - 1 };
 
         if (std::abs (s) >= 1.0f)  clipped.addWithoutMerging (dot);
@@ -717,7 +717,7 @@ void PatternEditor::paint (juce::Graphics& g)
     std::array<bool, numTracks> muted {};
 
     for (int t = 0; t < numTracks; ++t)
-        muted[(size_t) t] = ! engine.isAudible (t);   // muted, or silenced by another track's solo
+        muted[static_cast<size_t> (t)] = ! engine.isAudible (t);   // muted, or silenced by another track's solo
 
     g.saveState();
     g.reduceClipRegion (body);
@@ -778,15 +778,15 @@ void PatternEditor::paint (juce::Graphics& g)
         // Cursor
         if (row == cursorRow && hasKeyboardFocus (true) && cursorTrack >= firstVisibleTrack && cursorTrack < lastTrack)
         {
-            const auto& c = columns[(size_t) cursorColumn];
-            const int cx = charX (cursorTrack, (float) c.charPos);
-            const int cw = juce::roundToInt (charWidth * (float) c.width);
+            const auto& c = columns[static_cast<size_t> (cursorColumn)];
+            const int cx = charX (cursorTrack, static_cast<float> (c.charPos));
+            const int cw = juce::roundToInt (charWidth * static_cast<float> (c.width));
             g.setColour (Palette::cursor.withAlpha (0.55f));
             g.fillRect (cx - 1, y + 1, cw + 2, rowHeight - 2);
         }
 
         for (int t = firstVisibleTrack; t < lastTrack; ++t)
-            drawCell (g, pattern->getStep (t, row), t, y, muted[(size_t) t]);
+            drawCell (g, pattern->getStep (t, row), t, y, muted[static_cast<size_t> (t)]);
     }
 
     // Column separators
@@ -810,7 +810,7 @@ void PatternEditor::moveCursor (int delta)
 void PatternEditor::moveColumn (int delta)
 {
     // Left/right walk through every column of every track
-    const int numColumns = (int) getColumns().size();
+    const int numColumns = static_cast<int> (getColumns().size());
     const int total = numColumns * numTracks;
     const int pos = ((cursorTrack * numColumns + cursorColumn + delta) % total + total) % total;
 
@@ -900,7 +900,7 @@ void PatternEditor::setSliceSelect (Step& s, int slice) const
     s.note = TrackerEngine::rootNote;
 
     // Reuse an existing slice-select slot, else the first free one, else FX1
-    const auto cc = (uint8_t) engine.getSliceCC (cursorTrack);
+    const auto cc = static_cast<uint8_t> (engine.getSliceCC (cursorTrack));
     FxSlot* target = nullptr;
 
     for (auto& f : s.fx)
@@ -914,14 +914,14 @@ void PatternEditor::setSliceSelect (Step& s, int slice) const
     if (target == nullptr)
         target = &s.fx[0];
 
-    *target = { Fx::controlChange, cc, (uint8_t) slice };
+    *target = { Fx::controlChange, cc, static_cast<uint8_t> (slice) };
 }
 
 //==============================================================================
 void PatternEditor::midiNoteOn (int note, int velocity, bool writeToPattern)
 {
     note = juce::jlimit (0, 127, note);
-    const auto vel = (uint8_t) juce::jlimit (1, 127, useMidiVelocity ? velocity : (int) defaultVelocity);
+    const auto vel = static_cast<uint8_t> (juce::jlimit (1, 127, useMidiVelocity ? velocity : static_cast<int> (defaultVelocity)));
 
     midiNoteOff (note);   // same key again without a note off in between: retrigger
 
@@ -960,7 +960,7 @@ void PatternEditor::midiNoteOn (int note, int velocity, bool writeToPattern)
         const int scaled = quantiseToScale (note);
         engine.auditionNoteOn (cursorTrack, scaled, vel);
         held.sounding = scaled;
-        s.note = (uint8_t) scaled;
+        s.note = static_cast<uint8_t> (scaled);
     }
 
     held.recorded = writeToPattern && isLiveRecording();
@@ -1063,7 +1063,7 @@ void PatternEditor::midiControl (int cc, int value)
         FxSlot* target = nullptr;
 
         for (auto& f : s.fx)       // same CC already on the row: update it
-            if (target == nullptr && f.command == Fx::controlChange && f.index == (uint8_t) cc)
+            if (target == nullptr && f.command == Fx::controlChange && f.index == static_cast<uint8_t> (cc))
                 target = &f;
 
         for (auto& f : s.fx)       // else a free slot
@@ -1073,7 +1073,7 @@ void PatternEditor::midiControl (int cc, int value)
         if (target == nullptr)     // else the second one
             target = &s.fx[1];
 
-        *target = { Fx::controlChange, (uint8_t) cc, (uint8_t) value };
+        *target = { Fx::controlChange, static_cast<uint8_t> (cc), static_cast<uint8_t> (value) };
         p.setStep (cursorTrack, row, s);
     }, getRecordPatternIndex(), 0x6363);
 }
@@ -1089,7 +1089,7 @@ void PatternEditor::enterHexDigit (const Column& c, int digit)
     {
         const int shift = c.nibble * 4;
         const int v = (target & ~(0xf << shift)) | (digit << shift);
-        target = (uint8_t) juce::jmin (0x7f, v);   // MIDI 1.0 range
+        target = static_cast<uint8_t> (juce::jmin (0x7f, v));   // MIDI 1.0 range
     };
 
     if (c.kind == Column::velocity)
@@ -1101,7 +1101,7 @@ void PatternEditor::enterHexDigit (const Column& c, int digit)
     }
     else
     {
-        auto& f = s.fx[(size_t) c.fx];
+        auto& f = s.fx[static_cast<size_t> (c.fx)];
 
         if (f.isEmpty() || (c.kind == Column::fxIndex && ! Fx::usesIndex (f.command)))
             return;
@@ -1113,7 +1113,7 @@ void PatternEditor::enterHexDigit (const Column& c, int digit)
 
     // Values are typed horizontally: each digit moves to the next place on the same row.
     // Only notes move the cursor down.
-    cursorColumn = juce::jmin (cursorColumn + 1, (int) getColumns().size() - 1);
+    cursorColumn = juce::jmin (cursorColumn + 1, static_cast<int> (getColumns().size()) - 1);
     repaint();
 }
 
@@ -1123,7 +1123,7 @@ void PatternEditor::enterFxCommand (const Column& c, uint8_t command)
         return;
 
     auto s = getCursorStep();
-    auto& f = s.fx[(size_t) c.fx];
+    auto& f = s.fx[static_cast<size_t> (c.fx)];
 
     if (f.isEmpty())
         f = {};
@@ -1145,12 +1145,12 @@ void PatternEditor::clearAtCursor()
     if (! isEditMode())
         return;
 
-    const auto& c = getColumns()[(size_t) cursorColumn];
+    const auto& c = getColumns()[static_cast<size_t> (cursorColumn)];
     auto s = getCursorStep();
 
     if (c.fx >= 0)
     {
-        s.fx[(size_t) c.fx] = {};
+        s.fx[static_cast<size_t> (c.fx)] = {};
     }
     else
     {
@@ -1281,7 +1281,7 @@ void PatternEditor::copySelection()
         juce::StringArray cells;
 
         for (int t = tracks.getStart(); t < tracks.getEnd(); ++t)
-            cells.add (juce::String::toHexString ((juce::int64) pattern->getStep (t, r).pack()).paddedLeft ('0', 16));
+            cells.add (juce::String::toHexString (static_cast<juce::int64> (pattern->getStep (t, r).pack())).paddedLeft ('0', 16));
 
         text << cells.joinIntoString (" ") << "\n";
     }
@@ -1328,7 +1328,7 @@ void PatternEditor::paste()
 
         for (int c = 0; c < cells.size() && startTrack + c < numTracks; ++c)
             if (cells[c].containsOnly ("0123456789abcdefABCDEF"))
-                pattern->setStep (startTrack + c, startRow + rowsPasted, Step::unpack ((uint64_t) cells[c].getHexValue64()));
+                pattern->setStep (startTrack + c, startRow + rowsPasted, Step::unpack (static_cast<uint64_t> (cells[c].getHexValue64())));
 
         widest = juce::jmax (widest, juce::jmin (cells.size(), numTracks - startTrack));
         ++rowsPasted;
@@ -1350,7 +1350,7 @@ void PatternEditor::fillSelection (int every)
     if (every < 1)
         return;
 
-    std::vector<bool> cycle ((size_t) every, false);
+    std::vector<bool> cycle (static_cast<size_t> (every), false);
     cycle[0] = true;
     fillWithCycle (cycle);
 }
@@ -1375,7 +1375,7 @@ void PatternEditor::fillWithCycle (const std::vector<bool>& cycle)
 
     for (int t = tracks.getStart(); t < tracks.getEnd(); ++t)
         for (int r = rows.getStart(); r < rows.getEnd(); ++r)
-            pattern->setStep (t, r, cycle[(size_t) (r - rows.getStart()) % cycle.size()] ? hit : Step {});
+            pattern->setStep (t, r, cycle[static_cast<size_t> (r - rows.getStart()) % cycle.size()] ? hit : Step {});
 
     if (! hasSelection())
     {
@@ -1447,7 +1447,7 @@ void PatternEditor::randomFillSelection (int lowNote, int highNote, int patternI
         for (int r = rows.getStart(); r < rows.getEnd(); ++r)
         {
             Step s;
-            s.note = candidates[(size_t) rng.nextInt ((int) candidates.size())];
+            s.note = candidates[static_cast<size_t> (rng.nextInt (static_cast<int> (candidates.size())))];
             s.velocity = defaultVelocity;
             target->setStep (t, r, s);
         }
@@ -1461,10 +1461,10 @@ void PatternEditor::randomFillStyle (int styleIndex, int patternIndex)
     auto* target = patternIndex >= 0 ? &engine.getPattern (patternIndex) : pattern;
     const auto& styles = RandomStyles::all();
 
-    if (styleIndex < 0 || styleIndex >= (int) styles.size())
+    if (styleIndex < 0 || styleIndex >= static_cast<int> (styles.size()))
         return;
 
-    const auto& st = styles[(size_t) styleIndex];
+    const auto& st = styles[static_cast<size_t> (styleIndex)];
 
     // The scale: the user's if one is selected, else the style's own (on the same root)
     int scale = scaleIndex;
@@ -1503,14 +1503,14 @@ void PatternEditor::randomFillStyle (int styleIndex, int patternIndex)
         tracks = { cursorTrack, cursorTrack + 1 };
     }
 
-    const int last = (int) pool.size() - 1;
+    const int last = static_cast<int> (pool.size()) - 1;
 
     auto pickNote = [&] (int& idx, int& dir)
     {
         if (rng.nextFloat() < st.rootBias)
         {
-            const int root = roots[(size_t) rng.nextInt ((int) roots.size())];
-            idx = juce::jlimit (0, last, (int) (std::find (pool.begin(), pool.end(), root) - pool.begin()));
+            const int root = roots[static_cast<size_t> (rng.nextInt (static_cast<int> (roots.size())))];
+            idx = juce::jlimit (0, last, static_cast<int> (std::find (pool.begin(), pool.end(), root) - pool.begin()));
         }
         else if (st.mode == RandomStyle::Mode::walk)
         {
@@ -1530,10 +1530,10 @@ void PatternEditor::randomFillStyle (int styleIndex, int patternIndex)
         }
         else
         {
-            idx = rng.nextInt ((int) pool.size());
+            idx = rng.nextInt (static_cast<int> (pool.size()));
         }
 
-        return pool[(size_t) idx];
+        return pool[static_cast<size_t> (idx)];
     };
 
     auto makeNote = [&] (int& idx, int& dir)
@@ -1548,7 +1548,7 @@ void PatternEditor::randomFillStyle (int styleIndex, int patternIndex)
         }
 
         const bool accented = rng.nextFloat() < st.accent;
-        s.velocity = (uint8_t) (st.velNormal == 0 ? 40 + rng.nextInt (88) : (accented ? st.velAccent : st.velNormal));
+        s.velocity = static_cast<uint8_t> (st.velNormal == 0 ? 40 + rng.nextInt (88) : (accented ? st.velAccent : st.velNormal));
         return s;
     };
 
@@ -1557,11 +1557,11 @@ void PatternEditor::randomFillStyle (int styleIndex, int patternIndex)
         if (engine.isSliceKeys (t))
             continue;
 
-        int idx = rng.nextInt ((int) pool.size()), dir = 1;
+        int idx = rng.nextInt (static_cast<int> (pool.size())), dir = 1;
         std::array<Step, 16> motif;        // one bar (motif mode); empty steps = rests
 
         for (int i = 0; i < 16; ++i)
-            motif[(size_t) i] = rng.nextFloat() < st.onset[i] ? makeNote (idx, dir) : Step {};
+            motif[static_cast<size_t> (i)] = rng.nextFloat() < st.onset[static_cast<size_t> (i)] ? makeNote (idx, dir) : Step {};
 
         bool previousWasNote = false;
 
@@ -1572,12 +1572,12 @@ void PatternEditor::randomFillStyle (int styleIndex, int patternIndex)
 
             if (st.mode == RandomStyle::Mode::motif)
             {
-                s = motif[(size_t) i];
+                s = motif[static_cast<size_t> (i)];
 
                 if (rng.nextFloat() < 0.10f)     // a little mutation so bars don't loop identically
-                    s = rng.nextFloat() < st.onset[i] ? makeNote (idx, dir) : Step {};
+                    s = rng.nextFloat() < st.onset[static_cast<size_t> (i)] ? makeNote (idx, dir) : Step {};
             }
-            else if (rng.nextFloat() < st.onset[i])
+            else if (rng.nextFloat() < st.onset[static_cast<size_t> (i)])
             {
                 s = makeNote (idx, dir);
             }
@@ -1625,9 +1625,9 @@ void PatternEditor::fadeSelection (bool fadeIn, FadeTarget target, int lo, int h
         for (int r = rows.getStart(); r < rows.getEnd(); ++r)
         {
             auto s = pattern->getStep (t, r);
-            const float pos = (float) (r - rows.getStart()) / (float) span;   // 0..1 down the selection
+            const float pos = static_cast<float> (r - rows.getStart()) / static_cast<float> (span);   // 0..1 down the selection
             const float level = fadeIn ? pos : 1.0f - pos;
-            const auto value = (uint8_t) juce::jlimit (0, 127, juce::roundToInt ((float) lo + level * (float) (hi - lo)));
+            const auto value = static_cast<uint8_t> (juce::jlimit (0, 127, juce::roundToInt (static_cast<float> (lo) + level * static_cast<float> (hi - lo))));
 
             if (target == FadeTarget::velocity)
             {
@@ -1678,10 +1678,10 @@ juce::String PatternEditor::fadeWithText (const juce::String& text)
             return "Velocity fades take no command: " + usage;
 
         const auto cmd = parts[0];
-        const int c = (int) cmd[0];
+        const int c = static_cast<int> (cmd[0]);
 
         if (! Fx::isValid (c))
-            return "Unknown FX command " + juce::String::charToString ((juce::juce_wchar) c) + ": " + usage;
+            return "Unknown FX command " + juce::String::charToString (static_cast<juce::juce_wchar> (c)) + ": " + usage;
 
         auto index = parts.size() == 4 ? parts[1] : cmd.substring (1);
 
@@ -1694,8 +1694,8 @@ juce::String PatternEditor::fadeWithText (const juce::String& text)
         if (! Fx::usesIndex (c) && index.isNotEmpty())
             return cmd.substring (0, 1) + " takes no index, e.g. " + cmd.substring (0, 1) + " 01 7F";
 
-        write.command = (uint8_t) c;
-        write.index = (uint8_t) (Fx::usesIndex (c) ? index.getHexValue32() : 0);
+        write.command = static_cast<uint8_t> (c);
+        write.index = static_cast<uint8_t> (Fx::usesIndex (c) ? index.getHexValue32() : 0);
         parts.removeRange (0, parts.size() - 2);
     }
 
@@ -1847,7 +1847,7 @@ void PatternEditor::showContextMenu()
     random.addSeparator();
 
     for (int i = 0; i < RandomStyles::numStyles(); ++i)
-        random.addItem (RandomStyles::all()[(size_t) i].name, [this, i] { performUndoable ([this, i] { randomFillStyle (i); }); });
+        random.addItem (RandomStyles::all()[static_cast<size_t> (i)].name, [this, i] { performUndoable ([this, i] { randomFillStyle (i); }); });
 
     m.addSubMenu ("Random", random);
 
@@ -1876,8 +1876,8 @@ int PatternEditor::pianoKeyToSemitone (juce::juce_wchar c)
 
 int PatternEditor::hexDigit (juce::juce_wchar c)
 {
-    if (c >= '0' && c <= '9') return (int) (c - '0');
-    if (c >= 'a' && c <= 'f') return (int) (c - 'a') + 10;
+    if (c >= '0' && c <= '9') return static_cast<int> (c - '0');
+    if (c >= 'a' && c <= 'f') return static_cast<int> (c - 'a') + 10;
     return -1;
 }
 
@@ -1995,7 +1995,7 @@ bool PatternEditor::handleKey (const juce::KeyPress& key)
     if (cmd || mods.isCtrlDown() || mods.isAltDown())
         return false;
 
-    const auto& column = getColumns()[(size_t) cursorColumn];
+    const auto& column = getColumns()[static_cast<size_t> (cursorColumn)];
 
     switch (column.kind)
     {
@@ -2011,9 +2011,9 @@ bool PatternEditor::handleKey (const juce::KeyPress& key)
 
         case Column::fxCommand:
         {
-            const auto upper = (int) juce::CharacterFunctions::toUpperCase (ch);
+            const auto upper = static_cast<int> (juce::CharacterFunctions::toUpperCase (ch));
 
-            if (Fx::isValid (upper))   { enterFxCommand (column, (uint8_t) upper); return true; }
+            if (Fx::isValid (upper))   { enterFxCommand (column, static_cast<uint8_t> (upper)); return true; }
             if (ch == '.')             { clearAtCursor(); return true; }
             break;
         }
@@ -2118,7 +2118,15 @@ juce::String PatternEditor::getTooltip()
         return "Solo this track (Cmd/Alt-click: solo it alone)";
 
     if (getScopeArea (track).contains (p))
-        return "Click to mute / unmute this track";
+    {
+        const auto mode = engine.getMode (track);
+
+        if (mode == TrackerEngine::Mode::plugin && engine.getInstrument (track) != nullptr)
+            return "Click to open the instrument window";
+
+        if (mode == TrackerEngine::Mode::sampler)
+            return "Click to open the SLICE screen (slices, tune, repitch)";
+    }
 
     return {};
 }
@@ -2151,11 +2159,23 @@ void PatternEditor::mouseDown (const juce::MouseEvent& e)
                 return;
             }
 
-            // ProTracker: click a scope to mute / unmute its channel
+            // Click a scope: a plugin track opens its instrument window, a sampler track its SLICE
+            // screen (slice / tune / repitch); anything else falls through to the track menu
             if (getScopeArea (track).contains (e.getPosition()))
             {
-                engine.setMuted (track, ! engine.isMuted (track));
-                return;
+                const auto mode = engine.getMode (track);
+
+                if (mode == TrackerEngine::Mode::plugin && engine.getInstrument (track) != nullptr)
+                {
+                    engine.showInstrumentEditor (track);
+                    return;
+                }
+
+                if (mode == TrackerEngine::Mode::sampler && onScopeClicked)
+                {
+                    onScopeClicked (track);
+                    return;
+                }
             }
 
             if (getMuteButton (track).contains (e.getPosition()))
@@ -2229,9 +2249,9 @@ void PatternEditor::mouseDown (const juce::MouseEvent& e)
     const auto& cols = getColumns();
     int best = 0, bestDist = std::numeric_limits<int>::max();
 
-    for (int i = 0; i < (int) cols.size(); ++i)
+    for (int i = 0; i < static_cast<int> (cols.size()); ++i)
     {
-        const int cx = charX (track, (float) cols[(size_t) i].charPos + (float) cols[(size_t) i].width * 0.5f);
+        const int cx = charX (track, static_cast<float> (cols[static_cast<size_t> (i)].charPos) + static_cast<float> (cols[static_cast<size_t> (i)].width) * 0.5f);
         const int d = std::abs (e.x - cx);
 
         if (d < bestDist)  { bestDist = d; best = i; }

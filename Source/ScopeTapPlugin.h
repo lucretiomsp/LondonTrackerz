@@ -37,7 +37,7 @@ public:
         const int end = writePos.load (std::memory_order_acquire);
 
         for (int i = 0; i < n; ++i)
-            out[i] = ring[(size_t) ((end - n + i) & (ringSize - 1))].load (std::memory_order_relaxed);
+            out[i] = ring[static_cast<size_t> ((end - n + i) & (ringSize - 1))].load (std::memory_order_relaxed);
     }
 
     /** Message thread: a counter that moves while audio is flowing (to spot a stalled tap). */
@@ -78,7 +78,7 @@ public:
         int i = phase;
 
         for (; i < num; i += decimation)
-            ring[(size_t) (pos++ & (ringSize - 1))].store ((l[i] + r[i]) * 0.5f, std::memory_order_relaxed);
+            ring[static_cast<size_t> (pos++ & (ringSize - 1))].store ((l[i] + r[i]) * 0.5f, std::memory_order_relaxed);
 
         phase = i - num;
         writePos.store (pos, std::memory_order_release);

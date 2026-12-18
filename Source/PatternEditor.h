@@ -39,7 +39,7 @@ public:
     void setEditStep (int s)                        { editStep = juce::jlimit (0, 16, s); }
 
     uint8_t getDefaultVelocity() const noexcept     { return defaultVelocity; }
-    void setDefaultVelocity (int v)                 { defaultVelocity = (uint8_t) juce::jlimit (0, 127, v); }
+    void setDefaultVelocity (int v)                 { defaultVelocity = static_cast<uint8_t> (juce::jlimit (0, 127, v)); }
 
     bool isEditMode() const noexcept                { return editMode; }
     void setEditMode (bool);
@@ -103,7 +103,7 @@ public:
     void redo();
     bool canUndo() const noexcept                   { return ! undoStack.empty(); }
     bool canRedo() const noexcept                   { return ! redoStack.empty(); }
-    int getNumUndoLevels() const noexcept           { return (int) undoStack.size(); }
+    int getNumUndoLevels() const noexcept           { return static_cast<int> (undoStack.size()); }
 
     /** Forget all undo / redo steps (new / loaded project). */
     void clearUndoHistory();
@@ -160,13 +160,16 @@ public:
     void refreshScopes()                            { updateScopes(); }
 
     /** True if the track's scope currently shows a flat line (self-tests). */
-    bool isScopeSilent (int track) const            { return scopeSilent[(size_t) track]; }
+    bool isScopeSilent (int track) const            { return scopeSilent[static_cast<size_t> (track)]; }
 
     /** Called when octave / edit mode / play state / current track change. */
     std::function<void()> onStateChange;
 
     /** Called when a track header is clicked (the track becomes current first). */
     std::function<void (int track)> onTrackHeaderClicked;
+
+    /** Called when a sampler track's scope is clicked (the track becomes current first). */
+    std::function<void (int track)> onScopeClicked;
 
     //==============================================================================
     void paint (juce::Graphics&) override;
@@ -262,7 +265,7 @@ private:
     int rowAtY (int y, int centreRow) const;
     int getFirstVisibleRow (int centreRow) const;   // top row of the body (never above row 0: no blank rows)
     juce::Rectangle<int> getSliceKeysButton (int track) const;   // "SK" toggle in the track header
-    juce::Rectangle<int> getScopeArea (int track) const;         // the track's scope (click: mute)
+    juce::Rectangle<int> getScopeArea (int track) const;         // the track's scope (click: instrument / SLICE)
     bool hasPluginUI (int track) const;                          // instrument or any insert FX loaded
     void showPluginUIs (int track);
     void ensureCursorTrackVisible();

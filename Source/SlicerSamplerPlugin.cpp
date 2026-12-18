@@ -62,7 +62,7 @@ void SlicerSamplerPlugin::setSlices (const std::vector<int>& starts)
     slices.push_back (0);
 
     for (auto s : starts)
-        if (s > slices.back() && (int) slices.size() < maxSlices)
+        if (s > slices.back() && static_cast<int> (slices.size()) < maxSlices)
             slices.push_back (s);
 }
 
@@ -126,7 +126,7 @@ void SlicerSamplerPlugin::publishPlayPositions()
     for (size_t i = 0; i < voices.size(); ++i)
     {
         const auto& v = voices[i];
-        playPositions[i].store (v.active && v.releaseLeft != 0 ? (int) v.pos : -1, std::memory_order_relaxed);
+        playPositions[i].store (v.active && v.releaseLeft != 0 ? static_cast<int> (v.pos) : -1, std::memory_order_relaxed);
     }
 }
 
@@ -139,14 +139,14 @@ void SlicerSamplerPlugin::crush (juce::AudioBuffer<float>& dest, int startSample
 
     // Snap to the nearest of 2^bits levels (clipping like a real DAC) and hold each value
     // for outputRate / crushRate samples, with no anti-alias filter: the aliasing is the crunch.
-    const float levels = (float) (1 << (bits - 1));   // 2048 for 12 bit, 128 for 8 bit
+    const float levels = static_cast<float> (1 << (bits - 1));   // 2048 for 12 bit, 128 for 8 bit
     const float inv = 1.0f / levels;
     const float lo = -1.0f, hi = (levels - 1.0f) * inv;
     const double crushRate = bits == 12 ? 26040.0 : 16574.0;
     const double step = juce::jmin (1.0, crushRate / outputRate);
 
     const int chans = juce::jmin (2, dest.getNumChannels());
-    float* d[2] = { dest.getWritePointer (0, startSample), dest.getWritePointer (chans - 1, startSample) };
+    const std::array<float*, 2> d { dest.getWritePointer (0, startSample), dest.getWritePointer (chans - 1, startSample) };
 
     for (int i = 0; i < numSamples; ++i)
     {
@@ -157,11 +157,11 @@ void SlicerSamplerPlugin::crush (juce::AudioBuffer<float>& dest, int startSample
             crushPhase -= 1.0;
 
             for (int ch = 0; ch < chans; ++ch)
-                crushHeld[ch] = juce::jlimit (lo, hi, std::round (d[ch][i] * levels) * inv);
+                crushHeld[static_cast<size_t> (ch)] = juce::jlimit (lo, hi, std::round (d[static_cast<size_t> (ch)][i] * levels) * inv);
         }
 
         for (int ch = 0; ch < chans; ++ch)
-            d[ch][i] = crushHeld[ch];
+            d[static_cast<size_t> (ch)][i] = crushHeld[static_cast<size_t> (ch)];
     }
 }
 
@@ -201,12 +201,12 @@ void SlicerSamplerPlugin::startNote (int note, float velocity)
         return;
 
     const int length = sample->getNumSamples();
-    const int slice = juce::jlimit (0, (int) slices.size() - 1, currentSlice);
+    const int slice = juce::jlimit (0, static_cast<int> (slices.size()) - 1, currentSlice);
     const int end = juce::jmin (rangeEnd, length);
 
     // The slice, clipped to the start / end points (nothing to play: silent)
-    const int sliceStart = juce::jmax (slices[(size_t) slice], rangeStart);
-    const int sliceEnd = slice + 1 < (int) slices.size() ? juce::jmin (slices[(size_t) slice + 1], end) : end;
+    const int sliceStart = juce::jmax (slices[static_cast<size_t> (slice)], rangeStart);
+    const int sliceEnd = slice + 1 < static_cast<int> (slices.size()) ? juce::jmin (slices[static_cast<size_t> (slice) + 1], end) : end;
 
     if (sliceStart >= sliceEnd)
         return;
@@ -323,8 +323,8 @@ void SlicerSamplerPlugin::render (juce::AudioBuffer<float>& dest, int startSampl
     const float* srcR = sample->getReadPointer (juce::jmin (1, srcChans - 1));
     float* outL = dest.getWritePointer (0, startSample);
     float* outR = dest.getWritePointer (destChans - 1, startSample);
-    const float fadeLen = (float) fadeSamples;
-    const float sampleGain = std::pow (10.0f, (float) gainDb.load() / 20.0f);
+    const float fadeLen = static_cast<float> (fadeSamples);
+    const float sampleGain = std::pow (10.0f, static_cast<float> (gainDb.load()) / 20.0f);
 
     for (auto& v : voices)
     {
@@ -332,7 +332,7 @@ void SlicerSamplerPlugin::render (juce::AudioBuffer<float>& dest, int startSampl
             continue;
 
         const double inc = v.pitchRatio * bendFactor * tuneFactor;
-        const int lastIndex = (int) v.end - 1;
+        const int lastIndex = static_cast<int> (v.end) - 1;
 
         for (int i = 0; i < numSamples; ++i)
         {
@@ -342,20 +342,20 @@ void SlicerSamplerPlugin::render (juce::AudioBuffer<float>& dest, int startSampl
                 break;
             }
 
-            const int i0 = (int) v.pos;
-            const float frac = (float) (v.pos - i0);
+            const int i0 = static_cast<int> (v.pos);
+            const float frac = static_cast<float> (v.pos - i0);
             const int i1 = juce::jmin (i0 + 1, lastIndex);
 
             float env = 1.0f;
 
             if (v.fadeInPos < fadeSamples)
-                env *= (float) v.fadeInPos++ / fadeLen;
+                env *= static_cast<float> (v.fadeInPos++) / fadeLen;
 
             if (v.releaseLeft > 0)
-                env *= (float) v.releaseLeft-- / fadeLen;
+                env *= static_cast<float> (v.releaseLeft--) / fadeLen;
 
             // Fade out just before the slice end so slices never click
-            const float samplesToEnd = (float) ((v.end - v.pos) / inc);
+            const float samplesToEnd = static_cast<float> ((v.end - v.pos) / inc);
 
             if (samplesToEnd < fadeLen)
                 env *= samplesToEnd / fadeLen;

@@ -383,7 +383,7 @@ namespace
         void updateMapButton()
         {
             const auto n = tracker != nullptr ? tracker->getCcMappings (plugin).size() : 0;
-            mapButton.setButtonText (n > 0 ? "CC MAP (" + juce::String ((int) n) + ")" : juce::String ("CC MAP"));
+            mapButton.setButtonText (n > 0 ? "CC MAP (" + juce::String (static_cast<int> (n)) + ")" : juce::String ("CC MAP"));
         }
 
         void changeListenerCallback (juce::ChangeBroadcaster*) override     { updateMapButton(); }

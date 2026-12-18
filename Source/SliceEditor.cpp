@@ -70,12 +70,12 @@ void SliceWaveform::zoom (double factor, int anchorX)
     if (anchorX < 0)
         anchorX = r.getCentreX();
 
-    const double anchorProportion = juce::jlimit (0.0, 1.0, (anchorX - r.getX()) / (double) r.getWidth());
+    const double anchorProportion = juce::jlimit (0.0, 1.0, (anchorX - r.getX()) / static_cast<double> (r.getWidth()));
     const double anchorSample = viewStart + anchorProportion * viewLength;
 
     // At most 8 pixels per sample when fully zoomed in
-    const double minLength = juce::jmin ((double) len, juce::jmax (8.0, r.getWidth() / 8.0));
-    viewLength = juce::jlimit (minLength, (double) len, viewLength * factor);
+    const double minLength = juce::jmin (static_cast<double> (len), juce::jmax (8.0, r.getWidth() / 8.0));
+    viewLength = juce::jlimit (minLength, static_cast<double> (len), viewLength * factor);
     setViewStart (anchorSample - anchorProportion * viewLength);
 }
 
@@ -131,20 +131,20 @@ double SliceWaveform::samplesPerPixel() const
 int SliceWaveform::sampleToX (int sample) const
 {
     const double x = getWaveArea().getX() + (sample - viewStart) / samplesPerPixel();
-    return (int) juce::jlimit (-100000.0, 100000.0, std::floor (x));
+    return static_cast<int> (juce::jlimit (-100000.0, 100000.0, std::floor (x)));
 }
 
 int SliceWaveform::xToSample (int x) const
 {
     const int len = getLength();
     const double s = viewStart + (x - getWaveArea().getX()) * samplesPerPixel();
-    return juce::jlimit (0, juce::jmax (0, len - 1), (int) std::round (s));
+    return juce::jlimit (0, juce::jmax (0, len - 1), static_cast<int> (std::round (s)));
 }
 
 int SliceWaveform::xToPosition (int x) const
 {
     const double s = viewStart + (x - getWaveArea().getX()) * samplesPerPixel();
-    return juce::jlimit (0, getLength(), (int) std::round (s));
+    return juce::jlimit (0, getLength(), static_cast<int> (std::round (s)));
 }
 
 SliceWaveform::Marker SliceWaveform::findMarkerNear (int x, int tolerance) const
@@ -166,9 +166,9 @@ int SliceWaveform::findLineNear (int x, int tolerance) const
     const auto& s = engine.getSlices (channel);
     int best = -1, bestDist = tolerance + 1;
 
-    for (int i = 1; i < (int) s.size(); ++i)
+    for (int i = 1; i < static_cast<int> (s.size()); ++i)
     {
-        const int d = std::abs (sampleToX (s[(size_t) i]) - x);
+        const int d = std::abs (sampleToX (s[static_cast<size_t> (i)]) - x);
 
         if (d < bestDist)  { bestDist = d; best = i; }
     }
@@ -182,8 +182,8 @@ int SliceWaveform::findSliceAt (int x) const
     const int pos = xToSample (x);
     int index = 0;
 
-    for (int i = 0; i < (int) s.size(); ++i)
-        if (s[(size_t) i] <= pos)
+    for (int i = 0; i < static_cast<int> (s.size()); ++i)
+        if (s[static_cast<size_t> (i)] <= pos)
             index = i;
 
     return index;
@@ -202,12 +202,12 @@ void SliceWaveform::rebuildPeaks()
 
     const int len = buffer->getNumSamples();
     const double spp = samplesPerPixel();
-    peaks.resize ((size_t) r.getWidth());
+    peaks.resize (static_cast<size_t> (r.getWidth()));
 
     for (int x = 0; x < r.getWidth(); ++x)
     {
-        const int s0 = juce::jlimit (0, len - 1, (int) (viewStart + x * spp));
-        const int s1 = juce::jlimit (s0 + 1, len, (int) (viewStart + (x + 1) * spp));
+        const int s0 = juce::jlimit (0, len - 1, static_cast<int> (viewStart + x * spp));
+        const int s1 = juce::jlimit (s0 + 1, len, static_cast<int> (viewStart + (x + 1) * spp));
         float lo = 1.0f, hi = -1.0f;
 
         for (int ch = 0; ch < buffer->getNumChannels(); ++ch)
@@ -217,7 +217,7 @@ void SliceWaveform::rebuildPeaks()
             hi = juce::jmax (hi, range.getEnd());
         }
 
-        peaks[(size_t) x] = { lo, hi };
+        peaks[static_cast<size_t> (x)] = { lo, hi };
     }
 }
 
@@ -230,17 +230,17 @@ void SliceWaveform::paint (juce::Graphics& g)
         rebuildPeaks();
 
     auto r = getWaveArea();
-    const float mid = (float) r.getCentreY();
-    const float halfH = (float) r.getHeight() * 0.48f;
-    const float gainLin = std::pow (10.0f, (float) engine.getGainDb (channel) / 20.0f);   // the waveform shows the gain
+    const float mid = static_cast<float> (r.getCentreY());
+    const float halfH = static_cast<float> (r.getHeight()) * 0.48f;
+    const float gainLin = std::pow (10.0f, static_cast<float> (engine.getGainDb (channel)) / 20.0f);   // the waveform shows the gain
     const auto& slices = engine.getSlices (channel);
     const int len = getLength();
 
     // Alternate slice shading + hover
-    for (int i = 0; i < (int) slices.size(); ++i)
+    for (int i = 0; i < static_cast<int> (slices.size()); ++i)
     {
-        const int x0 = sampleToX (slices[(size_t) i]);
-        const int x1 = i + 1 < (int) slices.size() ? sampleToX (slices[(size_t) i + 1]) : r.getRight();
+        const int x0 = sampleToX (slices[static_cast<size_t> (i)]);
+        const int x1 = i + 1 < static_cast<int> (slices.size()) ? sampleToX (slices[static_cast<size_t> (i) + 1]) : r.getRight();
 
         if (i % 2 == 1 || i == auditioningSlice)
         {
@@ -250,7 +250,7 @@ void SliceWaveform::paint (juce::Graphics& g)
     }
 
     g.setColour (waveCentre);
-    g.fillRect (r.getX(), (int) mid, r.getWidth(), 1);
+    g.fillRect (r.getX(), static_cast<int> (mid), r.getWidth(), 1);
 
     g.setColour (waveColour);
 
@@ -263,39 +263,39 @@ void SliceWaveform::paint (juce::Graphics& g)
         for (int x = 0; x < r.getWidth(); ++x)
         {
             const double pos = viewStart + x * samplesPerPixel();
-            const int i0 = juce::jlimit (0, len - 1, (int) pos);
+            const int i0 = juce::jlimit (0, len - 1, static_cast<int> (pos));
             const int i1 = juce::jmin (i0 + 1, len - 1);
-            const float v = data[i0] + (float) (pos - i0) * (data[i1] - data[i0]);
+            const float v = data[i0] + static_cast<float> (pos - i0) * (data[i1] - data[i0]);
             const float y = mid - juce::jlimit (-1.0f, 1.0f, v * gainLin) * halfH;
 
-            if (x == 0) p.startNewSubPath ((float) r.getX(), y);
-            else        p.lineTo ((float) (r.getX() + x), y);
+            if (x == 0) p.startNewSubPath (static_cast<float> (r.getX()), y);
+            else        p.lineTo (static_cast<float> (r.getX() + x), y);
         }
 
         g.strokePath (p, juce::PathStrokeType (1.5f));
 
         // Individual samples once they're far enough apart
         if (samplesPerPixel() < 0.25)
-            for (int s = (int) viewStart; s <= juce::jmin (len - 1, (int) (viewStart + viewLength) + 1); ++s)
-                g.fillRect ((float) sampleToX (s) - 1.5f, mid - juce::jlimit (-1.0f, 1.0f, data[s] * gainLin) * halfH - 1.5f, 3.0f, 3.0f);
+            for (int s = static_cast<int> (viewStart); s <= juce::jmin (len - 1, static_cast<int> (viewStart + viewLength) + 1); ++s)
+                g.fillRect (static_cast<float> (sampleToX (s)) - 1.5f, mid - juce::jlimit (-1.0f, 1.0f, data[s] * gainLin) * halfH - 1.5f, 3.0f, 3.0f);
     }
     else
     {
-        for (int x = 0; x < (int) peaks.size(); ++x)
+        for (int x = 0; x < static_cast<int> (peaks.size()); ++x)
         {
-            const auto [lo, hi] = peaks[(size_t) x];
+            const auto [lo, hi] = peaks[static_cast<size_t> (x)];
             const float y0 = mid - juce::jlimit (-1.0f, 1.0f, hi * gainLin) * halfH;
             const float y1 = mid - juce::jlimit (-1.0f, 1.0f, lo * gainLin) * halfH;
-            g.fillRect ((float) (r.getX() + x), y0, 1.0f, juce::jmax (1.0f, y1 - y0));
+            g.fillRect (static_cast<float> (r.getX() + x), y0, 1.0f, juce::jmax (1.0f, y1 - y0));
         }
     }
 
     // Slice lines + numbers (hex, as typed in the pattern: C14 xx)
     g.setFont (trackerFont (12.0f));
 
-    for (int i = 0; i < (int) slices.size(); ++i)
+    for (int i = 0; i < static_cast<int> (slices.size()); ++i)
     {
-        const int x = sampleToX (slices[(size_t) i]);
+        const int x = sampleToX (slices[static_cast<size_t> (i)]);
 
         if (x < r.getX() - 1 || x > r.getRight())
             continue;
@@ -434,13 +434,13 @@ void SliceWaveform::mouseDrag (const juce::MouseEvent& e)
 
     auto s = engine.getSlices (channel);
 
-    if (draggingSlice >= (int) s.size())
+    if (draggingSlice >= static_cast<int> (s.size()))
         return;
 
     // Keep the line between its neighbours
-    const int lo = s[(size_t) draggingSlice - 1] + 1;
-    const int hi = draggingSlice + 1 < (int) s.size() ? s[(size_t) draggingSlice + 1] - 1 : getLength() - 1;
-    s[(size_t) draggingSlice] = juce::jlimit (lo, juce::jmax (lo, hi), xToSample (e.x));
+    const int lo = s[static_cast<size_t> (draggingSlice) - 1] + 1;
+    const int hi = draggingSlice + 1 < static_cast<int> (s.size()) ? s[static_cast<size_t> (draggingSlice) + 1] - 1 : getLength() - 1;
+    s[static_cast<size_t> (draggingSlice)] = juce::jlimit (lo, juce::jmax (lo, hi), xToSample (e.x));
     engine.setSlices (channel, s);
 }
 
@@ -524,7 +524,7 @@ void SliceWaveform::mouseDoubleClick (const juce::MouseEvent& e)
         s.erase (s.begin() + line);     // double-click on a line: delete it
         hoverSlice = -1;
     }
-    else if ((int) s.size() < SlicerSamplerPlugin::maxSlices)
+    else if (static_cast<int> (s.size()) < SlicerSamplerPlugin::maxSlices)
     {
         s.push_back (xToSample (e.x));  // elsewhere: add a slice
     }
@@ -678,7 +678,7 @@ void SliceEditor::updateInfo()
 
     skButton.setToggleState (engine.isSliceKeys (channel), juce::dontSendNotification);
 
-    const auto n = (int) engine.getSlices (waveform.getChannel()).size();
+    const auto n = static_cast<int> (engine.getSlices (waveform.getChannel()).size());
     infoBox.setText ("TRACK " + juce::String (waveform.getChannel() + 1).paddedLeft ('0', 2) + "  " + juce::String (n) + (n == 1 ? " SLICE" : " SLICES") + "  CC20: C14 00.." + hex2 (n - 1)
                      + "  DBLCLICK ADD/DEL  DRAG MOVE  CLICK PLAY  S/E START/END");
 }
@@ -715,7 +715,7 @@ void SliceEditor::saveSample()
     chooser = std::make_shared<juce::FileChooser> ("Save sample", folder.getNonexistentChildFile (name, ".wav"), "*.wav");
     chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
                               | juce::FileBrowserComponent::warnAboutOverwriting,
-                          [this, buffer, start, end, sr] (const juce::FileChooser& fc)
+                          [buffer, start, end, sr] (const juce::FileChooser& fc)
     {
         auto file = fc.getResult();
 
@@ -808,7 +808,7 @@ void SliceEditor::SkButton::paintButton (juce::Graphics& g, bool isOver, bool is
     g.setColour (on ? juce::Colours::white : juce::Colours::white.withAlpha (0.6f));
     auto area = getLocalBounds().reduced (6, 4);
     g.setFont (trackerFont (juce::jmin (36.0f, r.getHeight() * 0.45f)));
-    g.drawText ("SK", area.removeFromTop ((int) (r.getHeight() * 0.58f)), juce::Justification::centredBottom);
+    g.drawText ("SK", area.removeFromTop (static_cast<int> (r.getHeight() * 0.58f)), juce::Justification::centredBottom);
     g.setFont (trackerFont (juce::jmin (16.0f, r.getHeight() * 0.18f)));
     g.drawText ("(slice to keyboard note)", area, juce::Justification::centredTop);
 }

@@ -77,24 +77,24 @@ inline int build (const Step& step, int rootNote, int maxNotes, std::array<int, 
         pitches[0] = rootNote;
         count = 1;
 
-        for (int offset : { (int) slot->index, (int) slot->value })
+        for (int offset : { static_cast<int> (slot->index), static_cast<int> (slot->value) })
             if (offset > 0)
-                pitches[(size_t) count++] = rootNote + offset;
+                pitches[static_cast<size_t> (count++)] = rootNote + offset;
     }
     else
     {
         const auto& table = types();
-        const auto& type = table[(size_t) std::min<int> (slot->index, (int) table.size() - 1)];
+        const auto& type = table[static_cast<size_t> (std::min<int> (slot->index, static_cast<int> (table.size()) - 1))];
         std::array<int, maxVoices> notes {};
 
         for (int i = 0; i < type.count; ++i)
-            notes[(size_t) i] = rootNote + type.offsets[(size_t) i];
+            notes[static_cast<size_t> (i)] = rootNote + type.offsets[static_cast<size_t> (i)];
 
         // Inversion: the lowest `inv` notes move up an octave
         const int inv = std::min<int> (slot->value, type.count - 1);
 
         for (int i = 0; i < inv; ++i)
-            notes[(size_t) i] += 12;
+            notes[static_cast<size_t> (i)] += 12;
 
         count = type.count;
         std::copy (notes.begin(), notes.begin() + count, pitches.begin());
@@ -107,12 +107,12 @@ inline int build (const Step& step, int rootNote, int maxNotes, std::array<int, 
 
     for (int i = 0; i < count && n < std::min (maxNotes, maxVoices); ++i)
     {
-        const int p = pitches[(size_t) i];
+        const int p = pitches[static_cast<size_t> (i)];
 
-        if (p < 0 || p > 127 || (n > 0 && out[(size_t) n - 1] == p))
+        if (p < 0 || p > 127 || (n > 0 && out[static_cast<size_t> (n) - 1] == p))
             continue;
 
-        out[(size_t) n++] = p;
+        out[static_cast<size_t> (n++)] = p;
     }
 
     if (n == 0)   // (root above the range: nothing left, keep the plain note)

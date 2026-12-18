@@ -55,18 +55,18 @@ namespace
     // Steps: fx as "C4A40" = command letter, index, value (hex), like in the pattern
     juce::String toString (const FxSlot& f)
     {
-        return juce::String::charToString ((juce::juce_wchar) f.command) + hex2 (f.index) + hex2 (f.value);
+        return juce::String::charToString (static_cast<juce::juce_wchar> (f.command)) + hex2 (f.index) + hex2 (f.value);
     }
 
     FxSlot fxFromString (const juce::String& s)
     {
         FxSlot f;
 
-        if (s.length() >= 5 && Fx::isValid ((int) s[0]))
+        if (s.length() >= 5 && Fx::isValid (static_cast<int> (s[0])))
         {
-            f.command = (uint8_t) s[0];
-            f.index   = (uint8_t) (s.substring (1, 3).getHexValue32() & 0x7f);
-            f.value   = (uint8_t) (s.substring (3, 5).getHexValue32() & 0x7f);
+            f.command = static_cast<uint8_t> (s[0]);
+            f.index   = static_cast<uint8_t> (s.substring (1, 3).getHexValue32() & 0x7f);
+            f.value   = static_cast<uint8_t> (s.substring (3, 5).getHexValue32() & 0x7f);
         }
 
         return f;
@@ -84,11 +84,11 @@ namespace
         if (s.velocity != 0)
             t.setProperty (ids::vel, hex2 (s.velocity), nullptr);
 
-        const juce::Identifier* fxIds[] = { &ids::fx1, &ids::fx2 };
+        const std::array<const juce::Identifier*, Step::numFx> fxIds { &ids::fx1, &ids::fx2 };
 
         for (int i = 0; i < Step::numFx; ++i)
-            if (! s.fx[(size_t) i].isEmpty())
-                t.setProperty (*fxIds[i], toString (s.fx[(size_t) i]), nullptr);
+            if (! s.fx[static_cast<size_t> (i)].isEmpty())
+                t.setProperty (*fxIds[static_cast<size_t> (i)], toString (s.fx[static_cast<size_t> (i)]), nullptr);
 
         return t;
     }
@@ -103,7 +103,7 @@ namespace
             s.note = note == "off" ? Step::noteOff : juce::jlimit (0, 127, note.getIntValue());
         }
 
-        s.velocity = (uint8_t) (t[ids::vel].toString().getHexValue32() & 0x7f);
+        s.velocity = static_cast<uint8_t> (t[ids::vel].toString().getHexValue32() & 0x7f);
         s.fx[0] = fxFromString (t[ids::fx1].toString());
         s.fx[1] = fxFromString (t[ids::fx2].toString());
         return s;
@@ -161,8 +161,8 @@ namespace
         if (reader == nullptr || reader->lengthInSamples <= 0)
             return {};
 
-        const int numChannels = (int) juce::jlimit (1u, 2u, reader->numChannels);
-        auto buffer = std::make_shared<juce::AudioBuffer<float>> (numChannels, (int) reader->lengthInSamples);
+        const int numChannels = static_cast<int> (juce::jlimit (1u, 2u, reader->numChannels));
+        auto buffer = std::make_shared<juce::AudioBuffer<float>> (numChannels, static_cast<int> (reader->lengthInSamples));
         reader->read (buffer.get(), 0, buffer->getNumSamples(), 0, true, numChannels > 1);
         return buffer;
     }
@@ -176,11 +176,11 @@ namespace
         {
             auto* bytes = reinterpret_cast<const uint8_t*> (b.getReadPointer (c));
 
-            for (size_t i = 0; i < (size_t) b.getNumSamples() * sizeof (float); ++i)
+            for (size_t i = 0; i < static_cast<size_t> (b.getNumSamples()) * sizeof (float); ++i)
                 h = (h ^ bytes[i]) * 1099511628211ull;
         }
 
-        return juce::String::toHexString ((juce::int64) h);
+        return juce::String::toHexString (static_cast<juce::int64> (h));
     }
 
     bool sameAudio (const juce::AudioBuffer<float>& a, const juce::AudioBuffer<float>& b)
@@ -189,7 +189,7 @@ namespace
             return false;
 
         for (int c = 0; c < a.getNumChannels(); ++c)
-            if (std::memcmp (a.getReadPointer (c), b.getReadPointer (c), sizeof (float) * (size_t) a.getNumSamples()) != 0)
+            if (std::memcmp (a.getReadPointer (c), b.getReadPointer (c), sizeof (float) * static_cast<size_t> (a.getNumSamples())) != 0)
                 return false;
 
         return true;
@@ -273,7 +273,7 @@ namespace
                 mo.flush();
                 mb.setSize (mo.getDataSize());
                 cmajor::relocateState (mb, p.desc);   // a patch saved at another path (e.g. bundled in a moved app)
-                instance->setStateInformation (mb.getData(), (int) mb.getSize());
+                instance->setStateInformation (mb.getData(), static_cast<int> (mb.getSize()));
             }
         }
 
@@ -288,7 +288,7 @@ namespace
         {
             if (auto it = byID.find (v[ids::id].toString()); it != byID.end() && v.hasProperty (ids::v))
             {
-                const auto value = juce::jlimit (0.0f, 1.0f, (float) v[ids::v]);
+                const auto value = juce::jlimit (0.0f, 1.0f, static_cast<float> (v[ids::v]));
 
                 if (std::abs (it->second->getValue() - value) > 1.0e-6f)
                     it->second->setValueNotifyingHost (value);
@@ -390,6 +390,11 @@ namespace
                  && d.manufacturerName == saved.manufacturerName)
                 return d;
 
+        // Not scanned on this machine yet (or installed in another folder, e.g. /Library instead of
+        // ~/Library): look for it and scan it now
+        if (auto found = engine.scanForMissingPlugin (saved))
+            return *found;
+
         return saved;
     }
 
@@ -419,18 +424,18 @@ juce::ValueTree createState (TrackerEngine& engine, bool includeAudio)
         if (buffer == nullptr)
             continue;
 
-        for (size_t k = 0; k < pool.size() && sampleIds[(size_t) i] < 0; ++k)
+        for (size_t k = 0; k < pool.size() && sampleIds[static_cast<size_t> (i)] < 0; ++k)
             if (pool[k] == buffer || sameAudio (*pool[k], *buffer))
-                sampleIds[(size_t) i] = (int) k;
+                sampleIds[static_cast<size_t> (i)] = static_cast<int> (k);
 
-        if (sampleIds[(size_t) i] >= 0)
+        if (sampleIds[static_cast<size_t> (i)] >= 0)
             continue;
 
-        sampleIds[(size_t) i] = (int) pool.size();
+        sampleIds[static_cast<size_t> (i)] = static_cast<int> (pool.size());
         pool.push_back (buffer);
 
         juce::ValueTree s (ids::Sample);
-        s.setProperty (ids::id, sampleIds[(size_t) i], nullptr);
+        s.setProperty (ids::id, sampleIds[static_cast<size_t> (i)], nullptr);
         s.setProperty (ids::name, engine.getSampleName (i), nullptr);
         s.setProperty (ids::sampleRate, engine.getSampleRate (i), nullptr);
         s.setProperty (ids::numChannels, buffer->getNumChannels(), nullptr);
@@ -471,7 +476,7 @@ juce::ValueTree createState (TrackerEngine& engine, bool includeAudio)
         c.setProperty (ids::tune, engine.getTuneCents (i), nullptr);
         c.setProperty (ids::sampleGainDb, engine.getGainDb (i), nullptr);
         c.setProperty (ids::sampleBpm, engine.getSampleBpm (i), nullptr);
-        c.setProperty (ids::sample, sampleIds[(size_t) i], nullptr);
+        c.setProperty (ids::sample, sampleIds[static_cast<size_t> (i)], nullptr);
 
         juce::StringArray slices;
 
@@ -560,7 +565,7 @@ LoadResult restoreState (TrackerEngine& engine, const juce::ValueTree& root)
         return result;
     }
 
-    if ((int) root[ids::version] > currentVersion)
+    if (static_cast<int> (root[ids::version]) > currentVersion)
         result.warnings.add ("Saved by a newer Soft Computing Tracker (format " + root[ids::version].toString()
                                + ") - some settings may not load");
 
@@ -570,10 +575,10 @@ LoadResult restoreState (TrackerEngine& engine, const juce::ValueTree& root)
     // --- patterns
     for (const auto& p : root.getChildWithName (ids::Patterns))
     {
-        if (! p.hasType (ids::Pattern) || ! juce::isPositiveAndBelow ((int) p[ids::index], PatternBank::numPatterns))
+        if (! p.hasType (ids::Pattern) || ! juce::isPositiveAndBelow (static_cast<int> (p[ids::index]), PatternBank::numPatterns))
             continue;
 
-        auto& pattern = engine.getPattern ((int) p[ids::index]);
+        auto& pattern = engine.getPattern (static_cast<int> (p[ids::index]));
         pattern.setLength (p.getProperty (ids::length, Pattern::defaultLength));
 
         for (const auto& s : p)
@@ -591,7 +596,7 @@ LoadResult restoreState (TrackerEngine& engine, const juce::ValueTree& root)
             continue;
 
         if (auto buffer = decodeAudio (s[ids::data].toString(), s[ids::format].toString()))
-            pool[(int) s[ids::id]] = { buffer, (double) s.getProperty (ids::sampleRate, 44100.0), s[ids::name].toString() };
+            pool[static_cast<int> (s[ids::id])] = { buffer, static_cast<double> (s.getProperty (ids::sampleRate, 44100.0)), s[ids::name].toString() };
         else
             result.warnings.add ("Sample \"" + s[ids::name].toString() + "\" couldn't be decoded");
     }
@@ -606,7 +611,7 @@ LoadResult restoreState (TrackerEngine& engine, const juce::ValueTree& root)
 
         const auto trackName = "Track " + juce::String (i + 1) + ": ";
 
-        if (auto it = pool.find ((int) c.getProperty (ids::sample, -1)); it != pool.end())
+        if (auto it = pool.find (static_cast<int> (c.getProperty (ids::sample, -1))); it != pool.end())
         {
             engine.setSample (i, it->second.buffer, it->second.sampleRate, it->second.name);
 

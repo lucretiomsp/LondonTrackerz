@@ -58,7 +58,7 @@ public:
         std::array<juce::Rectangle<int>, TrackerEngine::maxEffects> slots;
     };
 
-    const Strip& getStrip (int index) const         { return strips[(size_t) juce::jlimit (0, numStrips - 1, index)]; }
+    const Strip& getStrip (int index) const         { return strips[static_cast<size_t> (juce::jlimit (0, numStrips - 1, index))]; }
 
     /** Gain fader position 0..1 for a dB value (Tracktion's fader law) and back. */
     static float gainToPos (float dB);

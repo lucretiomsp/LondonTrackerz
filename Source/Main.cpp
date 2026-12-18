@@ -19,7 +19,7 @@ public:
                 || cl.contains ("--duplicatetest") || cl.contains ("--cmajorviewtest") || cl.contains ("--scaletest")
                 || cl.contains ("--filltest") || cl.contains ("--mixertest") || cl.contains ("--monotest")
                 || cl.contains ("--melodictest") || cl.contains ("--chordtest") || cl.contains ("--playheadtest") || cl.contains ("--tunetest")
-                || cl.contains ("--detecttest") || cl.contains ("--midiexporttest");
+                || cl.contains ("--detecttest") || cl.contains ("--midiexporttest") || cl.contains ("--autoscantest");
     }
 
     static bool isPluginScanProcess (const juce::String& commandLine)
@@ -53,6 +53,7 @@ public:
         if (runSelfTest (juce::StringArray::fromTokens (commandLine, true)))
             return;
 
+        trackerEngine->startPluginAutoScan();   // new / changed VST3 + AU plugins, in the background
         mainWindow = std::make_unique<MainWindow> (getApplicationName(), *trackerEngine);
         openProjectsIn (commandLine);   // "Soft Computing Tracker" song.ltproj
     }
@@ -413,6 +414,14 @@ private:
             return true;
         }
 
+        if (auto i = args.indexOf ("--autoscantest"); i >= 0)
+        {
+            const bool ok = lt::selftest::runAutoScanTest (*trackerEngine, argFile (i));
+            setApplicationReturnValue (ok ? 0 : 1);
+            quit();
+            return true;
+        }
+
         if (auto i = args.indexOf ("--chordtest"); i >= 0)
         {
             const bool ok = lt::selftest::runChordTest (*trackerEngine, argFile (i));
@@ -466,31 +475,31 @@ private:
 
         if (auto i = args.indexOf ("--banktest"); i >= 0)
         {
-            bankTest = std::make_unique<lt::selftest::PatternBankTest> (*trackerEngine, argFile (i), [this] { quit(); });
+            bankTest = std::make_unique<lt::selftest::PatternBankTest> (*trackerEngine, argFile (i), [] { quit(); });
             return true;
         }
 
         if (auto i = args.indexOf ("--rectest"); i >= 0)
         {
-            recordTest = std::make_unique<lt::selftest::RecordTest> (*trackerEngine, argFile (i), [this] { quit(); });
+            recordTest = std::make_unique<lt::selftest::RecordTest> (*trackerEngine, argFile (i), [] { quit(); });
             return true;
         }
 
         if (auto i = args.indexOf ("--miditest"); i >= 0)
         {
-            midiTest = std::make_unique<lt::selftest::MidiOutTest> (*trackerEngine, argFile (i), [this] { quit(); });
+            midiTest = std::make_unique<lt::selftest::MidiOutTest> (*trackerEngine, argFile (i), [] { quit(); });
             return true;
         }
 
         if (auto i = args.indexOf ("--midifxtest"); i >= 0)
         {
-            midiFxTest = std::make_unique<lt::selftest::MidiOutFxTest> (*trackerEngine, argFile (i), [this] { quit(); });
+            midiFxTest = std::make_unique<lt::selftest::MidiOutFxTest> (*trackerEngine, argFile (i), [] { quit(); });
             return true;
         }
 
         if (auto i = args.indexOf ("--midiintest"); i >= 0)
         {
-            midiInTest = std::make_unique<lt::selftest::MidiInTest> (*trackerEngine, argFile (i), [this] { quit(); });
+            midiInTest = std::make_unique<lt::selftest::MidiInTest> (*trackerEngine, argFile (i), [] { quit(); });
             return true;
         }
 

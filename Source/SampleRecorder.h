@@ -52,7 +52,7 @@ public:
 
         sampleRate = device->getCurrentSampleRate();
         numChannels = numIn;
-        capacity = (int) (maxSeconds * sampleRate);
+        capacity = static_cast<int> (maxSeconds * sampleRate);
 
         if (data.getNumChannels() != numChannels || data.getNumSamples() != capacity)
             data.setSize (numChannels, capacity);

@@ -65,7 +65,7 @@ public:
     {
         const double sr = state->sampleRate.load();
         const auto end = isRecording() ? state->samplesSeen.load() : takeEndSample;
-        return sr > 0 ? (double) juce::jmax ((juce::int64) 0, end - takeStartSample) / sr : 0.0;
+        return sr > 0 ? static_cast<double> (juce::jmax (static_cast<juce::int64> (0), end - takeStartSample)) / sr : 0.0;
     }
 
     /** Takes go here (default ~/Music/LondonTracker). */
@@ -81,7 +81,7 @@ public:
         bool stereo = true;          ///< false = mono (L+R average)
     };
 
-    static constexpr int sampleRates[] = { 11025, 22050, 44100, 48000 };
+    static constexpr std::array<int, 4> sampleRates { 11025, 22050, 44100, 48000 };
 
     Format getFormat() const                        { return format; }
 
@@ -149,10 +149,10 @@ private:
         {
             const double w = juce::MathConstants<double>::twoPi * freq / sr, c = std::cos (w), alpha = std::sin (w) / (2.0 * 0.70710678);
             const double a0 = 1.0 + alpha;
-            b0 = b2 = (float) ((1.0 - c) * 0.5 / a0);
-            b1 = (float) ((1.0 - c) / a0);
-            a1 = (float) (-2.0 * c / a0);
-            a2 = (float) ((1.0 - alpha) / a0);
+            b0 = b2 = static_cast<float> ((1.0 - c) * 0.5 / a0);
+            b1 = static_cast<float> ((1.0 - c) / a0);
+            a1 = static_cast<float> (-2.0 * c / a0);
+            a2 = static_cast<float> ((1.0 - alpha) / a0);
             z1 = z2 = 0.0f;
         }
 
@@ -201,9 +201,9 @@ private:
 
             if (! convert && ! mono)
             {
-                const float* chans[] = { l, r, nullptr };
+                const std::array<const float*, 3> chans { l, r, nullptr };
 
-                if (! state->writer->write (chans, num))
+                if (! state->writer->write (chans.data(), num))
                     state->samplesDropped += num;
 
                 return;
@@ -228,8 +228,8 @@ private:
 
                     if (! convert)
                     {
-                        outL[(size_t) outCount] = a;
-                        outR[(size_t) outCount++] = b;
+                        outL[static_cast<size_t> (outCount)] = a;
+                        outR[static_cast<size_t> (outCount++)] = b;
                         continue;
                     }
 
@@ -239,10 +239,10 @@ private:
                         b = lp[3].process (lp[2].process (b));
                     }
 
-                    while (pos < 1.0 && outCount < (int) outL.size())
+                    while (pos < 1.0 && outCount < static_cast<int> (outL.size()))
                     {
-                        outL[(size_t) outCount] = prevL + (a - prevL) * (float) pos;
-                        outR[(size_t) outCount++] = prevR + (b - prevR) * (float) pos;
+                        outL[static_cast<size_t> (outCount)] = prevL + (a - prevL) * static_cast<float> (pos);
+                        outR[static_cast<size_t> (outCount++)] = prevR + (b - prevR) * static_cast<float> (pos);
                         pos += step;
                     }
 
@@ -253,9 +253,9 @@ private:
 
                 if (outCount > 0)
                 {
-                    const float* chans[] = { outL.data(), outR.data(), nullptr };
+                    const std::array<const float*, 3> chans { outL.data(), outR.data(), nullptr };
 
-                    if (! state->writer->write (chans, outCount))
+                    if (! state->writer->write (chans.data(), outCount))
                         state->samplesDropped += outCount;
                 }
             }
@@ -272,7 +272,7 @@ private:
 
         static constexpr int chunk = 512;
         std::vector<float> outL = std::vector<float> (8192), outR = std::vector<float> (8192);   // chunk / step + slack
-        Biquad lp[4];
+        std::array<Biquad, 4> lp;
         double pos = 0.0;
         float prevL = 0.0f, prevR = 0.0f;
 
@@ -311,7 +311,7 @@ private:
         if (deviceManager.getSampleRate() > 0)
             state->sampleRate = deviceManager.getSampleRate();
 
-        const double sr = (double) format.sampleRate;
+        const double sr = static_cast<double> (format.sampleRate);
         std::unique_ptr<juce::OutputStream> out (file.createOutputStream());
 
         if (out == nullptr)
@@ -375,7 +375,7 @@ private:
             return;
         }
 
-        const auto tailSamples = (juce::int64) (tailSeconds * state->sampleRate.load());
+        const auto tailSamples = static_cast<juce::int64> (tailSeconds * state->sampleRate.load());
         const bool tailDone = state->samplesSeen.load() - tailStartSample >= tailSamples;
 
         // (if the device stops calling back, don't wait forever)

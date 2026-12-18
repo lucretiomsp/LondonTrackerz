@@ -33,7 +33,7 @@ namespace Palette
     const juce::Colour playRow      { 0xff2c5a2c };
     const juce::Colour cursor       { 0xffaaaaff };
     const juce::Colour selection    { 0x553366ff };
-    const juce::Colour columnSelection { 0xc07a2ed0 };   // purple: a whole column selected (Cmd+A)
+    const juce::Colour columnSelection { 0x804a1a8c };   // purple: a whole column selected (Cmd+A)
     const juce::Colour separator    { 0xff555555 };
 
     const juce::Colour valueBg      { 0xff000000 };
@@ -289,7 +289,7 @@ public:
     void drawToggleButton (juce::Graphics& g, juce::ToggleButton& b, bool, bool) override
     {
         const int h = b.getHeight();
-        drawTickBox (g, b, 2.0f, 0.0f, 16.0f, (float) h, b.getToggleState(), b.isEnabled(), false, false);
+        drawTickBox (g, b, 2.0f, 0.0f, 16.0f, static_cast<float> (h), b.getToggleState(), b.isEnabled(), false, false);
         g.setFont (trackerFont (14.0f));
         g.setColour (b.findColour (juce::ToggleButton::textColourId).withMultipliedAlpha (b.isEnabled() ? 1.0f : 0.5f));
         g.drawFittedText (b.getButtonText(), b.getLocalBounds().withTrimmedLeft (24), juce::Justification::centredLeft, 1);
@@ -321,12 +321,12 @@ public:
         if (progress >= 0.0 && progress <= 1.0)
         {
             g.setColour (bar.findColour (juce::ProgressBar::foregroundColourId));
-            g.fillRect (inner.withWidth ((int) (inner.getWidth() * progress)));
+            g.fillRect (inner.withWidth (static_cast<int> (inner.getWidth() * progress)));
         }
         else   // indeterminate: marching block
         {
             const int bw = juce::jmax (12, inner.getWidth() / 6);
-            const int x = (int) ((juce::Time::getMillisecondCounter() / 8) % (juce::uint32) (inner.getWidth() + bw)) - bw;
+            const int x = static_cast<int> ((juce::Time::getMillisecondCounter() / 8) % static_cast<juce::uint32> (inner.getWidth() + bw)) - bw;
             g.setColour (bar.findColour (juce::ProgressBar::foregroundColourId));
             g.fillRect (juce::Rectangle<int> (inner.getX() + x, inner.getY(), bw, inner.getHeight()).getIntersection (inner));
         }
@@ -353,7 +353,7 @@ public:
     void drawButtonText (juce::Graphics& g, juce::TextButton& b, bool, bool isDown) override
     {
         const bool on = b.getToggleState();
-        g.setFont (trackerFont (juce::jmin (15.0f, (float) b.getHeight() * 0.6f)));
+        g.setFont (trackerFont (juce::jmin (15.0f, static_cast<float> (b.getHeight()) * 0.6f)));
         g.setColour (b.findColour (on ? juce::TextButton::textColourOnId : juce::TextButton::textColourOffId)
                        .withMultipliedAlpha (b.isEnabled() ? 1.0f : 0.5f));
 
@@ -515,7 +515,7 @@ public:
     void drawPopupMenuUpDownArrow (juce::Graphics& g, int width, int height, bool isScrollUpArrow) override
     {
         drawPanel (g, { 0, 0, width, height });
-        auto a = juce::Rectangle<float> ((float) width, (float) height).withSizeKeepingCentre (9.0f, 5.0f);
+        auto a = juce::Rectangle<float> (static_cast<float> (width), static_cast<float> (height)).withSizeKeepingCentre (9.0f, 5.0f);
         juce::Path p;
 
         if (isScrollUpArrow)

@@ -99,7 +99,7 @@ MainComponent::MainComponent (TrackerEngine& e)
     mixerView.onEffectsMenu = [this] (int track, int slot, juce::Rectangle<int> area) { showEffectsMenu (track, slot, area); };
 
     // --- values
-    bpmBox.setValue ((int) engine.getBpm(), juce::dontSendNotification);
+    bpmBox.setValue (static_cast<int> (engine.getBpm()), juce::dontSendNotification);
     bpmBox.onValueChange = [this] (int v) { engine.setBpm (v); };
 
     lengthBox.formatter = [] (int v) { return juce::String (v).paddedLeft ('0', 3); };
@@ -135,6 +135,7 @@ MainComponent::MainComponent (TrackerEngine& e)
     patternEditor.preKeyHandler = [this] (const juce::KeyPress& k) { return bankBar.handleClipboardKey (k); };
     patternEditor.onStateChange = [this] { syncFromEditor(); };
     patternEditor.onTrackHeaderClicked = [this] (int track) { showTrackMenu (track); };
+    patternEditor.onScopeClicked = [this] (int) { showView (View::slice); };
 
     // --- MIDI keyboard: notes go to the cursor's track (only written while the pattern view is up)
     midiInput.onNoteOn  = [this] (int note, int velocity) { patternEditor.midiNoteOn (note, velocity, patternEditor.isVisible()); };
@@ -453,7 +454,7 @@ void MainComponent::updateRecButton()
 
     if (rec.isRecording())
     {
-        const int secs = (int) rec.getTakeSeconds();
+        const int secs = static_cast<int> (rec.getTakeSeconds());
         text = "REC " + juce::String (secs / 60) + ":" + juce::String (secs % 60).paddedLeft ('0', 2);
     }
 
@@ -719,10 +720,10 @@ void MainComponent::showScaleMenu()
 
         for (int i = 0; i < Scales::numScales(); ++i)
         {
-            if (group != Scales::all()[(size_t) i].group)
+            if (group != Scales::all()[static_cast<size_t> (i)].group)
                 continue;
 
-            juce::String name (Scales::all()[(size_t) i].name);
+            juce::String name (Scales::all()[static_cast<size_t> (i)].name);
 
             if (i == Scales::chromatic)
                 name << "  (off)";
@@ -985,7 +986,7 @@ void MainComponent::restoreEditorState (const juce::ValueTree& t)
     patternEditor.setOctave (t.getProperty ("octave", patternEditor.getOctave()));
     patternEditor.setDefaultVelocity (t.getProperty ("velocity", patternEditor.getDefaultVelocity()));
     patternEditor.setUsingMidiVelocity (t.getProperty ("midiVelocity", patternEditor.isUsingMidiVelocity()));
-    patternEditor.setCursorTrack (juce::jlimit (0, TrackerEngine::numChannels - 1, (int) t.getProperty ("track", 0)));
+    patternEditor.setCursorTrack (juce::jlimit (0, TrackerEngine::numChannels - 1, static_cast<int> (t.getProperty ("track", 0))));
 
     // Older projects have no scale: off (unknown names too)
     patternEditor.setScale (juce::jmax (0, Scales::indexOf (t.getProperty ("scale").toString())), t.getProperty ("scaleRoot", 0));
@@ -1197,7 +1198,9 @@ juce::PopupMenu MainComponent::createPluginMenu (const juce::Array<juce::PluginD
 
     flushMaker();
 
-    if (plugins.isEmpty())
+    if (engine.isScanningPlugins())
+        pluginMenu.addItem ("(scanning for new plugins...)", false, false, nullptr);
+    else if (plugins.isEmpty())
         pluginMenu.addItem ("(none found - scan first)", false, false, nullptr);
 
     pluginMenu.addSeparator();

@@ -61,7 +61,7 @@ public:
             const bool holdsCurrent = current / PatternBank::patternsPerBank == b;
             const bool holdsQueued  = queued >= 0 && queued / PatternBank::patternsPerBank == b;
 
-            drawCell (g, bankCell (b), juce::String::charToString ((juce::juce_wchar) ('A' + b)),
+            drawCell (g, bankCell (b), juce::String::charToString (static_cast<juce::juce_wchar> ('A' + b)),
                       b == viewBank, hasContent,
                       holdsCurrent ? (playing ? playingColour : Palette::valueText) : juce::Colour(),
                       holdsQueued && blinkOn);
@@ -203,7 +203,7 @@ private:
             random.addSeparator();
 
             for (int i = 0; i < RandomStyles::numStyles(); ++i)
-                random.addItem (RandomStyles::all()[(size_t) i].name, [this, index, i] { onRandom (index, i); });
+                random.addItem (RandomStyles::all()[static_cast<size_t> (i)].name, [this, index, i] { onRandom (index, i); });
 
             m.addSeparator();
             m.addSubMenu ("Random (all tracks)", random);

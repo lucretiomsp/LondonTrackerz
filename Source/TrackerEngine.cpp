@@ -30,7 +30,7 @@ TrackerEngine::TrackerEngine()
 
     for (int i = 0; i < numChannels; ++i)
     {
-        auto& c = channels[(size_t) i];
+        auto& c = channels[static_cast<size_t> (i)];
         c.track = tracks[i];
         c.track->setName ("Track " + juce::String (i + 1));
         c.midiChannel = i + 1;   // channel n -> MIDI channel n
@@ -60,7 +60,7 @@ TrackerEngine::TrackerEngine()
 
         c.sequencer->setPatternBank (&patterns);
         c.sequencer->setTrackIndex (i);
-        c.sequencer->setDestination (0, (uint8_t) (c.midiChannel - 1));
+        c.sequencer->setDestination (0, static_cast<uint8_t> (c.midiChannel - 1));
     }
 
     loadDefaultSamples();
@@ -105,6 +105,7 @@ void TrackerEngine::ensureStereoOutput()
 
 TrackerEngine::~TrackerEngine()
 {
+    autoScan = nullptr;   // waits for the scan thread (aborts the plugin being scanned)
     stopTimer();
     onLearnCC = nullptr;
     sampleRecorder = nullptr;
@@ -189,7 +190,7 @@ const TrackerSequencerPlugin& TrackerEngine::getLeadSequencer() const
     // sequencers stand still: follow the first track that is actually running.
     for (int i = 0; i < numChannels; ++i)
         if (isAudible (i))
-            return *channels[(size_t) i].sequencer;
+            return *channels[static_cast<size_t> (i)].sequencer;
 
     return *channels[0].sequencer;
 }
@@ -290,13 +291,13 @@ void TrackerEngine::setMidiChannel (int channel, int midiChannel)
 {
     auto& c = ch (channel);
     c.midiChannel = juce::jlimit (1, 16, midiChannel);
-    c.sequencer->setDestination (0, (uint8_t) (c.midiChannel - 1));
+    c.sequencer->setDestination (0, static_cast<uint8_t> (c.midiChannel - 1));
     sendChangeMessage();
 }
 
 bool TrackerEngine::isMuted (int channel) const
 {
-    return channels[(size_t) channel].track->isMuted (false);
+    return channels[static_cast<size_t> (channel)].track->isMuted (false);
 }
 
 void TrackerEngine::setMuted (int channel, bool shouldMute)
@@ -307,7 +308,7 @@ void TrackerEngine::setMuted (int channel, bool shouldMute)
 
 bool TrackerEngine::isSoloed (int channel) const
 {
-    return channels[(size_t) juce::jlimit (0, numChannels - 1, channel)].track->isSolo (false);
+    return channels[static_cast<size_t> (juce::jlimit (0, numChannels - 1, channel))].track->isSolo (false);
 }
 
 void TrackerEngine::setSoloed (int channel, bool shouldSolo)
@@ -326,7 +327,7 @@ void TrackerEngine::setSoloExclusive (int channel)
             alreadyExclusive = false;
 
     for (int i = 0; i < numChannels; ++i)
-        channels[(size_t) i].track->setSolo (i == channel && ! alreadyExclusive);
+        channels[static_cast<size_t> (i)].track->setSolo (i == channel && ! alreadyExclusive);
 
     sendChangeMessage();
 }
@@ -434,9 +435,9 @@ double TrackerEngine::detectSampleBpm (int channel)
     {
         const int offset = fed % length;
         const int num = juce::jmin (blockSize, length - offset, total - fed);
-        const float* ptrs[2] = { c.sample->getReadPointer (0, start + offset),
-                                 c.sample->getReadPointer (chans - 1, start + offset) };
-        detect.processSection (ptrs, num);
+        const std::array<const float*, 2> ptrs { c.sample->getReadPointer (0, start + offset),
+                                                  c.sample->getReadPointer (chans - 1, start + offset) };
+        detect.processSection (ptrs.data(), num);
         fed += num;
     }
 
@@ -444,7 +445,7 @@ double TrackerEngine::detectSampleBpm (int channel)
 
     bool snapped = false;
 
-    if (bpm > 0.0 && te::TempoDetect::getSensibleRange().contains ((float) bpm))
+    if (bpm > 0.0 && te::TempoDetect::getSensibleRange().contains (static_cast<float> (bpm)))
     {
         // A loop: a whole number of beats over the range gives the exact tempo
         if (const auto beats = std::round (seconds * bpm / 60.0); beats >= 1.0)
@@ -494,7 +495,7 @@ bool TrackerEngine::repitchToTempo (int channel)
 
 juce::String TrackerEngine::describeChannel (int channel) const
 {
-    const auto& c = channels[(size_t) channel];
+    const auto& c = channels[static_cast<size_t> (channel)];
 
     if (c.mode == Mode::midiOut)
         return "MIDI CH " + juce::String (c.midiChannel);
@@ -686,11 +687,11 @@ juce::String TrackerEngine::loadEffect (int channel, int slot, const juce::Plugi
     if (ext == nullptr)
         return error;
 
-    if (c.effects[(size_t) slot] != nullptr)
+    if (c.effects[static_cast<size_t> (slot)] != nullptr)
     {
-        forgetCcMappings (c, c.effects[(size_t) slot].get());
-        c.effects[(size_t) slot]->hideWindowForShutdown();
-        c.effects[(size_t) slot]->deleteFromParent();
+        forgetCcMappings (c, c.effects[static_cast<size_t> (slot)].get());
+        c.effects[static_cast<size_t> (slot)]->hideWindowForShutdown();
+        c.effects[static_cast<size_t> (slot)]->deleteFromParent();
     }
 
     // After the sound source and any filled earlier slot, so the chain order is the slot order
@@ -700,13 +701,13 @@ juce::String TrackerEngine::loadEffect (int channel, int slot, const juce::Plugi
         anchor = c.instrument.get();
 
     for (int i = 0; i < slot; ++i)
-        if (c.effects[(size_t) i] != nullptr)
-            anchor = c.effects[(size_t) i].get();
+        if (c.effects[static_cast<size_t> (i)] != nullptr)
+            anchor = c.effects[static_cast<size_t> (i)].get();
 
     const int index = c.track->pluginList.indexOf (anchor) + 1;
     c.track->pluginList.insertPlugin (te::Plugin::Ptr (ext.get()), index, nullptr);
-    c.effects[(size_t) slot] = ext;
-    c.effectBypassed[(size_t) slot] = false;
+    c.effects[static_cast<size_t> (slot)] = ext;
+    c.effectBypassed[static_cast<size_t> (slot)] = false;
 
     updatePluginEnablement (c);
     sendChangeMessage();
@@ -718,7 +719,7 @@ void TrackerEngine::removeEffect (int channel, int slot)
     if (! juce::isPositiveAndBelow (slot, maxEffects))
         return;
 
-    auto& fx = ch (channel).effects[(size_t) slot];
+    auto& fx = ch (channel).effects[static_cast<size_t> (slot)];
 
     if (fx == nullptr)
         return;
@@ -727,7 +728,7 @@ void TrackerEngine::removeEffect (int channel, int slot)
     fx->hideWindowForShutdown();
     fx->deleteFromParent();
     fx = nullptr;
-    ch (channel).effectBypassed[(size_t) slot] = false;
+    ch (channel).effectBypassed[static_cast<size_t> (slot)] = false;
     sendChangeMessage();
 }
 
@@ -736,14 +737,14 @@ te::ExternalPlugin* TrackerEngine::getEffect (int channel, int slot) const
     if (! juce::isPositiveAndBelow (slot, maxEffects))
         return nullptr;
 
-    return channels[(size_t) channel].effects[(size_t) slot].get();
+    return channels[static_cast<size_t> (channel)].effects[static_cast<size_t> (slot)].get();
 }
 
 int TrackerEngine::getNumEffects (int channel) const
 {
     int n = 0;
 
-    for (auto& fx : channels[(size_t) channel].effects)
+    for (auto& fx : channels[static_cast<size_t> (channel)].effects)
         n += fx != nullptr ? 1 : 0;
 
     return n;
@@ -751,7 +752,7 @@ int TrackerEngine::getNumEffects (int channel) const
 
 bool TrackerEngine::isEffectBypassed (int channel, int slot) const
 {
-    return juce::isPositiveAndBelow (slot, maxEffects) && channels[(size_t) channel].effectBypassed[(size_t) slot];
+    return juce::isPositiveAndBelow (slot, maxEffects) && channels[static_cast<size_t> (channel)].effectBypassed[static_cast<size_t> (slot)];
 }
 
 void TrackerEngine::setEffectBypassed (int channel, int slot, bool shouldBypass)
@@ -760,7 +761,7 @@ void TrackerEngine::setEffectBypassed (int channel, int slot, bool shouldBypass)
         return;
 
     auto& c = ch (channel);
-    c.effectBypassed[(size_t) slot] = shouldBypass;
+    c.effectBypassed[static_cast<size_t> (slot)] = shouldBypass;
     updatePluginEnablement (c);
     sendChangeMessage();
 }
@@ -773,7 +774,7 @@ void TrackerEngine::showEffectEditor (int channel, int slot)
 //==============================================================================
 float TrackerEngine::getChannelGainDb (int channel) const
 {
-    if (auto* v = channels[(size_t) juce::jlimit (0, numChannels - 1, channel)].track->getVolumePlugin())
+    if (auto* v = channels[static_cast<size_t> (juce::jlimit (0, numChannels - 1, channel))].track->getVolumePlugin())
         return v->getVolumeDb();
 
     return 0.0f;
@@ -790,7 +791,7 @@ void TrackerEngine::setChannelGainDb (int channel, float dB)
 
 float TrackerEngine::getChannelPan (int channel) const
 {
-    if (auto* v = channels[(size_t) juce::jlimit (0, numChannels - 1, channel)].track->getVolumePlugin())
+    if (auto* v = channels[static_cast<size_t> (juce::jlimit (0, numChannels - 1, channel))].track->getVolumePlugin())
         return v->getPan();
 
     return 0.0f;
@@ -825,7 +826,7 @@ void TrackerEngine::setMasterGainDb (float dB)
 std::pair<float, float> TrackerEngine::getAndClearLevels (int channel)
 {
     const bool isMaster = channel < 0 || channel >= numChannels;
-    auto& m = meters[isMaster ? (size_t) numChannels : (size_t) channel];
+    auto& m = meters[isMaster ? static_cast<size_t> (numChannels) : static_cast<size_t> (channel)];
 
     te::LevelMeasurer* measurer = nullptr;
 
@@ -883,7 +884,7 @@ juce::String TrackerEngine::loadMasterEffect (int slot, const juce::PluginDescri
 
     auto& list = edit->getMasterPluginList();
 
-    if (auto& old = masterEffects[(size_t) slot]; old != nullptr)
+    if (auto& old = masterEffects[static_cast<size_t> (slot)]; old != nullptr)
     {
         old->hideWindowForShutdown();
         old->deleteFromParent();
@@ -894,12 +895,12 @@ juce::String TrackerEngine::loadMasterEffect (int slot, const juce::PluginDescri
     int index = 0;
 
     for (int i = 0; i < slot; ++i)
-        if (auto& fx = masterEffects[(size_t) i]; fx != nullptr)
+        if (auto& fx = masterEffects[static_cast<size_t> (i)]; fx != nullptr)
             index = list.indexOf (fx.get()) + 1;
 
     list.insertPlugin (te::Plugin::Ptr (ext.get()), index, nullptr);
-    masterEffects[(size_t) slot] = ext;
-    masterEffectBypassed[(size_t) slot] = false;
+    masterEffects[static_cast<size_t> (slot)] = ext;
+    masterEffectBypassed[static_cast<size_t> (slot)] = false;
     ext->setEnabled (true);
 
     sendChangeMessage();
@@ -911,7 +912,7 @@ void TrackerEngine::removeMasterEffect (int slot)
     if (! juce::isPositiveAndBelow (slot, maxEffects))
         return;
 
-    auto& fx = masterEffects[(size_t) slot];
+    auto& fx = masterEffects[static_cast<size_t> (slot)];
 
     if (fx == nullptr)
         return;
@@ -919,13 +920,13 @@ void TrackerEngine::removeMasterEffect (int slot)
     fx->hideWindowForShutdown();
     fx->deleteFromParent();
     fx = nullptr;
-    masterEffectBypassed[(size_t) slot] = false;
+    masterEffectBypassed[static_cast<size_t> (slot)] = false;
     sendChangeMessage();
 }
 
 te::ExternalPlugin* TrackerEngine::getMasterEffect (int slot) const
 {
-    return juce::isPositiveAndBelow (slot, maxEffects) ? masterEffects[(size_t) slot].get() : nullptr;
+    return juce::isPositiveAndBelow (slot, maxEffects) ? masterEffects[static_cast<size_t> (slot)].get() : nullptr;
 }
 
 int TrackerEngine::getNumMasterEffects() const
@@ -940,7 +941,7 @@ int TrackerEngine::getNumMasterEffects() const
 
 bool TrackerEngine::isMasterEffectBypassed (int slot) const
 {
-    return juce::isPositiveAndBelow (slot, maxEffects) && masterEffectBypassed[(size_t) slot];
+    return juce::isPositiveAndBelow (slot, maxEffects) && masterEffectBypassed[static_cast<size_t> (slot)];
 }
 
 void TrackerEngine::setMasterEffectBypassed (int slot, bool shouldBypass)
@@ -948,9 +949,9 @@ void TrackerEngine::setMasterEffectBypassed (int slot, bool shouldBypass)
     if (! juce::isPositiveAndBelow (slot, maxEffects))
         return;
 
-    masterEffectBypassed[(size_t) slot] = shouldBypass;
+    masterEffectBypassed[static_cast<size_t> (slot)] = shouldBypass;
 
-    if (auto& fx = masterEffects[(size_t) slot]; fx != nullptr)
+    if (auto& fx = masterEffects[static_cast<size_t> (slot)]; fx != nullptr)
         fx->setEnabled (! shouldBypass);
 
     sendChangeMessage();
@@ -966,7 +967,7 @@ int TrackerEngine::getChannelOf (const te::Plugin& p) const
 {
     for (int i = 0; i < numChannels; ++i)
     {
-        const auto& c = channels[(size_t) i];
+        const auto& c = channels[static_cast<size_t> (i)];
 
         if (c.instrument.get() == &p)
             return i;
@@ -993,7 +994,7 @@ std::vector<TrackerEngine::CcMapping> TrackerEngine::getCcMappings (const te::Pl
     if (channel < 0)
         return result;
 
-    for (auto& t : channels[(size_t) channel].ccTargets)
+    for (auto& t : channels[static_cast<size_t> (channel)].ccTargets)
     {
         if (t.plugin.get() != &p)
             continue;
@@ -1117,9 +1118,41 @@ void TrackerEngine::timerCallback()
     pluginErrors = std::move (errors);
 }
 
+void TrackerEngine::startPluginAutoScan()
+{
+    if (autoScan == nullptr)
+        autoScan = std::make_unique<PluginAutoScanner> (engine);
+
+    autoScan->start();
+}
+
+bool TrackerEngine::isScanningPlugins() const
+{
+    return autoScan != nullptr && autoScan->isScanning();
+}
+
+std::optional<juce::PluginDescription> TrackerEngine::scanForMissingPlugin (const juce::PluginDescription& saved)
+{
+    // Tracktion's scanner can't run twice at once: pause the background scan, resume it after
+    const bool wasScanning = isScanningPlugins();
+
+    if (wasScanning)
+        autoScan->stop();
+
+    auto found = PluginAutoScanner::scanFor (engine, saved);
+
+    if (wasScanning)
+        autoScan->start();
+
+    return found;
+}
+
 void TrackerEngine::showPluginList()
 {
     auto& pm = engine.getPluginManager();
+
+    if (autoScan != nullptr)
+        autoScan->stop();   // the window's own scan uses the same scanner
 
     juce::DialogWindow::LaunchOptions o;
     o.dialogTitle = cmajor::isAvailable() ? "Plugins (scan for VST3 / AU / Cmajor instruments and effects)"
@@ -1149,9 +1182,9 @@ juce::String TrackerEngine::loadSample (int channel, const juce::File& file)
         return "Unsupported audio file";
 
     constexpr double maxSeconds = 600.0;
-    const auto numSamples = (int) std::min<juce::int64> (reader->lengthInSamples,
-                                                         (juce::int64) (maxSeconds * reader->sampleRate));
-    const int numChannelsInFile = (int) juce::jlimit (1u, 2u, reader->numChannels);
+    const auto numSamples = static_cast<int> (std::min<juce::int64> (reader->lengthInSamples,
+                                                         static_cast<juce::int64> (maxSeconds * reader->sampleRate)));
+    const int numChannelsInFile = static_cast<int> (juce::jlimit (1u, 2u, reader->numChannels));
 
     if (numSamples <= 0)
         return "Empty audio file";
@@ -1240,7 +1273,7 @@ void TrackerEngine::resetToDefaults()
 
         removeInstrument (i);
 
-        auto& c = channels[(size_t) i];
+        auto& c = channels[static_cast<size_t> (i)];
         c.track->setMute (false);
         c.track->setSolo (false);
         setChannelGainDb (i, 0.0f);
@@ -1277,8 +1310,8 @@ void TrackerEngine::setSlices (int channel, std::vector<int> newSlices)
                                      [length] (int s) { return s < 0 || (s > 0 && s >= length); }),
                      newSlices.end());
 
-    if ((int) newSlices.size() > SlicerSamplerPlugin::maxSlices)
-        newSlices.resize ((size_t) SlicerSamplerPlugin::maxSlices);
+    if (static_cast<int> (newSlices.size()) > SlicerSamplerPlugin::maxSlices)
+        newSlices.resize (static_cast<size_t> (SlicerSamplerPlugin::maxSlices));
 
     c.slices = std::move (newSlices);
     c.slicer->setSlices (c.slices);
@@ -1328,13 +1361,13 @@ void TrackerEngine::auditionSlice (int channel, int index, bool start)
 
     if (start)
     {
-        seq.sendLivePacket (midi2::controlChange (seq.getGroup(), seq.getChannel(), (uint8_t) ch (channel).sliceCC,
-                                                  midi2::value7To32 ((uint8_t) juce::jlimit (0, 127, index))));
-        seq.sendLivePacket (midi2::noteOn (seq.getGroup(), seq.getChannel(), (uint8_t) rootNote, midi2::velocity7To16 (0x7f)));
+        seq.sendLivePacket (midi2::controlChange (seq.getGroup(), seq.getChannel(), static_cast<uint8_t> (ch (channel).sliceCC),
+                                                  midi2::value7To32 (static_cast<uint8_t> (juce::jlimit (0, 127, index)))));
+        seq.sendLivePacket (midi2::noteOn (seq.getGroup(), seq.getChannel(), static_cast<uint8_t> (rootNote), midi2::velocity7To16 (0x7f)));
     }
     else
     {
-        seq.sendLivePacket (midi2::noteOff (seq.getGroup(), seq.getChannel(), (uint8_t) rootNote));
+        seq.sendLivePacket (midi2::noteOff (seq.getGroup(), seq.getChannel(), static_cast<uint8_t> (rootNote)));
     }
 }
 
@@ -1350,8 +1383,8 @@ void TrackerEngine::auditionFrom (int channel, int startSample)
 
     int index = 0;
 
-    for (int i = 0; i < (int) c.slices.size(); ++i)
-        if (c.slices[(size_t) i] <= startSample)
+    for (int i = 0; i < static_cast<int> (c.slices.size()); ++i)
+        if (c.slices[static_cast<size_t> (i)] <= startSample)
             index = i;
 
     c.previewSlice = index;
@@ -1375,13 +1408,13 @@ void TrackerEngine::auditionNoteOn (int channel, int note, uint8_t velocity)
 {
     auto& seq = *ch (channel).sequencer;
     seq.sendLivePacket (midi2::noteOn (seq.getGroup(), seq.getChannel(),
-                                       (uint8_t) juce::jlimit (0, 127, note), midi2::velocity7To16 (velocity)));
+                                       static_cast<uint8_t> (juce::jlimit (0, 127, note)), midi2::velocity7To16 (velocity)));
 }
 
 void TrackerEngine::auditionNoteOff (int channel, int note)
 {
     auto& seq = *ch (channel).sequencer;
-    seq.sendLivePacket (midi2::noteOff (seq.getGroup(), seq.getChannel(), (uint8_t) juce::jlimit (0, 127, note)));
+    seq.sendLivePacket (midi2::noteOff (seq.getGroup(), seq.getChannel(), static_cast<uint8_t> (juce::jlimit (0, 127, note))));
 }
 
 //==============================================================================
@@ -1460,7 +1493,7 @@ bool TrackerEngine::renderToFile (const juce::File& file, double seconds)
 
     for (int i = 0; i < numChannels; ++i)
     {
-        auto& c = channels[(size_t) i];
+        auto& c = channels[static_cast<size_t> (i)];
         c.sequencer->setStartRow (0);
 
         // Only what you'd hear: Tracktion's renderer un-mutes and solo-isolates the tracks it is
@@ -1501,7 +1534,7 @@ juce::File TrackerEngine::createDefaultSample()
         return file;
 
     const double sr = 44100.0;
-    const int numSamples = (int) (sr * 1.2);
+    const int numSamples = static_cast<int> (sr * 1.2);
     const double hz = juce::MidiMessage::getMidiNoteInHertz (rootNote);
 
     juce::AudioBuffer<float> buffer (1, numSamples);
@@ -1514,7 +1547,7 @@ juce::File TrackerEngine::createDefaultSample()
         // Plain 8-bit-console pulse: 25% duty, short decay, volume stepped in 16 levels like a chip's 4-bit envelope.
         const double env = std::floor (std::exp (-t * 5.0) * 15.0 + 0.5) / 15.0 * std::min (1.0, t * 400.0);
         const double square = phase < 0.25 ? 1.0 : -1.0;
-        d[i] = (float) (0.5 * env * square);
+        d[i] = static_cast<float> (0.5 * env * square);
 
         phase += hz / sr;
         phase -= std::floor (phase);

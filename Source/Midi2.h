@@ -26,14 +26,14 @@ namespace ump = juce::universal_midi_packets;
 */
 constexpr uint32_t scaleUp (uint32_t srcVal, uint8_t srcBits, uint8_t dstBits) noexcept
 {
-    const uint8_t scaleBits = (uint8_t) (dstBits - srcBits);
+    const uint8_t scaleBits = static_cast<uint8_t> (dstBits - srcBits);
     uint32_t bitShiftedValue = srcVal << scaleBits;
     const uint32_t srcCenter = 1u << (srcBits - 1);
 
     if (srcVal <= srcCenter)
         return bitShiftedValue;
 
-    const uint8_t repeatBits = (uint8_t) (srcBits - 1);
+    const uint8_t repeatBits = static_cast<uint8_t> (srcBits - 1);
     const uint32_t repeatMask = (1u << repeatBits) - 1;
     uint32_t repeatValue = srcVal & repeatMask;
 
@@ -49,7 +49,7 @@ constexpr uint32_t scaleUp (uint32_t srcVal, uint8_t srcBits, uint8_t dstBits) n
     return bitShiftedValue;
 }
 
-constexpr uint16_t velocity7To16 (uint8_t v) noexcept   { return (uint16_t) scaleUp (v & 0x7fu, 7, 16); }
+constexpr uint16_t velocity7To16 (uint8_t v) noexcept   { return static_cast<uint16_t> (scaleUp (v & 0x7fu, 7, 16)); }
 constexpr uint32_t value7To32 (uint8_t v) noexcept      { return scaleUp (v & 0x7fu, 7, 32); }
 
 static_assert (value7To32 (0x7f) == 0xffffffffu && value7To32 (0x40) == 0x80000000u && value7To32 (0) == 0);
@@ -98,9 +98,9 @@ inline ump::PacketX2 programChange (uint8_t group, uint8_t channel, uint8_t prog
 
 //==============================================================================
 /** MIDI 2.0 spec "Min-Center-Max" downscaling (simple bit shift for downscale). */
-constexpr uint8_t  scale16To7  (uint16_t v) noexcept { return (uint8_t) (v >> 9); }
-constexpr uint8_t  scale32To7  (uint32_t v) noexcept { return (uint8_t) (v >> 25); }
-constexpr uint16_t scale32To14 (uint32_t v) noexcept { return (uint16_t) (v >> 18); }
+constexpr uint8_t  scale16To7  (uint16_t v) noexcept { return static_cast<uint8_t> (v >> 9); }
+constexpr uint8_t  scale32To7  (uint32_t v) noexcept { return static_cast<uint8_t> (v >> 25); }
+constexpr uint16_t scale32To14 (uint32_t v) noexcept { return static_cast<uint16_t> (v >> 18); }
 
 //==============================================================================
 /** Anything that can receive MIDI 2.0 packets. Called on the audio thread. */
@@ -136,23 +136,23 @@ public:
         if (ump::Utils::getMessageType (w0) != ump::Utils::MessageKind::channelVoice2)
             return;
 
-        const int channel = (int) ump::Utils::getChannel (w0) + 1;   // MidiMessage channels are 1-based
-        const auto status = (uint8_t) ump::Utils::getStatus (w0);
-        const int index   = (int) ((w0 >> 8) & 0x7f);
+        const int channel = static_cast<int> (ump::Utils::getChannel (w0)) + 1;   // MidiMessage channels are 1-based
+        const auto status = static_cast<uint8_t> (ump::Utils::getStatus (w0));
+        const int index   = static_cast<int> ((w0 >> 8) & 0x7f);
 
         switch (status)
         {
             case 0x9:
             {
                 // MIDI 2.0 allows velocity 0 note-ons; MIDI 1.0 would read that as note-off
-                const auto v = std::max<uint8_t> (1, scale16To7 ((uint16_t) (w1 >> 16)));
-                add (juce::MidiMessage::noteOn (channel, index, (juce::uint8) v), timeInBlock);
+                const auto v = std::max<uint8_t> (1, scale16To7 (static_cast<uint16_t> (w1 >> 16)));
+                add (juce::MidiMessage::noteOn (channel, index, static_cast<juce::uint8> (v)), timeInBlock);
                 break;
             }
-            case 0x8:  add (juce::MidiMessage::noteOff (channel, index, (juce::uint8) scale16To7 ((uint16_t) (w1 >> 16))), timeInBlock); break;
+            case 0x8:  add (juce::MidiMessage::noteOff (channel, index, static_cast<juce::uint8> (scale16To7 (static_cast<uint16_t> (w1 >> 16)))), timeInBlock); break;
             case 0xa:  add (juce::MidiMessage::aftertouchChange (channel, index, scale32To7 (w1)), timeInBlock); break;
             case 0xb:  add (juce::MidiMessage::controllerEvent (channel, index, scale32To7 (w1)), timeInBlock); break;
-            case 0xc:  add (juce::MidiMessage::programChange (channel, (int) ((w1 >> 24) & 0x7f)), timeInBlock); break;
+            case 0xc:  add (juce::MidiMessage::programChange (channel, static_cast<int> ((w1 >> 24) & 0x7f)), timeInBlock); break;
             case 0xd:  add (juce::MidiMessage::channelPressureChange (channel, scale32To7 (w1)), timeInBlock); break;
             case 0xe:  add (juce::MidiMessage::pitchWheel (channel, scale32To14 (w1)), timeInBlock); break;
             default:   break;   // per-note / registered controllers etc. have no MIDI 1.0 equivalent
@@ -180,8 +180,8 @@ public:
     {
         const auto scope = fifo.write (1);
 
-        if (scope.blockSize1 > 0)       buffer[(size_t) scope.startIndex1] = p;
-        else if (scope.blockSize2 > 0)  buffer[(size_t) scope.startIndex2] = p;
+        if (scope.blockSize1 > 0)       buffer[static_cast<size_t> (scope.startIndex1)] = p;
+        else if (scope.blockSize2 > 0)  buffer[static_cast<size_t> (scope.startIndex2)] = p;
         else                            return false;
 
         return true;
@@ -192,8 +192,8 @@ public:
     {
         const auto scope = fifo.read (fifo.getNumReady());
 
-        for (int i = 0; i < scope.blockSize1; ++i)  fn (buffer[(size_t) (scope.startIndex1 + i)]);
-        for (int i = 0; i < scope.blockSize2; ++i)  fn (buffer[(size_t) (scope.startIndex2 + i)]);
+        for (int i = 0; i < scope.blockSize1; ++i)  fn (buffer[static_cast<size_t> (scope.startIndex1 + i)]);
+        for (int i = 0; i < scope.blockSize2; ++i)  fn (buffer[static_cast<size_t> (scope.startIndex2 + i)]);
     }
 
 private:

@@ -75,18 +75,18 @@ struct Scales
 
     static constexpr int chromatic = 0;
 
-    static int numScales()                          { return (int) all().size(); }
+    static int numScales()                          { return static_cast<int> (all().size()); }
 
     static const Scale& get (int index)
     {
-        return all()[(size_t) juce::jlimit (0, numScales() - 1, index)];
+        return all()[static_cast<size_t> (juce::jlimit (0, numScales() - 1, index))];
     }
 
     /** Index by name (projects), or -1. */
     static int indexOf (const juce::String& name)
     {
         for (int i = 0; i < numScales(); ++i)
-            if (name.equalsIgnoreCase (all()[(size_t) i].name))
+            if (name.equalsIgnoreCase (all()[static_cast<size_t> (i)].name))
                 return i;
 
         return -1;
@@ -94,8 +94,8 @@ struct Scales
 
     static const char* rootName (int root)
     {
-        static const char* names[] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
-        return names[((root % 12) + 12) % 12];
+        static constexpr std::array<const char*, 12> names { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+        return names[static_cast<size_t> (((root % 12) + 12) % 12)];
     }
 
     static bool contains (int scaleIndex, int root, int note)

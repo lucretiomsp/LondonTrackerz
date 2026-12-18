@@ -42,8 +42,8 @@ namespace FillExpression
 
         onsets = std::clamp (onsets, 0, steps);
 
-        std::vector<std::vector<bool>> a (onsets, std::vector<bool> { true });
-        std::vector<std::vector<bool>> b (steps - onsets, std::vector<bool> { false });
+        std::vector<std::vector<bool>> a (static_cast<size_t> (onsets), std::vector<bool> { true });
+        std::vector<std::vector<bool>> b (static_cast<size_t> (steps - onsets), std::vector<bool> { false });
 
         while (std::min (a.size(), b.size()) > 1)
         {
@@ -58,7 +58,7 @@ namespace FillExpression
             }
 
             const auto& longer = a.size() > m ? a : b;
-            remainder.assign (longer.begin() + (long) m, longer.end());
+            remainder.assign (longer.begin() + static_cast<long> (m), longer.end());
 
             a = std::move (paired);
             b = std::move (remainder);
@@ -69,7 +69,7 @@ namespace FillExpression
 
         if (! out.empty() && rotation != 0)
         {
-            const int n = (int) out.size();
+            const int n = static_cast<int> (out.size());
             const int r = ((rotation % n) + n) % n;
             std::rotate (out.begin(), out.begin() + r, out.end());
         }
@@ -85,7 +85,7 @@ namespace FillExpression
         const std::string s = text;
         size_t i = 0;
 
-        auto skipSpaces = [&] { while (i < s.size() && std::isspace ((unsigned char) s[i])) ++i; };
+        auto skipSpaces = [&] { while (i < s.size() && std::isspace (static_cast<unsigned char> (s[i]))) ++i; };
         auto fail = [&] (const std::string& message) { result.error = message; return result; };
 
         // --- receiver: a literal array of integers  #( 5 16 )
@@ -114,7 +114,7 @@ namespace FillExpression
             }
 
             const size_t from = i;
-            while (i < s.size() && std::isdigit ((unsigned char) s[i]))  ++i;
+            while (i < s.size() && std::isdigit (static_cast<unsigned char> (s[i])))  ++i;
 
             if (i == from)
                 return fail (std::string ("Unexpected '") + s[from] + "' in the array - " + example);
@@ -128,7 +128,7 @@ namespace FillExpression
         // --- the unary message:  euclidean
         skipSpaces();
         const size_t from = i;
-        while (i < s.size() && (std::isalnum ((unsigned char) s[i]) || s[i] == '_'))  ++i;
+        while (i < s.size() && (std::isalnum (static_cast<unsigned char> (s[i])) || s[i] == '_'))  ++i;
         const std::string selector = s.substr (from, i - from);
         skipSpaces();
 
