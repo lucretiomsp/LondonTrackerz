@@ -1611,27 +1611,121 @@ void PatternEditor::transposeSelection (int semitones)
     repaint();
 }
 
-void PatternEditor::fadeSelection (bool fadeIn)
+void PatternEditor::fadeSelection (bool fadeIn, FadeTarget target, int lo, int hi, FxSlot write)
 {
     const auto rows = getSelectedRows();
     const auto tracks = getSelectedTracks();
     const int span = juce::jmax (1, rows.getLength() - 1);
+    lo = juce::jlimit (0, 127, lo);
+    hi = juce::jlimit (0, 127, hi);
 
     for (int t = tracks.getStart(); t < tracks.getEnd(); ++t)
         for (int r = rows.getStart(); r < rows.getEnd(); ++r)
         {
             auto s = pattern->getStep (t, r);
-
-            if (! s.isNote())
-                continue;
-
             const float pos = (float) (r - rows.getStart()) / (float) span;   // 0..1 down the selection
             const float level = fadeIn ? pos : 1.0f - pos;
-            s.velocity = (uint8_t) juce::jlimit (1, 127, juce::roundToInt (level * 127.0f));
+            const auto value = (uint8_t) juce::jlimit (0, 127, juce::roundToInt ((float) lo + level * (float) (hi - lo)));
+
+            if (target == FadeTarget::velocity)
+            {
+                if (! s.isNote())
+                    continue;
+
+                s.velocity = value;
+            }
+            else
+            {
+                auto& slot = s.fx[target == FadeTarget::fx1 ? 0 : 1];
+
+                if (! write.isEmpty())
+                    slot = write;              // a typed command goes on every row, replacing the slot
+                else if (slot.isEmpty())
+                    continue;
+
+                slot.value = value;
+            }
+
             pattern->setStep (t, r, s);
         }
 
     repaint();
+}
+
+juce::String PatternEditor::fadeWithText (const juce::String& text)
+{
+    const bool isFx = pendingFadeTarget != FadeTarget::velocity;
+    const juce::String usage = isFx ? "Enter [CMD[IDX]] MIN MAX in hex, e.g. C1B 01 7F, Y 10 7F or 01 7F"
+                                    : "Enter MIN and MAX as hex 00..7F, e.g. 10 7F";
+
+    // '-' separates too, so the tracker spelling "Y -- 10 7F" works
+    auto parts = juce::StringArray::fromTokens (text.toUpperCase().replaceCharacters (",-;", "   "), " ", "");
+    parts.removeEmptyStrings();   // runs of separators leave empty tokens
+
+    auto isHexByte = [] (const juce::String& s)
+    {
+        return s.isNotEmpty() && s.length() <= 2 && s.containsOnly ("0123456789ABCDEF") && s.getHexValue32() <= 127;
+    };
+
+    // Two tokens = MIN MAX only. Three or four = a command first: "C1B" / "Y", or "C" "1B"
+    FxSlot write;
+
+    if (parts.size() == 3 || parts.size() == 4)
+    {
+        if (! isFx)
+            return "Velocity fades take no command: " + usage;
+
+        const auto cmd = parts[0];
+        const int c = (int) cmd[0];
+
+        if (! Fx::isValid (c))
+            return "Unknown FX command " + juce::String::charToString ((juce::juce_wchar) c) + ": " + usage;
+
+        auto index = parts.size() == 4 ? parts[1] : cmd.substring (1);
+
+        if (parts.size() == 4 && cmd.length() != 1)
+            return usage;
+
+        if (Fx::usesIndex (c) && ! isHexByte (index))
+            return cmd.substring (0, 1) + " needs an index 00..7F, e.g. " + cmd.substring (0, 1) + "1B 01 7F";
+
+        if (! Fx::usesIndex (c) && index.isNotEmpty())
+            return cmd.substring (0, 1) + " takes no index, e.g. " + cmd.substring (0, 1) + " 01 7F";
+
+        write.command = (uint8_t) c;
+        write.index = (uint8_t) (Fx::usesIndex (c) ? index.getHexValue32() : 0);
+        parts.removeRange (0, parts.size() - 2);
+    }
+
+    if (parts.size() != 2 || ! isHexByte (parts[0]) || ! isHexByte (parts[1]))
+        return usage;
+
+    (isFx ? lastFxFadeText : lastFadeText) = text.trim();
+    performUndoable ([this, lo = parts[0].getHexValue32(), hi = parts[1].getHexValue32(), write]
+                     { fadeSelection (pendingFadeIn, pendingFadeTarget, lo, hi, write); });
+    return {};
+}
+
+void PatternEditor::openFadePromptAsync (bool fadeIn, FadeTarget target, juce::Point<int> near)
+{
+    pendingFadeIn = fadeIn;
+    pendingFadeTarget = target;
+
+    juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<PatternEditor> (this), near]
+    {
+        if (sp == nullptr)
+            return;
+
+        const bool isFx = sp->pendingFadeTarget != FadeTarget::velocity;
+        const char* what = ! isFx ? "VELOCITY  (MIN MAX)"
+                         : sp->pendingFadeTarget == FadeTarget::fx1 ? "FX1  (CMD MIN MAX)" : "FX2  (CMD MIN MAX)";
+        auto p = std::make_unique<FillPrompt> (isFx ? sp->lastFxFadeText : sp->lastFadeText,
+                                               juce::String (sp->pendingFadeIn ? "FADE IN " : "FADE OUT ") + what,
+                                               isFx ? "C1B 01 7F = CC 1B on every row; 01 7F = only rows with a command"
+                                                    : "hex 00..7F, e.g. 10 7F");
+        p->onSubmit = [sp] (const juce::String& text) { return sp != nullptr ? sp->fadeWithText (text) : juce::String(); };
+        sp->showPrompt (std::move (p), near);
+    });
 }
 
 juce::String PatternEditor::transposeWithText (const juce::String& text)
@@ -1733,9 +1827,18 @@ void PatternEditor::showContextMenu()
     m.addItem ("Transpose...", [this, at = getMouseXYRelative()] { openTransposePromptAsync (at); });
 
     juce::PopupMenu fade;
-    fade.addItem ("Fade in  (quiet to loud)", [this] { performUndoable ([this] { fadeSelection (true); }); });
-    fade.addItem ("Fade out (loud to quiet)", [this] { performUndoable ([this] { fadeSelection (false); }); });
-    m.addSubMenu ("Velocity", fade);
+    const auto at = getMouseXYRelative();
+
+    for (auto [name, target] : { std::pair<const char*, FadeTarget> { "Velocity", FadeTarget::velocity },
+                                 { "FX1 value", FadeTarget::fx1 }, { "FX2 value", FadeTarget::fx2 } })
+    {
+        juce::PopupMenu sub;
+        sub.addItem ("Fade in...",  [this, target, at] { openFadePromptAsync (true, target, at); });
+        sub.addItem ("Fade out...", [this, target, at] { openFadePromptAsync (false, target, at); });
+        fade.addSubMenu (name, sub);
+    }
+
+    m.addSubMenu ("Fade", fade);
 
     juce::PopupMenu random;
     random.addItem ("Plain (every row)", [this] { performUndoable ([this] { randomFillSelection(); }); });

@@ -139,9 +139,19 @@ public:
         Empty steps and note-offs are left alone. Not wrapped in an undo step. */
     void transposeSelection (int semitones);
 
-    /** Linear velocity ramp down the selected rows: fadeIn = quiet to 127, otherwise 127 to quiet.
-        Only notes change; velocity never goes below 1. Not wrapped in an undo step. */
-    void fadeSelection (bool fadeIn);
+    enum class FadeTarget { velocity, fx1, fx2 };
+
+    /** Linear ramp of one value down the selected rows, per track: fadeIn = lo to hi, otherwise
+        hi to lo (both 0..127). velocity changes notes only; fx1/fx2 change the value of every
+        step that has a command in that slot, or, when write has a command, put write (command +
+        index) in that slot on every row. Not wrapped in an undo step. */
+    void fadeSelection (bool fadeIn, FadeTarget target = FadeTarget::velocity, int lo = 1, int hi = 127, FxSlot write = {});
+
+    /** Fade... > opens the prompt once the menu has finished: "MIN MAX" for velocity, and
+        "[CMD[IDX]] MIN MAX" for FX1 / FX2 (hex, e.g. "C1B 01 7F", "C 1B 01 7F", "Y 10 7F", "01 7F"). */
+    void openFadePromptAsync (bool fadeIn, FadeTarget target, juce::Point<int> near);
+    /** The fade prompt's handler (see openFadePromptAsync); returns an error or "". */
+    juce::String fadeWithText (const juce::String&);
 
     /** The transpose prompt's handler: parses an integer ("+12", "-5", "7"); returns an error or "". */
     juce::String transposeWithText (const juce::String&);
@@ -293,6 +303,10 @@ private:
     juce::Random rng;
     juce::String lastFillExpression { "#(5 16) euclidean" };
     juce::String lastTransposeText { "12" };
+    juce::String lastFadeText { "01 7F" };
+    juce::String lastFxFadeText { "C01 00 7F" };
+    bool pendingFadeIn = true;
+    FadeTarget pendingFadeTarget = FadeTarget::velocity;
 
     // Undo
     struct UndoState

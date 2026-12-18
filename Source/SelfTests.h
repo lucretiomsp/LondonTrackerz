@@ -38,6 +38,7 @@
                                             the playing tracks' scopes show a trace, the empty ones stay flat
       <app>         --undotest <out.txt>    10-level undo / redo of pattern edits
       <app>         --transposetest <out.txt>  Transpose...: semitone shift of the selection, clamped to 0..127, undo
+      <app>         --fadetest <out.txt>       Fade: velocity / FX1 / FX2 MIN..MAX ramps over the selection, undo
       <app>         --randomtest <out.txt>     Random > styles: notes in range / scale, undo
       <app>         --duplicatetest <out.txt>  DUPLICATE: pattern + copy of itself (32 -> 64, capped at 256), undo
       <app>         --melodictest <out.txt> Y chance / I loop condition / J arpeggio / S slide / V vibrato: the MIDI
@@ -873,6 +874,104 @@ inline bool runTransposeTest (TrackerEngine& engine, const juce::File& txt)
     check (p.getSnapshot() == before, "3 undos restore the original notes (" + notes (0) + ")");
 
     log << (ok ? "TRANSPOSE TEST PASSED" : "TRANSPOSE TEST FAILED") << "\n";
+    std::cout << log;
+    txt.replaceWithText (log);
+    return ok;
+}
+
+/** Fade: a linear MIN..MAX ramp down the selected rows, per track. Velocity changes notes only;
+    FX1 / FX2 change the slot's value wherever it holds a command (also on empty rows); bad text
+    rejected; each fade is one undo step. */
+inline bool runFadeTest (TrackerEngine& engine, const juce::File& txt)
+{
+    engine.resetToDefaults();
+    MainComponent mc (engine);
+    auto& editor = mc.getPatternEditor();
+    auto& p = engine.getPattern();
+
+    juce::String log;
+    bool ok = true;
+
+    auto check = [&] (bool condition, const juce::String& what)
+    {
+        log << (condition ? "  ok      " : "  FAILED  ") << what << "\n";
+        ok = ok && condition;
+    };
+
+    using FT = PatternEditor::FadeTarget;
+    const FxSlot cc { Fx::controlChange, 0x4a, 0x00 };
+
+    p.setStep (0, 0, makeStep (60, 0x7f, cc));
+    p.setStep (0, 1, makeStep (62, 0x7f));
+    p.setStep (0, 2, makeStep (Step::empty, 0, cc));       // FX only, no note
+    p.setStep (0, 3, makeStep (64, 0x7f, {}, cc));         // FX in slot 2 only
+    p.setStep (0, 4, makeStep (Step::noteOff, 0));
+    p.setStep (3, 0, makeStep (67, 0x7f));
+    const auto before = p.getSnapshot();
+
+    editor.keyPressed (juce::KeyPress ('A', juce::ModifierKeys (juce::ModifierKeys::commandModifier), 0));   // cursor row, all tracks
+    for (int i = 0; i < 4; ++i)                                                                      // extend down to rows 0..4
+        editor.keyPressed (juce::KeyPress (juce::KeyPress::downKey, juce::ModifierKeys (juce::ModifierKeys::shiftModifier), 0));
+
+    // Velocity fade in 00..40 over 5 rows: 00 10 20 30 40
+    editor.openFadePromptAsync (true, FT::velocity, {});
+    check (editor.fadeWithText ("00 40").isEmpty(), "\"00 40\" accepted");
+    check (p.getStep (0, 0).velocity == 0x00 && p.getStep (0, 1).velocity == 0x10 && p.getStep (0, 3).velocity == 0x30,
+           "velocity fade in: rows 0/1/3 = 00/10/30");
+    check (p.getStep (3, 0).velocity == 0x00, "every selected track faded (track 4 row 0 = 00)");
+    check (p.getStep (0, 2).isEmpty() && p.getStep (0, 2).velocity == 0 && p.getStep (0, 4).isNoteOff(),
+           "empty step and note-off untouched");
+    check (p.getStep (0, 0).fx[0].value == 0x00 && p.getStep (0, 0).note == 60, "velocity fade leaves notes / FX alone");
+
+    // FX1 fade out 10..70: row 0 = 70, row 2 = 40; row 3 has no FX1 command
+    editor.openFadePromptAsync (false, FT::fx1, {});
+    check (editor.fadeWithText ("10,70").isEmpty(), "\"10,70\" accepted");
+    check (p.getStep (0, 0).fx[0].value == 0x70 && p.getStep (0, 2).fx[0].value == 0x40,
+           "FX1 fade out: row 0 = 70, row 2 (FX on an empty row) = 40");
+    check (p.getStep (0, 3).fx[0].isEmpty() && p.getStep (0, 1).fx[0].isEmpty(), "rows without an FX1 command untouched");
+    check (p.getStep (0, 0).velocity == 0x00, "FX fade leaves velocity alone");
+
+    // FX2 fade in 00..7F: row 3 = 5F (0.75 * 7F = 95.25)
+    editor.openFadePromptAsync (true, FT::fx2, {});
+    check (editor.fadeWithText ("0 7f").isEmpty() && p.getStep (0, 3).fx[1].value == 0x5f
+             && p.getStep (0, 3).fx[1].command == Fx::controlChange, "FX2 fade in: row 3 = 5F, command kept");
+
+    check (editor.fadeWithText ("80 10").isNotEmpty() && editor.fadeWithText ("10").isNotEmpty()
+             && editor.fadeWithText ("xy 10").isNotEmpty() && editor.fadeWithText ("").isNotEmpty(),
+           "bad text rejected (over 7F, one value, not hex, empty)");
+
+    // FX1 with a command: "C1B 01 7F" writes C 1B on every selected row (also rows 1, 3, 4)
+    editor.openFadePromptAsync (true, FT::fx1, {});
+    check (editor.fadeWithText ("c1b 01 7f").isEmpty(), "\"c1b 01 7f\" accepted");
+    bool allWritten = true;
+    for (int r = 0; r < 5; ++r)
+        allWritten = allWritten && p.getStep (0, r).fx[0].command == Fx::controlChange && p.getStep (0, r).fx[0].index == 0x1b;
+    check (allWritten && p.getStep (3, 4).fx[0].command == Fx::controlChange, "C 1B written on every row of every selected track");
+    check (p.getStep (0, 0).fx[0].value == 0x01 && p.getStep (0, 4).fx[0].value == 0x7f && p.getStep (0, 2).fx[0].value == 0x40,
+           "values ramp 01 .. 40 .. 7F");
+    check (p.getStep (0, 1).isNote() && p.getStep (0, 2).isEmpty() && p.getStep (0, 4).isNoteOff() && p.getStep (0, 3).fx[1].command == Fx::controlChange,
+           "notes and the other FX slot untouched");
+
+    // FX2 out with "Y -- 10 7F" (tracker spelling, no index), and the 4-token form
+    editor.openFadePromptAsync (false, FT::fx2, {});
+    check (editor.fadeWithText ("Y -- 10 7F").isEmpty() && p.getStep (0, 0).fx[1].command == Fx::probability
+             && p.getStep (0, 0).fx[1].value == 0x7f && p.getStep (0, 4).fx[1].value == 0x10,
+           "\"Y -- 10 7F\": Y 7F .. 10 in FX2 (got " + juce::String::charToString (p.getStep (0, 0).fx[1].command)
+             + " " + juce::String::toHexString (p.getStep (0, 0).fx[1].value) + " .. " + juce::String::toHexString (p.getStep (0, 4).fx[1].value) + ")");
+    check (editor.fadeWithText ("V 04 00 20").isEmpty() && p.getStep (0, 1).fx[1].command == Fx::vibrato
+             && p.getStep (0, 1).fx[1].index == 0x04, "\"V 04 00 20\" (command, index separate) accepted");
+    check (editor.fadeWithText ("C 01 7F").isNotEmpty() && editor.fadeWithText ("Y1B 01 7F").isNotEmpty()
+             && editor.fadeWithText ("Q1B 01 7F").isNotEmpty() && editor.fadeWithText ("C80 01 7F").isNotEmpty(),
+           "rejected: C without index, Y with index, unknown command, index over 7F");
+
+    editor.openFadePromptAsync (true, FT::velocity, {});
+    check (editor.fadeWithText ("C1B 01 7F").isNotEmpty(), "velocity fade takes no command");
+
+    for (int i = 0; i < 6; ++i)
+        editor.keyPressed (juce::KeyPress ('Z', juce::ModifierKeys (juce::ModifierKeys::commandModifier), 0));
+    check (p.getSnapshot() == before, "6 undos restore the original pattern");
+
+    log << (ok ? "FADE TEST PASSED" : "FADE TEST FAILED") << "\n";
     std::cout << log;
     txt.replaceWithText (log);
     return ok;
