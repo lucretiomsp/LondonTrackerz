@@ -118,7 +118,7 @@ inline std::vector<HelpPage> getHelpPages()
         "  Shift+arrows       extend selection (Shift+PgUp/PgDn: 16 rows)\n"
         "  Shift+click / drag select a block of steps (works while playing too;\n"
         "                     the view holds still while the button is down)\n"
-        "  Cmd+A              select all\n"
+        "  Cmd+A              select the cursor row (all tracks)\n"
         "  Cmd+K              slice keys (SK) on/off for the cursor track\n"
         "  Cmd+C / X / V      copy / cut / paste\n"
         "  Cmd+Z              undo (10 levels; any pattern edit, CLEAR, DUPLICATE, LENGTH,\n"

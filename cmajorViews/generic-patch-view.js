@@ -165,6 +165,46 @@ class SoftComputingTrackerGenericView extends HTMLElement
             this.patchConnection.removeParameterListener (id, fn);
 
         this.listeners = [];
+
+        for (const [id, fn] of this.meterListeners ?? [])
+            this.patchConnection.removeEndpointListener (id, fn);
+
+        this.meterListeners = [];
+    }
+
+    /** Output events annotated [[ meter: true ]] (e.g. a compressor's gain reduction) get a read-only meter. */
+    addMeters()
+    {
+        const outputs = (this.status?.details?.outputs ?? [])
+                          .filter (e => e.endpointType === "event" && e.annotation?.meter);
+
+        for (const endpoint of outputs)
+        {
+            const min = endpoint.annotation.min ?? -24, max = endpoint.annotation.max ?? 0;
+            const unit = endpoint.annotation.unit ? " " + endpoint.annotation.unit : "";
+
+            const row = document.createElement ("div");
+            row.className = "row meter-row";
+            row.innerHTML = `<div class="label"></div><div class="control"><div class="bar meter sunken"><div class="fill"></div><div class="bar-text"></div></div></div>`;
+            row.querySelector (".label").textContent = (endpoint.annotation.name ?? endpoint.endpointID).toUpperCase();
+            const fill = row.querySelector (".fill"), text = row.querySelector (".bar-text");
+
+            // Reduction grows from the right edge towards the left, like a hardware GR meter
+            const listener = (value) =>
+            {
+                if (typeof value !== "number")
+                    return;
+
+                const amount = clamp ((max - value) / (max - min), 0, 1);
+                fill.style.width = (amount * 100) + "%";
+                text.textContent = value.toFixed (1) + unit;
+            };
+
+            listener (max);
+            this.paramsElement.appendChild (row);
+            this.patchConnection.addEndpointListener (endpoint.endpointID, listener);
+            this.meterListeners.push ([endpoint.endpointID, listener]);
+        }
     }
 
     build()
@@ -178,6 +218,8 @@ class SoftComputingTrackerGenericView extends HTMLElement
         this.titleElement.textContent = String (manifest.name ?? "Cmajor patch").toUpperCase();
         this.tagElement.textContent = manifest.isInstrument ? "INSTR" : (manifest.category === "effect" ? "FX" : "PATCH");
         this.showIdle();
+
+        this.addMeters();
 
         const inputs = (this.status?.details?.inputs ?? [])
                          .filter (e => e.purpose === "parameter" && ! e.annotation?.hidden);
@@ -766,6 +808,10 @@ class SoftComputingTrackerGenericView extends HTMLElement
                 background: ${p.centreBar};
                 border-right: 2px solid ${p.accent};
             }
+
+            .meter { cursor: default; }
+            .meter .fill { left: auto; right: 0; border-right: none; border-left: 2px solid ${p.accent}; background: #8a3a3a; transition: width 60ms linear; }
+            .meter-row { margin-bottom: 4px; }
 
             .bar.dragging .fill { background: #4a4a7a; }
 

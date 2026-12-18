@@ -672,7 +672,7 @@ void SliceEditor::updateInfo()
     auto text = juce::String (engine.getBpm(), 1) + " BPM";
 
     if (sampleBpm > 0.0)
-        text << "   SAMPLE PLAYS AT " << juce::String (sampleBpm * std::pow (2.0, cents / 1200.0), 1) << " BPM";
+        text << "   ORIGINAL TEMPO " << juce::String (sampleBpm, 1) << " BPM";
 
     tempoBox.setText (text + "   TUNE " + (cents > 0 ? "+" : "") + juce::String (cents / 100.0, 2) + " ST");
 

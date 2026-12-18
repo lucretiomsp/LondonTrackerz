@@ -1261,8 +1261,8 @@ void PatternEditor::extendSelection (int deltaRows, int deltaTracks)
 
 void PatternEditor::selectAll()
 {
-    anchorRow = 0;
-    endRow = pattern->getLength() - 1;
+    // Only the cursor's row, across all tracks
+    anchorRow = endRow = cursorRow;
     anchorTrack = 0;
     endTrack = numTracks - 1;
     repaint();
@@ -1526,7 +1526,7 @@ void PatternEditor::showContextMenu()
     m.addItem ("Transpose...", [this, at = getMouseXYRelative()] { openTransposePromptAsync (at); });
 
     m.addItem ("Clear           DEL", [this] { performUndoable ([this] { clearSelectionContents(); }); });
-    m.addItem ("Select all    Cmd+A", [this] { selectAll(); });
+    m.addItem ("Select row    Cmd+A", [this] { selectAll(); });
 
     m.showMenuAsync (juce::PopupMenu::Options().withMousePosition());
 }

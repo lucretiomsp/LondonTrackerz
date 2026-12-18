@@ -15,6 +15,9 @@ namespace faust
 		input stream float32 input0;
 		output stream float32 output0;
 		output stream float32 output1;
+		// Gain reduction meter (dB, 0 = none): sent ~every 512 samples, drawn by the generic patch view
+		output event float32 event_GainReduction [[ name: "Gain reduction", unit: "dB", min: -24.0f, max: 0.0f, meter: true ]];
+		int32 meterCount;
 		float32 fHslider0;
 		float32 fSlow0;
 		float32 fHslider1;
@@ -146,6 +149,8 @@ namespace faust
 				float32 fTemp6 = ((bool (int32 (abs (fTemp5) <= 0.001f))) ? max (-1.0f, min (1.0f, 0.5f * (fTemp4 + fVec0[1]))) : (((bool (int32 (fTemp4 <= 1.0f) & int32 (fTemp4 >= -1.0f))) ? 0.5f * pow (fTemp4, 2.0f) : fSlow0 * fTemp3 * float32 (int32 (fTemp4 > 0.0f) - int32 (fTemp4 < 0.0f)) + -0.5f) - ((bool (int32 (fVec0[1] <= 1.0f) & int32 (fVec0[1] >= -1.0f))) ? 0.5f * pow (fVec0[1], 2.0f) : fVec0[1] * float32 (int32 (fVec0[1] > 0.0f) - int32 (fVec0[1] < 0.0f)) + -0.5f)) / fTemp5);
 				output0 <- fTemp6;
 				output1 <- fTemp6;
+				meterCount = meterCount + 1;
+				if (meterCount >= 512) { meterCount = 0; event_GainReduction <- fRec0[0]; }
 				fRec1[1] = fRec1[0];
 				fRec0[1] = fRec0[0];
 				fVec0[1] = fVec0[0];
