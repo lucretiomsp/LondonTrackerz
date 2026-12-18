@@ -1,4 +1,4 @@
-t a# Soft Computing Tracker — Licensing
+# Soft Computing Tracker — Licensing
 
 Copyright (C) 2026 Domenico Cipriani / Soft Computing
 
@@ -34,15 +34,7 @@ license. All of them are compatible with GPLv3:
 | Cmajor headers, runtime (`libCmajPerformer`), bundled patches | GPLv3 or later (dual GPL/commercial) + Cmajor EULA |
 | Other vendored libraries | permissive (MIT, BSD, ISC, zlib, Apache-2.0, BSL-1.0) |
 
-## 2. Selling the application
-
-You may sell copies of Soft Computing Tracker, with or without a charge for
-support or warranty (GPLv3 §4). Anyone who obtains a copy, paid or not, has
-all the GPLv3 rights: to run, study, modify and redistribute it, including
-giving it away for free. No additional restriction may be placed on those
-rights (GPLv3 §10).
-
-## 3. Source code offer
+## 2. Source code offer
 
 The complete Corresponding Source of every released binary is available at:
 
@@ -63,7 +55,7 @@ If a binary is ever distributed without this repository being public, the
 distributor must provide the Corresponding Source to every recipient as
 required by GPLv3 §6.
 
-## 4. Modifications to third-party code (GPLv3 §5a)
+## 3. Modifications to third-party code (GPLv3 §5a)
 
 - **Tracktion Engine** — modified by Domenico Cipriani, November–December 2026:
   - `playback/graph/tracktion_EditNodeBuilder.cpp`: mono plugins on stereo
@@ -78,7 +70,7 @@ required by GPLv3 §6.
 - **Cmajor generic patch view** — `cmajorViews/generic-patch-view.js` replaces
   Cmajor's `cmaj-generic-patch-view.js` and is a derivative of it.
 
-## 5. Additional terms (GPLv3 §7)
+## 4. Additional terms (GPLv3 §7)
 
 As permitted by GPLv3 §7(e), this license does not grant any right to use the
 names "Soft Computing" and "Soft Computing Tracker" or the Soft Computing logo

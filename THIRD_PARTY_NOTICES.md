@@ -7,7 +7,7 @@ texts are in the `licenses/` folder (shipped inside the app at
 ## Tracktion Engine
 Copyright (C) Tracktion Software Corporation. GPLv3 or later.
 https://github.com/Tracktion/tracktion_engine — `licenses/TracktionEngine-LICENSE.md`, `LICENSE`.
-Modified; see `LICENSING.md` §4 and `patches/`.
+Modified; see `LICENSING.md` §3 and `patches/`.
 
 Vendored in Tracktion Engine:
 - CHOC — Copyright (C) Julian Storer. ISC. `licenses/choc-LICENSE.md`
@@ -41,7 +41,7 @@ binary runtime additionally under the Cmajor EULA (commercial distribution
 inside applications permitted by EULA §1.3).
 https://github.com/cmajor-lang/cmajor — `licenses/Cmajor-LICENSE.md`, `licenses/Cmajor-EULA.md`.
 
-- Cmajor API/helper headers (modified at build time, see `LICENSING.md` §4)
+- Cmajor API/helper headers (modified at build time, see `LICENSING.md` §3)
 - `libCmajPerformer.dylib` 1.0.2616 (Contents/Frameworks), includes LLVM
   (Apache-2.0 with LLVM exception)
 - Bundled patches in Contents/Resources/CmajorPatches, all Copyright (C) 2024

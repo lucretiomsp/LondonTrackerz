@@ -849,7 +849,9 @@ inline bool runTransposeTest (TrackerEngine& engine, const juce::File& txt)
     p.setStep (3, 0, makeStep (64, 0x7f));
     const auto before = p.getSnapshot();
 
-    editor.keyPressed (juce::KeyPress ('A', juce::ModifierKeys (juce::ModifierKeys::commandModifier), 0));
+    editor.keyPressed (juce::KeyPress ('A', juce::ModifierKeys (juce::ModifierKeys::commandModifier), 0));   // cursor row, all tracks
+    for (int i = 0; i < 4; ++i)                                                                      // extend down to rows 0..4
+        editor.keyPressed (juce::KeyPress (juce::KeyPress::downKey, juce::ModifierKeys (juce::ModifierKeys::shiftModifier), 0));
 
     check (editor.transposeWithText ("+12").isEmpty(), "\"+12\" accepted");
     check (p.getStep (0, 0).note == 72 && p.getStep (0, 1).note == 127 && p.getStep (0, 2).note == 17
