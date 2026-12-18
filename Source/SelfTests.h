@@ -443,8 +443,9 @@ inline bool runMelodicFxTest (TrackerEngine& engine, const juce::File& txt)
 //==============================================================================
 /** Plugin auto-scan (PluginAutoScanner): a plugin missing from the list is found again by the startup scan,
     a second scan has nothing to do, an uninstalled plugin's entry is dropped, a project's plugin saved at
-    another path (/Library instead of ~/Library) is found by file name, and a background scan stopped
-    half-way blacklists nothing. Uses the real plugin list and the known-good SqrSynthPolySimo.vst3 in
+    another path (/Library instead of ~/Library) loads the copy the scan found, a background scan stops
+    within milliseconds and blacklists nothing, and a project opened during a scan waits for it without
+    blocking. Uses the real plugin list and the known-good SqrSynthPolySimo.vst3 in
     ~/Library/Audio/Plug-Ins/VST3 (left in the list as found). */
 inline bool runAutoScanTest (TrackerEngine& engine, const juce::File& txt)
 {
@@ -513,19 +514,50 @@ inline bool runAutoScanTest (TrackerEngine& engine, const juce::File& txt)
     scanner.scanNow();
     check (! known (gone.fileOrIdentifier).has_value(), "uninstalled plugin dropped from the list");
 
-    // 4. a project saved where the plugin was in the shared folder: found in ~/Library by file name
+    auto pump = [] (int ms) { juce::MessageManager::getInstance()->runDispatchLoopUntil (ms); };
+
+    auto waitForEngineScan = [&]
+    {
+        const auto start = juce::Time::getMillisecondCounterHiRes();
+
+        while (engine.isScanningPlugins() && juce::Time::getMillisecondCounterHiRes() - start < 120000.0)
+            pump (20);
+
+        return (juce::Time::getMillisecondCounterHiRes() - start) / 1000.0;
+    };
+
+    // 4. a project saved where the plugin was in the shared folder (/Library): loads the copy the scan
+    //    found in ~/Library (matched by format, name and manufacturer) - nothing scanned during the load
+    const auto projectFile = txt.getSiblingFile (txt.getFileNameWithoutExtension() + "_moved.ltproj");
+
     if (desc)
     {
-        forget (path);
-        auto saved = *desc;
-        saved.fileOrIdentifier = "/Library/Audio/Plug-Ins/VST3/SqrSynthPolySimo.vst3";
-        const bool sharedCopy = juce::File (saved.fileOrIdentifier).exists();
-        const auto found = engine.scanForMissingPlugin (saved);
-        check (found.has_value() && found->name == desc->name
-                 && (sharedCopy || found->fileOrIdentifier == path),
-               "plugin saved at " + saved.fileOrIdentifier + " found at "
-                 + (found ? found->fileOrIdentifier : juce::String ("(nothing)")));
-        check (known (path).has_value(), "and added to the list");
+        engine.resetToDefaults();
+        check (engine.loadInstrument (0, *desc).isEmpty(), "(instrument loaded on track 1)");
+        auto state = ProjectFile::createState (engine);
+
+        int rewritten = 0;
+        std::function<void (juce::ValueTree)> movePlugin = [&] (juce::ValueTree t)
+        {
+            if (t.getType().toString() == "PLUGIN" && t["file"].toString() == path)
+            {
+                t.setProperty ("file", "/Library/Audio/Plug-Ins/VST3/SqrSynthPolySimo.vst3", nullptr);
+                ++rewritten;
+            }
+
+            for (auto child : t)
+                movePlugin (child);
+        };
+        movePlugin (state);
+        check (rewritten == 1 && ProjectFile::writeFile (state, projectFile).isEmpty(),
+               "(project written with the plugin at /Library/Audio/Plug-Ins/VST3/SqrSynthPolySimo.vst3)");
+
+        engine.resetToDefaults();
+        const auto result = ProjectFile::restoreState (engine, state);
+        check (result.error.isEmpty() && result.warnings.isEmpty() && engine.getInstrument (0) != nullptr
+                 && engine.getInstrument (0)->desc.fileOrIdentifier == path,
+               "project's plugin loaded from " + (engine.getInstrument (0) != nullptr ? engine.getInstrument (0)->desc.fileOrIdentifier
+                                                                                     : juce::String ("(nothing: ") + result.warnings.joinIntoString ("; ") + ")"));
     }
 
     // 5. background scan, stopped half-way: nothing blacklisted, the plugin is found by the next one
@@ -534,21 +566,39 @@ inline bool runAutoScanTest (TrackerEngine& engine, const juce::File& txt)
     scanner.start();
     check (scanner.isScanning(), "background scan running");
     juce::Thread::sleep (50);   // into the child-process scan
-    scanner.stop();             // = what the plugin list window and scanForMissingPlugin() do
-    check (! scanner.isScanning(), "stopped");
+    t0 = juce::Time::getMillisecondCounterHiRes();
+    scanner.stop();             // = what the plugin list window does
+    const auto stopMs = juce::Time::getMillisecondCounterHiRes() - t0;
+    pump (50);
+    check (! scanner.isScanning() && stopMs < 1000.0, "stopped in " + juce::String (stopMs, 1) + " ms");
     check (list.getBlacklistedFiles().size() == blacklisted && ! list.getBlacklistedFiles().contains (path),
            "nothing blacklisted by the stop");
 
-    forget (path);   // (in case the stopped scan got to it first)
-    engine.startPluginAutoScan();
-    check (engine.isScanningPlugins(), "engine's background scan running");
-    t0 = juce::Time::getMillisecondCounterHiRes();
+    // 6. a project opened while the scan runs waits for it (UI not blocked), then opens with its plugin
+    if (desc)
+    {
+        engine.resetToDefaults();
+        forget (path);   // (in case the stopped scan got to it first)
+        MainComponent mc (engine);
+        engine.startPluginAutoScan();
+        check (engine.isScanningPlugins(), "engine's background scan running");
 
-    while (engine.isScanningPlugins() && juce::Time::getMillisecondCounterHiRes() - t0 < 120000.0)
-        juce::Thread::sleep (20);
+        t0 = juce::Time::getMillisecondCounterHiRes();
+        mc.openProjectFile (projectFile);
+        const auto openMs = juce::Time::getMillisecondCounterHiRes() - t0;
+        check (openMs < 200.0 && engine.getInstrument (0) == nullptr,
+               "open returns at once (" + juce::String (openMs, 1) + " ms), project waits for the scan");
 
-    check (! engine.isScanningPlugins() && known (path).has_value(), "background scan finds it ("
-             + juce::String ((juce::Time::getMillisecondCounterHiRes() - t0) / 1000.0, 1) + " s)");
+        const auto scanSeconds = waitForEngineScan();
+        pump (300);   // the posted open
+        check (! engine.isScanningPlugins() && known (path).has_value(), "scan done (" + juce::String (scanSeconds, 1) + " s)");
+        check (engine.getInstrument (0) != nullptr && engine.getInstrument (0)->desc.fileOrIdentifier == path,
+               "then the project opened, with its plugin");
+
+        engine.resetToDefaults();
+    }
+
+    projectFile.deleteFile();
 
     log << (ok ? "autoscantest PASSED\n" : "autoscantest FAILED\n");
     std::cout << (ok ? "autoscantest PASSED" : "autoscantest FAILED") << std::endl;

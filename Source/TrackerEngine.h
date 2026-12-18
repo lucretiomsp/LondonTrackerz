@@ -284,10 +284,9 @@ public:
     void startPluginAutoScan();
     bool isScanningPlugins() const;
 
-    /** A plugin a project names that isn't in the list: looks for it in the search paths (by file
-        name, so a copy installed in another folder than where it was saved is found) and scans it now.
-        Message thread; pauses a running auto-scan meanwhile. */
-    std::optional<juce::PluginDescription> scanForMissingPlugin (const juce::PluginDescription& saved);
+    /** Message thread: calls f once the running auto-scan has ended (finished or stopped) and the list
+        is saved - right away if none is running. */
+    void callWhenPluginScanDone (std::function<void()> f);
 
     /** The channel an instrument / insert FX plugin belongs to, or -1. */
     int getChannelOf (const te::Plugin&) const;
@@ -380,6 +379,7 @@ private:
     std::unique_ptr<OutputRecorder> recorder;
     std::unique_ptr<SampleRecorder> sampleRecorder;
     std::unique_ptr<PluginAutoScanner> autoScan;
+    std::vector<std::function<void()>> pluginScanDoneCallbacks;
     int takeChannel = 0;
     std::array<Channel, numChannels> channels;
     juce::String midiOutputId;

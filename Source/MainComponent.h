@@ -148,6 +148,8 @@ private:
     juce::File projectFile;          // empty = never saved ("Untitled")
     juce::String savedFingerprint;   // project state (without audio data) at the last save / load / new
     bool saveChangesDialogOpen = false;
+    juce::File projectAwaitingPlugins;   // opened while the plugin auto-scan runs: loaded when it ends
+    juce::ScopedMessageBox pluginScanWaitBox;
     bool recRightClick = false;      // the REC button's current click is a right-click (menu)
     bool liveRightClick = false;     // same for the LIVE button (overdub / replace menu)
     static constexpr int lengthUndoId = 1;
@@ -158,6 +160,8 @@ private:
     juce::String getProjectName() const;
     juce::String computeFingerprint();
     void showAlert (const juce::String& title, const juce::String& message);
+    void loadProjectAndReport (const juce::File&);
+    void loadProjectWhenPluginsReady (const juce::File&);
     void markSaved();
     void updateWindowTitle();
     juce::ValueTree createEditorState() const;

@@ -390,11 +390,6 @@ namespace
                  && d.manufacturerName == saved.manufacturerName)
                 return d;
 
-        // Not scanned on this machine yet (or installed in another folder, e.g. /Library instead of
-        // ~/Library): look for it and scan it now
-        if (auto found = engine.scanForMissingPlugin (saved))
-            return *found;
-
         return saved;
     }
 

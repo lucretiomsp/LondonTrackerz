@@ -1121,7 +1121,17 @@ void TrackerEngine::timerCallback()
 void TrackerEngine::startPluginAutoScan()
 {
     if (autoScan == nullptr)
+    {
         autoScan = std::make_unique<PluginAutoScanner> (engine);
+        autoScan->onFinished = [this]
+        {
+            auto callbacks = std::move (pluginScanDoneCallbacks);
+            pluginScanDoneCallbacks.clear();
+
+            for (auto& f : callbacks)
+                f();
+        };
+    }
 
     autoScan->start();
 }
@@ -1131,20 +1141,12 @@ bool TrackerEngine::isScanningPlugins() const
     return autoScan != nullptr && autoScan->isScanning();
 }
 
-std::optional<juce::PluginDescription> TrackerEngine::scanForMissingPlugin (const juce::PluginDescription& saved)
+void TrackerEngine::callWhenPluginScanDone (std::function<void()> f)
 {
-    // Tracktion's scanner can't run twice at once: pause the background scan, resume it after
-    const bool wasScanning = isScanningPlugins();
-
-    if (wasScanning)
-        autoScan->stop();
-
-    auto found = PluginAutoScanner::scanFor (engine, saved);
-
-    if (wasScanning)
-        autoScan->start();
-
-    return found;
+    if (isScanningPlugins())
+        pluginScanDoneCallbacks.push_back (std::move (f));
+    else
+        f();
 }
 
 void TrackerEngine::showPluginList()

@@ -1088,13 +1088,7 @@ void MainComponent::openProject()
                                   if (fc.getResult().existsAsFile())
                                   {
                                       // (already asked: load it directly)
-                                      const auto file = fc.getResult();
-                                      const auto result = loadProjectFile (file);
-
-                                      if (result.error.isNotEmpty())
-                                          showAlert ("Couldn't open the project", result.error);
-                                      else if (! result.warnings.isEmpty())
-                                          showAlert ("Project opened with problems", result.warnings.joinIntoString ("\n"));
+                                      loadProjectWhenPluginsReady (fc.getResult());
                                   }
                               });
     });
@@ -1102,15 +1096,56 @@ void MainComponent::openProject()
 
 void MainComponent::openProjectFile (const juce::File& file)
 {
-    askToSaveChanges ([this, file]
-    {
-        const auto result = loadProjectFile (file);
+    askToSaveChanges ([this, file] { loadProjectWhenPluginsReady (file); });
+}
 
-        if (result.error.isNotEmpty())
-            showAlert ("Couldn't open the project", result.error);
-        else if (! result.warnings.isEmpty())
-            showAlert ("Project opened with problems", result.warnings.joinIntoString ("\n"));
-    });
+void MainComponent::loadProjectAndReport (const juce::File& file)
+{
+    const auto result = loadProjectFile (file);
+
+    if (result.error.isNotEmpty())
+        showAlert ("Couldn't open the project", result.error);
+    else if (! result.warnings.isEmpty())
+        showAlert ("Project opened with problems", result.warnings.joinIntoString ("\n"));
+}
+
+void MainComponent::loadProjectWhenPluginsReady (const juce::File& file)
+{
+    // Nothing is ever scanned while a project loads (a plugin could hang it). If the background
+    // scan is still looking for new plugins, the project waits for it - the app stays usable,
+    // and "Open now" loads it at once (a plugin not found yet is reported missing, as before)
+    if (! engine.isScanningPlugins())
+    {
+        loadProjectAndReport (file);
+        return;
+    }
+
+    const bool alreadyWaiting = projectAwaitingPlugins != juce::File();
+    projectAwaitingPlugins = file;   // (a second open while waiting: the latest wins)
+
+    auto openNow = [safe = juce::Component::SafePointer<MainComponent> (this)]
+    {
+        if (safe == nullptr || safe->projectAwaitingPlugins == juce::File())
+            return;
+
+        const auto f = std::exchange (safe->projectAwaitingPlugins, juce::File());
+        safe->pluginScanWaitBox = {};   // closes the box if still open
+        safe->restorePatternFocus();
+        safe->loadProjectAndReport (f);
+    };
+
+    const auto options = juce::MessageBoxOptions().withIconType (juce::MessageBoxIconType::InfoIcon)
+                                                  .withTitle ("Looking for new plugins...")
+                                                  .withMessage ("\"" + file.getFileNameWithoutExtension()
+                                                                  + "\" opens as soon as the plugin scan is done.")
+                                                  .withButton ("Open now", 0)
+                                                  .withAssociatedComponent (this);
+
+    // (posted: openNow() closes the box, which mustn't happen inside the box's own callback)
+    pluginScanWaitBox = juce::NativeMessageBox::showScopedAsync (options, [openNow] (int) { juce::MessageManager::callAsync (openNow); });
+
+    if (! alreadyWaiting)
+        engine.callWhenPluginScanDone ([openNow] { juce::MessageManager::callAsync (openNow); });
 }
 
 void MainComponent::saveProject (std::function<void (bool)> onDone)
