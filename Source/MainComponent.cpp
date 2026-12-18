@@ -39,6 +39,9 @@ MainComponent::MainComponent (TrackerEngine& e)
     }
 
     addAndMakeVisible (bankBar);
+    addAndMakeVisible (metronomeButton);
+    metronomeButton.setTooltip ("Metronome (4/4 click at the song tempo while playing)");
+    metronomeButton.onClick = [this] { engine.setMetronome (metronomeButton.getToggleState()); restorePatternFocus(); };
     addAndMakeVisible (patternEditor);
     addChildComponent (sliceEditor);
     addChildComponent (mixerView);
@@ -225,6 +228,8 @@ void MainComponent::resized()
     titleTextArea = versionArea.removeFromLeft (juce::GlyphArrangement::getStringWidthInt (trackerFont (18.0f), appDisplayName) + 4);
     versionArea.removeFromLeft (12);
     bankBar.setBounds (versionArea.removeFromLeft (PatternBankBar::getIdealWidth()).reduced (0, 2));
+    versionArea.removeFromLeft (8);
+    metronomeButton.setBounds (versionArea.removeFromLeft (28).withSizeKeepingCentre (28, 22));
     versionArea.removeFromLeft (10);
 
     auto controls = r.removeFromTop (3 * 30 + 8).reduced (4);

@@ -62,6 +62,10 @@ public:
     void stop();
     bool isPlaying() const;
 
+    /** Metronome: Tracktion's click track, always 4/4 at the song tempo, audible while playing. */
+    void setMetronome (bool on);
+    bool isMetronome() const;
+
     /** REC: when armed, play() starts a WAV take of the device output and stop() ends it
         after a 5 s tail (see OutputRecorder). */
     OutputRecorder& getRecorder() noexcept          { return *recorder; }

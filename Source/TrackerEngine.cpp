@@ -217,6 +217,18 @@ bool TrackerEngine::isPlaying() const
     return edit->getTransport().isPlaying();
 }
 
+void TrackerEngine::setMetronome (bool on)
+{
+    edit->clickTrackEnabled = on;
+    edit->clickTrackEmphasiseBars = true;   // accent on beat 1 of every 4/4 bar
+    edit->clickTrackRecordingOnly = false;
+}
+
+bool TrackerEngine::isMetronome() const
+{
+    return edit->clickTrackEnabled.get();
+}
+
 void TrackerEngine::setBpm (double bpm)
 {
     bpm = juce::jlimit (20.0, 999.0, bpm);
@@ -1482,7 +1494,7 @@ juce::File TrackerEngine::createDefaultSample()
                    .getChildFile (ProjectInfo::projectName);
     dir.createDirectory();
 
-    auto file = dir.getChildFile ("default_pluck_C3.wav");
+    auto file = dir.getChildFile ("default_C3_pulse.wav");
 
     if (file.existsAsFile())
         return file;
@@ -1498,11 +1510,10 @@ juce::File TrackerEngine::createDefaultSample()
     for (int i = 0; i < numSamples; ++i)
     {
         const double t = i / sr;
-        const double env = std::exp (-t * 4.0) * std::min (1.0, t * 400.0);
-        const double pulseWidth = 0.5 - 0.35 * std::exp (-t * 6.0);   // a little PWM sweep
-        const double square = phase < pulseWidth ? 1.0 : -1.0;
-        const double sine = std::sin (phase * juce::MathConstants<double>::twoPi);
-        d[i] = (float) (env * (0.35 * square + 0.45 * sine));
+        // Plain 8-bit-console pulse: 25% duty, short decay, volume stepped in 16 levels like a chip's 4-bit envelope.
+        const double env = std::floor (std::exp (-t * 5.0) * 15.0 + 0.5) / 15.0 * std::min (1.0, t * 400.0);
+        const double square = phase < 0.25 ? 1.0 : -1.0;
+        d[i] = (float) (0.5 * env * square);
 
         phase += hz / sr;
         phase -= std::floor (phase);

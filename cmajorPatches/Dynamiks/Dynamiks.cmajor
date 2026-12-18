@@ -1,0 +1,158 @@
+/* ------------------------------------------------------------
+name: "MyApp"
+Code generated with Faust 2.78.1 (https://faust.grame.fr)
+Compilation options: -lang cmajor-poly -ec -ct 1 -cn Dynamiks -es 1 -mcd 16 -mdd 1024 -mdy 33 -single -ftz 0
+------------------------------------------------------------ */
+namespace faust 
+{
+	processor Dynamiks
+	{
+		input event float32 event_CompressorAttack [[ name: "CompressorAttack", min: 0.0001f, max: 0.5f, init: 0.3f, step: 0.0001f ]];
+		input event float32 event_CompressorRatio [[ name: "CompressorRatio", min: 1.0f, max: 16.0f, init: 12.0f, step: 0.1f ]];
+		input event float32 event_CompressorRelease [[ name: "CompressorRelease", min: 0.1f, max: 12.0f, init: 0.145f, step: 0.0001f ]];
+		input event float32 event_CompressorThreshold [[ name: "CompressorThreshold", min: -6e+01f, max: 0.0f, init: -16.0f, step: 0.1f ]];
+		input event float32 event_Squash [[ name: "Squash", min: 1.0f, max: 16.0f, init: 4.0f, step: 0.1f ]];
+		input stream float32 input0;
+		output stream float32 output0;
+		output stream float32 output1;
+		float32 fHslider0;
+		float32 fSlow0;
+		float32 fHslider1;
+		float32 fSlow1;
+		float32 fHslider2;
+		float32 fSlow2;
+		int32 iSlow3;
+		int32 fSampleRate;
+		float32 fConst0;
+		float32 fSlow4;
+		float32 fHslider3;
+		float32 fSlow5;
+		int32 iSlow6;
+		float32 fSlow7;
+		float32[2] fRec1;
+		float32 fHslider4;
+		float32 fSlow8;
+		float32 fSlow9;
+		int32 iSlow10;
+		float32 fSlow11;
+		float32 fSlow12;
+		float32[2] fRec0;
+		float32[2] fVec0;
+		bool fUpdated;
+		
+		
+		// CompressorAttack [init = 0.3f, min = 0.0001f, max = 0.5f, step = 0.0001f] 
+		event event_CompressorAttack (float32 val) { fUpdated ||= (fHslider3 != val); fHslider3 = val; } 
+		// CompressorRatio [init = 12.0f, min = 1.0f, max = 16.0f, step = 0.1f] 
+		event event_CompressorRatio (float32 val) { fUpdated ||= (fHslider1 != val); fHslider1 = val; } 
+		// CompressorRelease [init = 0.145f, min = 0.1f, max = 12.0f, step = 0.0001f] 
+		event event_CompressorRelease (float32 val) { fUpdated ||= (fHslider2 != val); fHslider2 = val; } 
+		// CompressorThreshold [init = -16.0f, min = -6e+01f, max = 0.0f, step = 0.1f] 
+		event event_CompressorThreshold (float32 val) { fUpdated ||= (fHslider4 != val); fHslider4 = val; } 
+		// Squash [init = 4.0f, min = 1.0f, max = 16.0f, step = 0.1f] 
+		event event_Squash (float32 val) { fUpdated ||= (fHslider0 != val); fHslider0 = val; } 
+		
+		float32 copysign(float32 x, float32 y) { return abs(x) * ((y < 0.0f) ? -1.0f : 1.0f); }
+		float32 round(float32 x) { return float32(roundToInt(x)); }
+		
+		int getNumInputs() { return 1; }
+		
+		int getNumOuputs() { return 2; }
+		
+		void classInit (int sample_rate)
+		{
+		}
+		
+		void instanceConstants (int sample_rate)
+		{
+			fSampleRate = sample_rate;
+			fConst0 = 1.0f / min (1.92e+05f, max (1.0f, float32 (fSampleRate)));
+		}
+		
+		void instanceResetUserInterface()
+		{
+			fUpdated = true;
+			fHslider0 = 4.0f;
+			fHslider1 = 12.0f;
+			fHslider2 = 0.145f;
+			fHslider3 = 0.3f;
+			fHslider4 = -16.0f;
+		}
+		
+		void instanceClear()
+		{
+			for (int32 l0 = 0; l0 < 2; l0 = l0 + 1) {
+				fRec1.at (l0) = 0.0f;
+			}
+			for (int32 l1 = 0; l1 < 2; l1 = l1 + 1) {
+				fRec0.at (l1) = 0.0f;
+			}
+			for (int32 l2 = 0; l2 < 2; l2 = l2 + 1) {
+				fVec0.at (l2) = 0.0f;
+			}
+		}
+		
+		void init()
+		{
+			let sample_rate = int(processor.frequency);
+			// classInit is not called here since the tables are actually not shared between instances
+			instanceInit (sample_rate);
+		}
+		
+		void instanceInit (int sample_rate)
+		{
+			// classInit has to be called for each instance since the tables are actually not shared between instances
+			classInit (sample_rate);
+			instanceConstants (sample_rate);
+			instanceResetUserInterface();
+			instanceClear();
+		}
+		
+		
+		void control()
+		{
+			fSlow0 = fHslider0;
+			fSlow1 = 1.0f / max (1.1920929e-07f, fHslider1) + -1.0f;
+			fSlow2 = fHslider2;
+			iSlow3 = int32 (abs (fSlow2) < 1.1920929e-07f);
+			fSlow4 = ((bool (iSlow3)) ? 0.0f : exp (-(fConst0 / ((bool (iSlow3)) ? 1.0f : fSlow2))));
+			fSlow5 = fHslider3;
+			iSlow6 = int32 (abs (fSlow5) < 1.1920929e-07f);
+			fSlow7 = ((bool (iSlow6)) ? 0.0f : exp (-(fConst0 / ((bool (iSlow6)) ? 1.0f : fSlow5))));
+			fSlow8 = fHslider4;
+			fSlow9 = 0.5f * fSlow5;
+			iSlow10 = int32 (abs (fSlow9) < 1.1920929e-07f);
+			fSlow11 = ((bool (iSlow10)) ? 0.0f : exp (-(fConst0 / ((bool (iSlow10)) ? 1.0f : fSlow9))));
+			fSlow12 = 1.0f - fSlow11;
+		}
+
+		void main()
+		{
+			// DSP loop running forever...
+			loop
+			{
+				if (fUpdated) { fUpdated = false; control(); }
+				
+				// Computes one sample
+				float32 fTemp0 = input0;
+				float32 fTemp1 = abs (fSlow0 * fTemp0);
+				float32 fTemp2 = ((bool (int32 (fTemp1 > fRec1[1]))) ? fSlow7 : fSlow4);
+				fRec1[0] = fTemp1 * (1.0f - fTemp2) + fRec1[1] * fTemp2;
+				fRec0[0] = fSlow1 * max (2e+01f * log10 (max (1.1754944e-38f, fRec1[0])) - fSlow8, 0.0f) * fSlow12 + fSlow11 * fRec0[1];
+				float32 fTemp3 = fTemp0 * pow (1e+01f, 0.05f * fRec0[0]);
+				float32 fTemp4 = fSlow0 * fTemp3;
+				fVec0[0] = fTemp4;
+				float32 fTemp5 = fTemp4 - fVec0[1];
+				float32 fTemp6 = ((bool (int32 (abs (fTemp5) <= 0.001f))) ? max (-1.0f, min (1.0f, 0.5f * (fTemp4 + fVec0[1]))) : (((bool (int32 (fTemp4 <= 1.0f) & int32 (fTemp4 >= -1.0f))) ? 0.5f * pow (fTemp4, 2.0f) : fSlow0 * fTemp3 * float32 (int32 (fTemp4 > 0.0f) - int32 (fTemp4 < 0.0f)) + -0.5f) - ((bool (int32 (fVec0[1] <= 1.0f) & int32 (fVec0[1] >= -1.0f))) ? 0.5f * pow (fVec0[1], 2.0f) : fVec0[1] * float32 (int32 (fVec0[1] > 0.0f) - int32 (fVec0[1] < 0.0f)) + -0.5f)) / fTemp5);
+				output0 <- fTemp6;
+				output1 <- fTemp6;
+				fRec1[1] = fRec1[0];
+				fRec0[1] = fRec0[0];
+				fVec0[1] = fVec0[0];
+				
+				// Moves all streams forward by one 'tick'
+				advance();
+			}
+		}
+	}
+}

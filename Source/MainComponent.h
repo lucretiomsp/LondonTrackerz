@@ -99,6 +99,41 @@ private:
     InfoBox trackBox { "TRACK" }, statusBox { "STATUS" };
 
     PatternBankBar bankBar;
+
+    /** Toggle button drawn as a metronome. */
+    struct MetronomeButton  : public juce::Button
+    {
+        MetronomeButton()  : juce::Button ("metronome") { setClickingTogglesState (true); setWantsKeyboardFocus (false); }
+
+        void paintButton (juce::Graphics& g, bool, bool down) override
+        {
+            auto r = getLocalBounds();
+            const bool on = getToggleState();
+            g.setColour (on ? Palette::valueBg : Palette::panel);
+            g.fillRect (r);
+            drawAmigaBevel (g, r, on || down, 1);
+
+            auto b = r.toFloat().reduced (5.0f, 3.0f);
+            const auto col = on ? Palette::accent : Palette::panelText;
+            g.setColour (col);
+
+            // body: a trapezoid
+            juce::Path body;
+            body.startNewSubPath (b.getCentreX() - b.getWidth() * 0.18f, b.getY());
+            body.lineTo (b.getCentreX() + b.getWidth() * 0.18f, b.getY());
+            body.lineTo (b.getRight(), b.getBottom());
+            body.lineTo (b.getX(), b.getBottom());
+            body.closeSubPath();
+            g.strokePath (body, juce::PathStrokeType (1.3f));
+
+            // pendulum + weight
+            const float px = b.getCentreX(), py = b.getBottom() - 2.0f;
+            const float tx = px + b.getWidth() * (on ? 0.22f : 0.12f), ty = b.getY() + 1.0f;
+            g.drawLine (px, py, tx, ty, 1.3f);
+            const float wx = px + (tx - px) * 0.6f, wy = py + (ty - py) * 0.6f;
+            g.fillRect (wx - 2.0f, wy - 1.5f, 4.0f, 3.0f);
+        }
+    } metronomeButton;
     PatternEditor patternEditor;
     SliceEditor sliceEditor;
     MixerView mixerView;
