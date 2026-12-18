@@ -110,7 +110,7 @@ jobs:
           $short = "${{ github.sha }}".Substring(0, 8)
           $name = "SoftComputingTracker-setup-windows-x64-cmajor-${{ matrix.cmajor }}-$short"
           $stage = (Resolve-Path "dist/${{ steps.package.outputs.name }}").Path
-          & $iscc "/DAppVersion=0.1.0" "/DSourceDir=$stage" "/DOutputName=$name" "/DOutputDir=$PWD\dist" Packaging/windows-installer.iss
+          & $iscc "/DAppVersion=1.0.0" "/DSourceDir=$stage" "/DOutputName=$name" "/DOutputDir=$PWD\dist" Packaging/windows-installer.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           "exe=dist/$name.exe" >> $env:GITHUB_OUTPUT
           "name=$name" >> $env:GITHUB_OUTPUT

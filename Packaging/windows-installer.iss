@@ -1,5 +1,5 @@
 ; Inno Setup script for the Windows installer (built by .github/workflows/windows.yml).
-; iscc /DAppVersion=0.1.0 /DSourceDir=<staged folder> /DOutputName=<file name without .exe> /DOutputDir=<dir> windows-installer.iss
+; iscc /DAppVersion=1.0.0 /DSourceDir=<staged folder> /DOutputName=<file name without .exe> /DOutputDir=<dir> windows-installer.iss
 
 #ifndef AppVersion
   #define AppVersion "0.0.0"
