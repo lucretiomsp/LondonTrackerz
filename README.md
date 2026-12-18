@@ -6,6 +6,16 @@ All logos and products are the property of their respective owners.
 
 **No online support. No refunds.**
 
+## License and source code
+
+Copyright (C) 2026 Domenico Cipriani / Soft Computing. SoftComputing Tracker is free software, released under the GNU General Public License v3 or (at your option) any later version. Copies may be sold; every recipient has the full GPL rights.
+
+The complete source code of every release is public, with one tag per version (`v<version>`):
+
+**https://github.com/lucretiomsp/LondonTrackerz**
+
+See `LICENSE` (GPLv3 text), `LICENSING.md` (scope, source offer, modifications, trademarks) and `THIRD_PARTY_NOTICES.md` (bundled components and their licenses).
+
 ## Supported systems
 
 | | |

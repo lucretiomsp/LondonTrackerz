@@ -139,6 +139,10 @@ public:
         Empty steps and note-offs are left alone. Not wrapped in an undo step. */
     void transposeSelection (int semitones);
 
+    /** Linear velocity ramp down the selected rows: fadeIn = quiet to 127, otherwise 127 to quiet.
+        Only notes change; velocity never goes below 1. Not wrapped in an undo step. */
+    void fadeSelection (bool fadeIn);
+
     /** The transpose prompt's handler: parses an integer ("+12", "-5", "7"); returns an error or "". */
     juce::String transposeWithText (const juce::String&);
 

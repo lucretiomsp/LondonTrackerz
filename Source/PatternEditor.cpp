@@ -1611,6 +1611,29 @@ void PatternEditor::transposeSelection (int semitones)
     repaint();
 }
 
+void PatternEditor::fadeSelection (bool fadeIn)
+{
+    const auto rows = getSelectedRows();
+    const auto tracks = getSelectedTracks();
+    const int span = juce::jmax (1, rows.getLength() - 1);
+
+    for (int t = tracks.getStart(); t < tracks.getEnd(); ++t)
+        for (int r = rows.getStart(); r < rows.getEnd(); ++r)
+        {
+            auto s = pattern->getStep (t, r);
+
+            if (! s.isNote())
+                continue;
+
+            const float pos = (float) (r - rows.getStart()) / (float) span;   // 0..1 down the selection
+            const float level = fadeIn ? pos : 1.0f - pos;
+            s.velocity = (uint8_t) juce::jlimit (1, 127, juce::roundToInt (level * 127.0f));
+            pattern->setStep (t, r, s);
+        }
+
+    repaint();
+}
+
 juce::String PatternEditor::transposeWithText (const juce::String& text)
 {
     auto t = text.trim();
@@ -1708,6 +1731,11 @@ void PatternEditor::showContextMenu()
     fill.addItem ("Expression...", [this, at = getMouseXYRelative()] { openFillPromptAsync (at); });
     m.addSubMenu ("Fill", fill);
     m.addItem ("Transpose...", [this, at = getMouseXYRelative()] { openTransposePromptAsync (at); });
+
+    juce::PopupMenu fade;
+    fade.addItem ("Fade in  (quiet to loud)", [this] { performUndoable ([this] { fadeSelection (true); }); });
+    fade.addItem ("Fade out (loud to quiet)", [this] { performUndoable ([this] { fadeSelection (false); }); });
+    m.addSubMenu ("Velocity", fade);
 
     juce::PopupMenu random;
     random.addItem ("Plain (every row)", [this] { performUndoable ([this] { randomFillSelection(); }); });

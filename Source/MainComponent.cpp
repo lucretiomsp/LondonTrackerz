@@ -224,9 +224,10 @@ void MainComponent::paint (juce::Graphics& g)
     g.drawFittedText (getProjectName().toUpperCase() + "     v" + juce::String (ProjectInfo::versionString)
                           + "  -  8 CHANNELS  -  TRACKTION ENGINE  -  MIDI 2.0",
                       versionArea.withTrimmedBottom (versionArea.getHeight() / 2 - 2), juce::Justification::centredRight, 1, 1.0f);
-    g.setFont (trackerFont (11.0f));
-    g.drawFittedText ("CLICK LOGO FOR HELP", versionArea.withTrimmedTop (versionArea.getHeight() / 2 - 2),
-                      juce::Justification::centredRight, 1, 1.0f);
+    g.setFont (trackerFont (22.0f));
+    g.setColour (juce::Colours::black);
+    g.drawFittedText ("CLICK LOGO FOR HELP", versionArea.withTrimmedTop (versionArea.getHeight() / 2 - 6),
+                      juce::Justification::centredRight, 1, 0.7f);
 
 }
 
