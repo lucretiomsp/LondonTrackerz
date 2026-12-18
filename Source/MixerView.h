@@ -84,6 +84,7 @@ private:
     enum class Drag { none, fader, pan, inputGain };
     Drag drag = Drag::none;
     int dragStrip = -1;
+    int pendingSlotMenu = 0;
     float dragStartValue = 0.0f;
 
     float getGain (int strip) const;

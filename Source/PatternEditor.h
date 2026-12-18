@@ -46,6 +46,7 @@ public:
     int getCursorRow() const noexcept               { return cursorRow; }
     int getCursorTrack() const noexcept             { return cursorTrack; }
     void setCursorTrack (int track);
+    int getTrackAtX (int x) const                   { return trackAtX (x); }   // editor-local x; -1 if none
 
     void togglePlay (bool fromCursor);
 

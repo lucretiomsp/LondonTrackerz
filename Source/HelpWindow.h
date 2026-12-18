@@ -55,8 +55,8 @@ inline std::vector<HelpPage> getHelpPages()
         "  Right-click        context menu: Fill, Transpose, clipboard\n"
         "  Cmd+E              EDIT mode on / off (same as ESC)\n"
         "  CAPS LOCK          EDIT mode on / off (every press flips it)\n"
-        "  LIVE REC / Cmd+R   live recording on / off\n"
-        "  SLICE / Cmd+L      the slice editor on / off\n"
+        "  LIVE REC / Cmd+L   live recording on / off\n"
+        "  SLICE / Cmd+R      rows view <-> slice editor\n"
         "  MIXER / Cmd+M / F3 the mixer on / off (ESC: back to the pattern)\n"
         "  HELP / Cmd+/       this window\n"
         "\n"
@@ -71,8 +71,8 @@ inline std::vector<HelpPage> getHelpPages()
         "  SPACE              play / stop from the top\n"
         "  RETURN             play / stop from the cursor row\n"
         "  ESC / Cmd+E        toggle EDIT (record) mode - red centre bar when on\n"
-        "  Cmd+R              toggle LIVE REC (replaces EDIT while armed)\n"
-        "  Cmd+L              toggle the SLICE screen\n"
+        "  Cmd+L              toggle LIVE REC (replaces EDIT while armed)\n"
+        "  Cmd+R              toggle rows view <-> SLICE screen\n"
         "  Cmd+M / F3         toggle the MIXER\n"
         "\n"
         "NAVIGATION\n"
@@ -313,13 +313,13 @@ inline std::vector<HelpPage> getHelpPages()
 
     //==========================================================================
     pages.push_back ({ "LIVE REC",
-        "LIVE RECORDING  (LIVE REC button, Cmd+R)\n"
+        "LIVE RECORDING  (LIVE REC button, Cmd+L)\n"
         "  LIVE REC replaces EDIT (arming it switches EDIT off, EDIT switches it off).\n"
         "  PLAY, then typed notes, MIDI IN notes (key-up = note off ===) and MIDI IN\n"
         "  CCs (as C xx vv) are written on the PLAYING row of the current track.\n"
         "  Status bar shows RECORDING. With EDIT, notes go to the cursor row instead.\n"
         "\n"
-        "  Cmd+R              LIVE REC on / off\n"
+        "  Cmd+L              LIVE REC on / off\n"
         "  Right-click LIVE REC  overdub (OVR: keep the row's FX) / replace (REPL)\n"
         "  Cmd+Shift+E        the same toggle from the keyboard\n"
         "  Cmd+Z              undo a take\n" });

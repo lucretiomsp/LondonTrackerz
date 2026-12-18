@@ -7,16 +7,16 @@ namespace faust
 {
 	processor Dynamiks
 	{
-		input event float32 event_CompressorAttack [[ name: "CompressorAttack", min: 0.0001f, max: 0.5f, init: 0.3f, step: 0.0001f ]];
-		input event float32 event_CompressorRatio [[ name: "CompressorRatio", min: 1.0f, max: 16.0f, init: 12.0f, step: 0.1f ]];
-		input event float32 event_CompressorRelease [[ name: "CompressorRelease", min: 0.1f, max: 12.0f, init: 0.145f, step: 0.0001f ]];
-		input event float32 event_CompressorThreshold [[ name: "CompressorThreshold", min: -6e+01f, max: 0.0f, init: -16.0f, step: 0.1f ]];
+		input event float32 event_CompressorAttack [[ name: "Attack", min: 0.0001f, max: 0.5f, init: 0.3f, step: 0.0001f ]];
+		input event float32 event_CompressorRatio [[ name: "Ratio", min: 1.0f, max: 16.0f, init: 4.0f, step: 0.1f ]];
+		input event float32 event_CompressorRelease [[ name: "Release", min: 0.1f, max: 12.0f, init: 0.145f, step: 0.0001f ]];
+		input event float32 event_CompressorThreshold [[ name: "Threshold", min: -6e+01f, max: 0.0f, init: -1.8f, step: 0.1f ]];
 		input event float32 event_Squash [[ name: "Squash", min: 1.0f, max: 16.0f, init: 4.0f, step: 0.1f ]];
 		input stream float32 input0;
 		output stream float32 output0;
 		output stream float32 output1;
 		// Gain reduction meter (dB, 0 = none): sent ~every 512 samples, drawn by the generic patch view
-		output event float32 event_GainReduction [[ name: "Gain reduction", unit: "dB", min: -24.0f, max: 0.0f, meter: true ]];
+		output event float32 event_GainReduction [[ name: "Gain Redux", unit: "dB", min: -24.0f, max: 0.0f, meter: true ]];
 		int32 meterCount;
 		float32 fHslider0;
 		float32 fSlow0;

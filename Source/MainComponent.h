@@ -86,7 +86,7 @@ private:
 
     juce::TextButton playButton { "PLAY" }, playRowButton { "PLAY ROW" }, stopButton { "STOP" },
                      editButton { "EDIT" }, clearButton { "CLEAR" }, duplicateButton { "DUPLICATE" },
-                     loadButton { "LOAD SAMPLE" }, sliceButton { "SLICE" }, audioButton { "AUDIO/MIDI" },
+                     loadButton { "LOAD SAMPLE" }, sliceButton { "SLICE/REPITCH" }, audioButton { "AUDIO/MIDI" },
                      trackButton { "TRACK" }, instrumentButton { "INSTR" },
                      fxButton { "FX" }, mixerButton { "MIXER" }, scaleButton { "SCALE OFF" },
                      recButton { "REC" }, liveButton { "LIVE REC" }, takeButton { "TAKE SAMPLE" };

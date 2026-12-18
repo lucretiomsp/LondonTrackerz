@@ -78,7 +78,8 @@ MainComponent::MainComponent (TrackerEngine& e)
     takeButton.onClick    = [this] { toggleSampleTake(); };
     takeButton.setTooltip ("Record the audio input into the current sampler track (press again to stop)");
     mixerButton.onClick   = [this] { showView (view == View::mixer ? View::pattern : View::mixer); };
-    sliceButton.setTooltip ("Slice and edit the sample of the current track");
+    sliceButton.setTooltip ("Slice, repitch and edit the sample of the current track (Cmd+R: rows / slice)");
+    liveButton.setTooltip ("Live recording on / off (Cmd+L); right-click: overdub / replace");
     loadButton.setTooltip ("Load a sample into the current track");
     instrumentButton.setTooltip ("Load an instrument (VST3 / AU / Cmajor patch) into the current track");
     fxButton.setTooltip ("Load an effect (VST3 / AU / Cmajor patch) on the current track");
@@ -272,7 +273,7 @@ void MainComponent::resized()
     auto col3 = controls.removeFromLeft (230);
     split (col3.removeFromTop (rowH), duplicateButton, scaleButton, 2, 5);
     velocityBox.setBounds (col3.removeFromTop (rowH).reduced (1));
-    split (col3.removeFromTop (rowH), loadButton, sliceButton, 3, 5);
+    split (col3.removeFromTop (rowH), loadButton, sliceButton, 1, 2);
 
     controls.removeFromLeft (4);
 
@@ -782,7 +783,7 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
         return true;
     }
 
-    // Cmd+E: EDIT mode on / off, Cmd+R: LIVE REC on / off, Cmd+L: slice screen on / off
+    // Cmd+E: EDIT mode on / off, Cmd+L: LIVE REC on / off, Cmd+R: rows / slice screen
     if (! mods.isShiftDown() && ! mods.isAltDown())
     {
         if (key.getKeyCode() == 'E')
@@ -792,15 +793,16 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
             return true;
         }
 
-        // Cmd+R: LIVE REC arm / disarm
-        if (key.getKeyCode() == 'R')
+        // Cmd+L: LIVE REC arm / disarm
+        if (key.getKeyCode() == 'L')
         {
             patternEditor.setLiveArmed (! patternEditor.isLiveArmed());
             syncFromEditor();
             return true;
         }
 
-        if (key.getKeyCode() == 'L')
+        // Cmd+R: rows (pattern) <-> slice screen
+        if (key.getKeyCode() == 'R')
         {
             showView (view == View::slice ? View::pattern : View::slice);
             return true;
@@ -1380,7 +1382,7 @@ bool MainComponent::isInterestedInFileDrag (const juce::StringArray& files)
     return false;
 }
 
-void MainComponent::filesDropped (const juce::StringArray& files, int, int)
+void MainComponent::filesDropped (const juce::StringArray& files, int x, int y)
 {
     if (files.isEmpty())
         return;
@@ -1391,7 +1393,31 @@ void MainComponent::filesDropped (const juce::StringArray& files, int, int)
     if (file.hasFileExtension (ProjectFile::fileExtension))
         openProjectFile (file);
     else
-        loadSampleFile (currentTrack(), file);
+    {
+        // Into the track under the drop (pattern view), else the current track
+        int track = currentTrack();
+
+        if (patternEditor.isShowing())
+        {
+            const auto p = patternEditor.getLocalPoint (this, juce::Point<int> (x, y));
+
+            if (patternEditor.getLocalBounds().contains (p))
+            {
+                const int t = patternEditor.getTrackAtX (p.x);
+
+                if (t >= 0)
+                {
+                    track = t;
+                    patternEditor.setCursorTrack (t);
+                }
+            }
+        }
+
+        if (engine.getMode (track) != TrackerEngine::Mode::sampler)
+            engine.setMode (track, TrackerEngine::Mode::sampler);
+
+        loadSampleFile (track, file);
+    }
 }
 
 } // namespace lt

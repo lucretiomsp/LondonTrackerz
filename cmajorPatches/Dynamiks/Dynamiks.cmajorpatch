@@ -1,1 +1,10 @@
-{"CmajorVersion":	1,"ID":	"pharo.Dynamiks","version":	"1.0","name":	"Dynamiks","description":	"A Dynamiks generated in Pharo using Phausto","manufacturer":	"Pharo Association","isInstrument":	false,"source":	[ "Dynamiks.cmajor" ]}
+
+{"CmajorVersion":	1,
+"ID":	"pharo.Dynamiks",
+"version":	"1.0",
+"name":	"Dynamiks",
+"description":	"A Dynamiks oprocessor generated in Pharo using Phausto",
+"manufacturer":	"Soft Computing",
+"isInstrument":	false,
+"source":	[ "Dynamiks.cmajor" ]
+}
