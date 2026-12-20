@@ -1263,6 +1263,7 @@ void TrackerEngine::resetToDefaults()
         auto& p = patterns.get (i);
         p.clear();
         p.setLength (Pattern::defaultLength);
+        p.setSwing (Pattern::noSwing);
     }
 
     patterns.setRequested (0);

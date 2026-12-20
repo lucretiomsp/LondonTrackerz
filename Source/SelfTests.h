@@ -41,6 +41,7 @@
       <app>         --fadetest <out.txt>       Fade: velocity / FX1 / FX2 MIN..MAX ramps over the selection, undo
       <app>         --randomtest <out.txt>     Random > styles: notes in range / scale, undo
       <app>         --duplicatetest <out.txt>  DUPLICATE: pattern + copy of itself (32 -> 64, capped at 256), undo
+      <app>         --swingtest <out.txt>      per-pattern MPC swing: playback timing, undo, clipboard, project, MIDI export
       <app>         --melodictest <out.txt> Y chance / I loop condition / J arpeggio / S slide / V vibrato: the MIDI
                                             a stand-alone sequencer produces (offline), bend range per track
       <app>         --chordtest <out.txt>   K / H chords (3..5 notes), voice limits, X / R on chords, MIDI export (offline)
@@ -1349,6 +1350,160 @@ inline bool runDuplicateTest (TrackerEngine& engine, const juce::File& txt)
     check (p.getSnapshot() == before, "undo restores the 32-row pattern");
 
     log << (ok ? "DUPLICATE TEST PASSED" : "DUPLICATE TEST FAILED") << "\n";
+    std::cout << log;
+    txt.replaceWithText (log);
+    return ok;
+}
+
+/** --swingtest: per-pattern MPC swing (50 = straight .. 70). A stand-alone sequencer plays a
+    pattern offline at 120 BPM: odd rows come (2 * swing - 100) % of a row late, D delays add
+    on top, even rows stay put. Also: clamping, undo, clipboard, project round trip, MIDI export. */
+inline bool runSwingTest (TrackerEngine& engine, const juce::File& txt)
+{
+    engine.resetToDefaults();
+    MainComponent mc (engine);
+    auto& editor = mc.getPatternEditor();
+
+    juce::String log;
+    bool ok = true;
+
+    auto check = [&] (bool condition, const juce::String& what)
+    {
+        log << (condition ? "  ok      " : "  FAILED  ") << what << "\n";
+        ok = ok && condition;
+    };
+
+    constexpr double sr = 48000.0, rowTime = 0.125, tickTime = rowTime / Fx::ticksPerRow;
+    constexpr int block = 512;
+
+    // Note-on times (seconds) of a stand-alone sequencer playing pattern 0 of `bank`
+    auto noteOns = [&] (PatternBank& bank, double seconds)
+    {
+        std::vector<std::pair<double, int>> ons;
+        auto plugin = engine.getEdit().getPluginCache().createNewPlugin (TrackerSequencerPlugin::xmlTypeName, {});
+        juce::ReferenceCountedObjectPtr<TrackerSequencerPlugin> seq (dynamic_cast<TrackerSequencerPlugin*> (plugin.get()));
+
+        if (seq == nullptr)
+            return ons;
+
+        seq->setPatternBank (&bank);
+        seq->setTrackIndex (0);
+        seq->setBpm (120.0);
+        seq->setRowsPerBeat (4);
+        seq->initialise ({ tracktion::TimePosition(), sr, block });
+        juce::AudioBuffer<float> audio (2, block);
+
+        for (juce::int64 s = 0; s < static_cast<juce::int64> (seconds * sr); s += block)
+        {
+            te::MidiMessageArray midi;
+            const auto t0 = static_cast<double> (s) / sr;
+            te::PluginRenderContext rc (&audio, 0, block, &midi, 0.0,
+                                        { tracktion::TimePosition::fromSeconds (t0), tracktion::TimePosition::fromSeconds (static_cast<double> (s + block) / sr) },
+                                        true, false, true, false);
+            seq->applyToBuffer (rc);
+
+            for (auto& m : midi)
+                if (m.isNoteOn())
+                    ons.push_back ({ t0 + m.getTimeStamp(), m.getNoteNumber() });
+        }
+
+        return ons;
+    };
+
+    auto near = [] (double a, double b) { return std::abs (a - b) < 1.0e-4; };
+
+    // 1. Playback
+    {
+        PatternBank bank;
+        auto& p = bank.get (0);
+        p.setLength (8);
+
+        for (int r = 0; r < 4; ++r)
+            p.setStep (0, r, makeStep (60 + r, 0x60));
+
+        p.setStep (0, 5, makeStep (65, 0x60, { Fx::noteDelay, 0, 2 }));
+
+        auto ons = noteOns (bank, 0.9);
+        check (ons.size() == 5 && near (ons[1].first, rowTime) && near (ons[3].first, 3 * rowTime),
+               "50% = straight (row 1 at " + juce::String (ons.size() > 1 ? ons[1].first : -1.0, 4) + " s)");
+
+        for (const int swing : { 66, 70 })
+        {
+            p.setSwing (swing);
+            const double late = (2 * swing - 100) / 100.0 * rowTime;
+            ons = noteOns (bank, 0.9);
+
+            check (ons.size() == 5
+                     && near (ons[0].first, 0.0) && near (ons[2].first, 2 * rowTime)
+                     && near (ons[1].first, rowTime + late) && near (ons[3].first, 3 * rowTime + late)
+                     && ons[1].second == 61 && ons[3].second == 63,
+                   juce::String (swing) + "%: even rows on the grid, odd rows " + juce::String (late * 1000.0, 1) + " ms late (row 1 at "
+                     + juce::String (ons.size() > 1 ? ons[1].first : -1.0, 4) + " s)");
+            check (ons.size() == 5 && near (ons[4].first, 5 * rowTime + late + 2 * tickTime),
+                   juce::String (swing) + "%: D02 on a swung row adds to the swing");
+        }
+
+        p.setSwing (90);
+        check (p.getSwing() == Pattern::maxSwing, "swing clamped to 70% max");
+        p.setSwing (10);
+        check (p.getSwing() == Pattern::noSwing, "swing clamped to 50% min");
+    }
+
+    // 2. Undo (same call as the SWING box), clipboard, project round trip
+    {
+        auto& p = engine.getPattern();
+        p.setStep (0, 0, makeStep (60, 0x60));
+        const auto before = p.getSnapshot();
+        editor.performUndoable ([&] { p.setSwing (62); }, engine.getCurrentPattern(), 2);
+        editor.performUndoable ([&] { p.setSwing (64); }, engine.getCurrentPattern(), 2);
+        check (p.getSwing() == 64 && p.getSnapshot() != before, "SWING edit changes the pattern");
+        editor.keyPressed (juce::KeyPress ('Z', juce::ModifierKeys (juce::ModifierKeys::commandModifier), 0));
+        check (p.getSwing() == Pattern::noSwing && p.getSnapshot() == before, "one undo restores straight timing (box drag = one step)");
+
+        p.setSwing (67);
+        const auto clip = p.toClipboardText();
+        auto& other = engine.getPattern (5);
+        check (other.pasteFromClipboardText (clip) && other.getSwing() == 67, "pattern copy / paste keeps the swing");
+        check (other.pasteFromClipboardText (Pattern::clipboardHeaderPrefix + " 1 4\n0 0 0 0 0 0 0 0\n") && other.getSwing() == Pattern::noSwing,
+               "old clipboard text (no swing) pastes straight");
+
+        engine.getPattern (9).setSwing (58);   // an otherwise empty pattern: saved for its swing alone
+        const auto state = ProjectFile::createState (engine, false);
+        engine.resetToDefaults();
+        check (engine.getPattern().getSwing() == Pattern::noSwing, "new project: no swing");
+        check (ProjectFile::restoreState (engine, state).error.isEmpty() && engine.getPattern().getSwing() == 67
+                 && engine.getPattern (9).getSwing() == 58 && engine.getPattern (1).getSwing() == Pattern::noSwing,
+               "project round trip keeps each pattern's swing");
+    }
+
+    // 3. MIDI export: the odd rows come late there too
+    {
+        engine.resetToDefaults();
+        engine.setBpm (120);
+        auto& p = engine.getPattern (0);
+        p.setLength (4);
+        p.setSwing (70);
+        p.setStep (0, 0, makeStep (60, 0x60));
+        p.setStep (0, 1, makeStep (62, 0x60));
+
+        const auto file = txt.withFileExtension ("mid");
+        juce::MidiFile mf;
+        std::vector<int> ticks;
+
+        if (MidiExport::write (engine, { 0 }, file).isEmpty())
+            if (juce::FileInputStream in (file); ! in.failedToOpen() && mf.readFrom (in) && mf.getNumTracks() > 1)
+                for (int i = 0; i < mf.getTrack (1)->getNumEvents(); ++i)
+                    if (auto& m = mf.getTrack (1)->getEventPointer (i)->message; m.isNoteOn())
+                        ticks.push_back (static_cast<int> (m.getTimeStamp()));
+
+        const int expected = MidiExport::ticksPerRow + MidiExport::ticksPerRow * 4 / 10;
+        check (ticks == std::vector<int> { 0, expected }, "MIDI export: 70% puts row 1 at tick " + juce::String (expected)
+                 + " (got " + (ticks.size() > 1 ? juce::String (ticks[1]) : juce::String ("-")) + ")");
+        file.deleteFile();
+    }
+
+    engine.resetToDefaults();
+    log << (ok ? "SWING TEST PASSED" : "SWING TEST FAILED") << "\n";
     std::cout << log;
     txt.replaceWithText (log);
     return ok;

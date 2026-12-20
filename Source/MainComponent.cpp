@@ -29,7 +29,7 @@ MainComponent::MainComponent (TrackerEngine& e)
         addAndMakeVisible (b);
     }
 
-    for (auto* v : { &bpmBox, &lengthBox, &octaveBox, &velocityBox })
+    for (auto* v : { &bpmBox, &lengthBox, &swingBox, &octaveBox, &velocityBox })
         addAndMakeVisible (v);
 
     for (auto* i : { &trackBox, &statusBox })
@@ -107,6 +107,16 @@ MainComponent::MainComponent (TrackerEngine& e)
     {
         // a drag on the box = one undo step
         patternEditor.performUndoable ([this, v] { engine.getPattern().setLength (v); }, engine.getCurrentPattern(), lengthUndoId);
+    };
+
+    // Swing (MPC style, per pattern): 50% straight .. 70%, the odd rows come late
+    lengthBox.setLabelWidth (66);
+    swingBox.setLabelWidth (54);
+    swingBox.formatter = [] (int v) { return juce::String (v) + "%"; };
+    swingBox.parser    = [] (const juce::String& s) { return s.retainCharacters ("0123456789").getIntValue(); };
+    swingBox.onValueChange = [this] (int v)
+    {
+        patternEditor.performUndoable ([this, v] { engine.getPattern().setSwing (v); }, engine.getCurrentPattern(), swingUndoId);
     };
 
     octaveBox.onValueChange = [this] (int v) { patternEditor.setOctave (v); };
@@ -279,9 +289,9 @@ void MainComponent::resized()
     controls.removeFromLeft (4);
 
     // Column 2: values
-    auto col2 = controls.removeFromLeft (230);
+    auto col2 = controls.removeFromLeft (310);
     bpmBox.setBounds (col2.removeFromTop (rowH).reduced (1));
-    lengthBox.setBounds (col2.removeFromTop (rowH).reduced (1));
+    split (col2.removeFromTop (rowH), lengthBox, swingBox, 11, 20);
     octaveBox.setBounds (col2.removeFromTop (rowH).reduced (1));
 
     controls.removeFromLeft (4);
@@ -316,6 +326,7 @@ void MainComponent::syncFromEditor()
 
     octaveBox.setValue (patternEditor.getOctave(), juce::dontSendNotification);
     lengthBox.setValue (engine.getPattern().getLength(), juce::dontSendNotification);
+    swingBox.setValue (engine.getPattern().getSwing(), juce::dontSendNotification);
     velocityBox.setValue (patternEditor.getDefaultVelocity(), juce::dontSendNotification);
     editButton.setToggleState (patternEditor.isEditMode(), juce::dontSendNotification);
     liveButton.setToggleState (patternEditor.isLiveArmed(), juce::dontSendNotification);

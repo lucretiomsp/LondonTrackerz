@@ -159,12 +159,13 @@ public:
         repaint();
     }
 
-    /** Empties the pattern and gives it the default length again. */
+    /** Empties the pattern and gives it the default length and no swing again. */
     void deletePattern (int index)
     {
         auto& pattern = engine.getPattern (index);
         pattern.clear();
         pattern.setLength (Pattern::defaultLength);
+        pattern.setSwing (Pattern::noSwing);
         repaint();
     }
 

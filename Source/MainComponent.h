@@ -93,6 +93,7 @@ private:
 
     ValueBox bpmBox      { "BPM",      20, 999, 136, 1, 10 };
     ValueBox lengthBox   { "LENGTH",    1, Pattern::maxLength, Pattern::defaultLength, 1, 16 };
+    ValueBox swingBox    { "SWING",     Pattern::noSwing, Pattern::maxSwing, Pattern::noSwing, 1, 4 };
     ValueBox octaveBox   { "OCTAVE",    0, 8, 3, 1, 1 };
     ValueBox velocityBox { "VELOCITY",  0, 0x7f, 0x7f, 1, 0x10 };
 
@@ -153,6 +154,7 @@ private:
     bool recRightClick = false;      // the REC button's current click is a right-click (menu)
     bool liveRightClick = false;     // same for the LIVE button (overdub / replace menu)
     static constexpr int lengthUndoId = 1;
+    static constexpr int swingUndoId = 2;
     static constexpr const char* recNameKey = "londonTrackerRecName", *recBitsKey = "londonTrackerRecBits",
                                  *recRateKey = "londonTrackerRecRate", *recStereoKey = "londonTrackerRecStereo";
     static constexpr const char* recFolderKey = "londonTrackerRecFolder";   // PropertiesFile: REC takes folder   // PatternEditor::performUndoable mergeId of LENGTH box changes

@@ -17,7 +17,7 @@ namespace
         #define LT_ID(name)  const juce::Identifier name { #name };
         LT_ID (version)  LT_ID (app)  LT_ID (bpm)  LT_ID (pattern)  LT_ID (midiOutId)  LT_ID (midiOutName)
         LT_ID (Samples)  LT_ID (Sample)  LT_ID (id)  LT_ID (name)  LT_ID (sampleRate)  LT_ID (numChannels)
-        LT_ID (length)  LT_ID (format)  LT_ID (data)  LT_ID (hash)
+        LT_ID (length)  LT_ID (swing)  LT_ID (format)  LT_ID (data)  LT_ID (hash)
         LT_ID (Channels)  LT_ID (Channel)  LT_ID (index)  LT_ID (mode)  LT_ID (midiChannel)  LT_ID (muted)  LT_ID (solo)
         LT_ID (sliceKeys)  LT_ID (sliceCC)  LT_ID (rollCC)  LT_ID (bendRange)  LT_ID (crushBits)  LT_ID (sample)  LT_ID (slices)
         LT_ID (tune)  LT_ID (sampleGainDb)  LT_ID (sampleBpm)
@@ -528,13 +528,16 @@ juce::ValueTree createState (TrackerEngine& engine, bool includeAudio)
     {
         const auto& pattern = engine.getPattern (index);
 
-        if (pattern.isEmpty() && pattern.getLength() == Pattern::defaultLength)
+        if (pattern.isEmpty() && pattern.getLength() == Pattern::defaultLength && pattern.getSwing() == Pattern::noSwing)
             continue;
 
         juce::ValueTree p (ids::Pattern);
         p.setProperty (ids::index, index, nullptr);
         p.setProperty (ids::name, PatternBank::getName (index), nullptr);
         p.setProperty (ids::length, pattern.getLength(), nullptr);
+
+        if (pattern.getSwing() != Pattern::noSwing)
+            p.setProperty (ids::swing, pattern.getSwing(), nullptr);
 
         // Steps beyond the length are kept too: shortening a pattern doesn't erase them in the app
         for (int track = 0; track < Pattern::numTracks; ++track)
@@ -575,6 +578,7 @@ LoadResult restoreState (TrackerEngine& engine, const juce::ValueTree& root)
 
         auto& pattern = engine.getPattern (static_cast<int> (p[ids::index]));
         pattern.setLength (p.getProperty (ids::length, Pattern::defaultLength));
+        pattern.setSwing (p.getProperty (ids::swing, Pattern::noSwing));
 
         for (const auto& s : p)
             if (s.hasType (ids::Step))

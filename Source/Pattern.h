@@ -143,6 +143,17 @@ public:
     static constexpr int maxLength     = 256;
     static constexpr int defaultLength = 32;
 
+    /** Swing, MPC style: the share of each pair of rows (two 16ths) taken by the first row.
+        50 = straight, 66 = triplet feel, 70 = the maximum. The odd rows (01, 03, 05...) come late. */
+    static constexpr int noSwing  = 50;
+    static constexpr int maxSwing = 70;
+
+    /** How late row `row` plays, in rows, at swing `percent`. */
+    static constexpr double swingDelayRows (int percent, int row) noexcept
+    {
+        return (row & 1) != 0 ? static_cast<double> (2 * percent - 100) / 100.0 : 0.0;
+    }
+
     static_assert (std::atomic<uint64_t>::is_always_lock_free);
 
     Pattern()
@@ -171,6 +182,19 @@ public:
             return {};
 
         return Step::unpack (steps[static_cast<size_t> (track)][static_cast<size_t> (row)].load (std::memory_order_acquire));
+    }
+
+    int getSwing() const noexcept                  { return swing.load (std::memory_order_acquire); }
+
+    void setSwing (int percent)
+    {
+        percent = juce::jlimit (noSwing, maxSwing, percent);
+
+        if (percent != getSwing())
+        {
+            swing.store (percent, std::memory_order_release);
+            sendChangeMessage();
+        }
     }
 
     void setStep (int track, int row, const Step& s)
@@ -224,14 +248,14 @@ public:
     }
 
     //==============================================================================
-    /** Whole-pattern clipboard text: a header line with the length, then one line per row
+    /** Whole-pattern clipboard text: a header line with the length and swing, then one line per row
         with one packed step (16 hex digits) per track, separated by spaces. */
     static inline const juce::String clipboardHeaderPrefix = "SOFTCOMPUTINGTRACKER-PATTERN";
 
     juce::String toClipboardText() const
     {
         const int len = getLength();
-        juce::String text = clipboardHeaderPrefix + " 1 " + juce::String (len) + "\n";
+        juce::String text = clipboardHeaderPrefix + " 1 " + juce::String (len) + " " + juce::String (getSwing()) + "\n";
 
         for (int r = 0; r < len; ++r)
         {
@@ -251,7 +275,7 @@ public:
         return text.trimStart().startsWith (clipboardHeaderPrefix);
     }
 
-    /** Replaces the whole pattern (steps and length). Returns false if the text isn't a pattern. */
+    /** Replaces the whole pattern (steps, length and swing). Returns false if the text isn't a pattern. */
     bool pasteFromClipboardText (const juce::String& text)
     {
         auto lines = juce::StringArray::fromLines (text.trim());
@@ -262,6 +286,7 @@ public:
         auto header = juce::StringArray::fromTokens (lines[0].trim(), " ", {});
         header.removeEmptyStrings();
         const int newLength = header.size() >= 3 ? header[2].getIntValue() : lines.size() - 1;
+        const int newSwing = header.size() >= 4 ? header[3].getIntValue() : noSwing;   // older copies: straight
 
         for (auto& track : steps)
             for (auto& s : track)
@@ -279,18 +304,20 @@ public:
         }
 
         length.store (juce::jlimit (1, maxLength, newLength), std::memory_order_release);
+        swing.store (juce::jlimit (noSwing, maxSwing, newSwing), std::memory_order_release);
         sendChangeMessage();
         return true;
     }
 
     //==============================================================================
-    /** A copy of the whole pattern (steps + length), for undo. Message thread. */
+    /** A copy of the whole pattern (steps + length + swing), for undo. Message thread. */
     struct Snapshot
     {
         std::vector<uint64_t> steps;   // numTracks * maxLength packed steps, track-major
         int length = defaultLength;
+        int swing = noSwing;
 
-        bool operator== (const Snapshot& other) const   { return length == other.length && steps == other.steps; }
+        bool operator== (const Snapshot& other) const   { return length == other.length && swing == other.swing && steps == other.steps; }
         bool operator!= (const Snapshot& other) const   { return ! operator== (other); }
     };
 
@@ -298,6 +325,7 @@ public:
     {
         Snapshot s;
         s.length = getLength();
+        s.swing = getSwing();
         s.steps.reserve (static_cast<size_t> (numTracks * maxLength));
 
         for (auto& track : steps)
@@ -319,12 +347,14 @@ public:
                 step.store (s.steps[i++], std::memory_order_release);
 
         length.store (juce::jlimit (1, maxLength, s.length), std::memory_order_release);
+        swing.store (juce::jlimit (noSwing, maxSwing, s.swing), std::memory_order_release);
         sendChangeMessage();
     }
 
 private:
     std::array<std::array<std::atomic<uint64_t>, maxLength>, numTracks> steps;
     std::atomic<int> length { defaultLength };
+    std::atomic<int> swing { noSwing };
 
     JUCE_DECLARE_NON_COPYABLE (Pattern)
 };

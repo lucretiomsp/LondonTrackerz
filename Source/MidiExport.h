@@ -107,6 +107,9 @@ namespace detail
                 if (! (random.nextInt (127) < p->value))
                     continue;
 
+            // The pattern's swing: the odd rows come late
+            pos += static_cast<juce::int64> (std::llround (Pattern::swingDelayRows (pat.getSwing(), row) * ticksPerRow));
+
             if (auto* d = step.findFx (Fx::noteDelay))
                 pos += juce::jmin (static_cast<int> (d->value), Fx::ticksPerRow - 1) * tickLen;
 

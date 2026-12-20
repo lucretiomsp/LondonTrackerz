@@ -231,7 +231,7 @@ inline std::vector<HelpPage> getHelpPages()
         "  Cmd+A              select the cursor column (whole track)\n"
         "  Cmd+K              slice keys (SK) on/off for the cursor track\n"
         "  Cmd+C / X / V      copy / cut / paste\n"
-        "  Cmd+Z              undo (10 levels; any pattern edit, CLEAR, DUPLICATE, LENGTH,\n"
+        "  Cmd+Z              undo (10 levels; any pattern edit, CLEAR, DUPLICATE, LENGTH, SWING,\n"
         "                     pattern Cut / Paste / Delete)\n"
         "  Cmd+Shift+Z / Y    redo\n"
         "\n"
@@ -240,7 +240,7 @@ inline std::vector<HelpPage> getHelpPages()
         "  Expression...      #(5 16) euclidean   5 hits spread over 16 steps\n"
         "                     (the cycle repeats over the rows; RETURN applies, ESC closes)\n"
         "\n"
-        "VALUE BOXES (BPM, LENGTH, OCTAVE, VELOCITY)\n"
+        "VALUE BOXES (BPM, LENGTH, SWING, OCTAVE, VELOCITY)\n"
         "  Drag or wheel to change (Shift: coarse), or double-click and type\n" });
 
     //==========================================================================
@@ -317,11 +317,14 @@ inline std::vector<HelpPage> getHelpPages()
         "                     click the playing one to cancel. Stop drops a queued change\n"
         "  Colours            green = playing, dark = has notes, grey = empty\n"
         "  LENGTH             each pattern has its own length (rows)\n"
+        "  SWING              each pattern has its own swing, MPC style: 50% = straight,\n"
+        "                     66% = triplet feel, 70% = max. Rows go in pairs (two 16ths);\n"
+        "                     the odd rows (01, 03, 05...) play late, with their FX (undoable)\n"
         "  CLEAR              clear the pattern (undoable)\n"
         "\n"
         "PATTERN CLIPBOARD\n"
         "  Right-click PATT   Copy / Cut / Paste / Delete the whole pattern\n"
-        "                     (notes, FX and LENGTH; paste overwrites the target)\n" });
+        "                     (notes, FX, LENGTH and SWING; paste overwrites the target)\n" });
 
     //==========================================================================
     juce::String tracks;

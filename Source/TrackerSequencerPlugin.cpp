@@ -156,6 +156,9 @@ void TrackerSequencerPlugin::scheduleRow (const Pattern& pat, int row, double po
     if (! rowPasses (step))
         return;
 
+    // The pattern's swing (MPC style): the odd rows come late, everything on them moves along
+    pos += Pattern::swingDelayRows (pat.getSwing(), row) * samplesPerRow;
+
     // Dxx delays the whole row (note and its effects) by xx ticks
     if (auto d = step.findFx (Fx::noteDelay))
         pos += std::min<int> (d->value, Fx::ticksPerRow - 1) * tick;
