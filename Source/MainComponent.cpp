@@ -1329,7 +1329,19 @@ void MainComponent::addEffectItems (juce::PopupMenu& m, int track)
         const bool bypassed = isMaster ? engine.isMasterEffectBypassed (slot) : engine.isEffectBypassed (track, slot);
 
         const auto name = fx != nullptr ? fx->getName() + (bypassed ? "  (bypassed)" : "") : juce::String ("(empty)");
-        m.addSubMenu ("FX " + juce::String (slot + 1) + ": " + name, createEffectSlotMenu (track, slot));
+        juce::PopupMenu::Item item ("FX " + juce::String (slot + 1) + ": " + name);
+        item.subMenu = std::make_unique<juce::PopupMenu> (createEffectSlotMenu (track, slot));
+
+        if (fx != nullptr)   // clicking the name itself opens the editor, hovering shows the submenu
+            item.action = [this, track, slot]
+            {
+                if (track < 0)  engine.showMasterEffectEditor (slot);
+                else            engine.showEffectEditor (track, slot);
+            };
+        else
+            item.itemID = 0;   // empty slot: only opens its submenu
+
+        m.addItem (std::move (item));
     }
 
     if (! isMaster && engine.getMode (track) == TrackerEngine::Mode::midiOut)

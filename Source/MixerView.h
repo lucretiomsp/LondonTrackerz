@@ -11,8 +11,8 @@ namespace lt
     (like the SLICE screen).
 
     Each track strip: name (click: select the track, right-click: track menu), pan bar,
-    FX button + its 4 insert slots (click a slot: that slot's menu), gain fader with a
-    post-fader stereo meter, and M / S (Cmd/Alt-click S: solo this track only) - the
+    FX button + its 4 insert slots (click a loaded slot: the effect's editor, right-click
+    or an empty slot: that slot's menu), gain fader with a post-fader stereo meter, and M / S (Cmd/Alt-click S: solo this track only) - the
     current pattern's mute / solo, so they follow the pattern that plays.
     The MASTER strip has the 4 master insert FX slots, the master fader and meter.
 
@@ -89,7 +89,6 @@ private:
     enum class Drag { none, fader, pan, inputGain };
     Drag drag = Drag::none;
     int dragStrip = -1;
-    int pendingSlotMenu = 0;
     float dragStartValue = 0.0f;
 
     float getGain (int strip) const;

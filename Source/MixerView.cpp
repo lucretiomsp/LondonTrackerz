@@ -588,31 +588,15 @@ void MixerView::mouseDown (const juce::MouseEvent& e)
             const int track = isMaster ? -1 : i;
             const bool loaded = (isMaster ? engine.getMasterEffect (slot) : engine.getEffect (i, slot)) != nullptr;
 
-            if (loaded && e.getNumberOfClicks() > 1)   // double click: open the plugin UI
+            // Click on a loaded effect: open its editor; right-click (or an empty slot): the slot's menu
+            if (loaded && ! e.mods.isPopupMenu())
             {
-                ++pendingSlotMenu;   // cancels the delayed menu of the first click
                 if (isMaster) engine.showMasterEffectEditor (slot);
                 else          engine.showEffectEditor (i, slot);
-                return;
             }
-
-            if (onEffectsMenu != nullptr)
+            else if (onEffectsMenu != nullptr)
             {
-                const auto area = localAreaToGlobal (s.slots[static_cast<size_t> (slot)]);
-
-                if (! loaded)
-                    onEffectsMenu (track, slot, area);
-                else
-                {
-                    // Delay the menu so a second click can turn it into "open UI"
-                    const int token = ++pendingSlotMenu;
-                    juce::Component::SafePointer<MixerView> safe (this);
-                    juce::Timer::callAfterDelay (juce::MouseEvent::getDoubleClickTimeout() + 30, [safe, token, track, slot, area]
-                    {
-                        if (safe != nullptr && safe->pendingSlotMenu == token && safe->onEffectsMenu != nullptr)
-                            safe->onEffectsMenu (track, slot, area);
-                    });
-                }
+                onEffectsMenu (track, slot, localAreaToGlobal (s.slots[static_cast<size_t> (slot)]));
             }
 
             return;

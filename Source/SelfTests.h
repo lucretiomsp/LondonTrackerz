@@ -2930,6 +2930,24 @@ inline bool runMixerTest (TrackerEngine& engine, const juce::File& png, const ju
         {
             check (engine.loadMasterEffect (0, *fx).isEmpty() && engine.getNumMasterEffects() == 1, "load " + fx->name + " on master FX 1");
             fxName = fx->name;
+
+            // click a loaded slot = its editor, right-click / an empty slot = the slot's menu
+            {
+                int menus = 0, menuSlot = -1;
+                mv.onEffectsMenu = [&] (int, int slot, juce::Rectangle<int>) { ++menus; menuSlot = slot; };
+                const auto& slots = mv.getStrip (MixerView::master).slots;
+                auto& window = *engine.getMasterEffect (0)->windowState;
+
+                click (slots[0], juce::ModifierKeys::rightButtonModifier);
+                check (menus == 1 && menuSlot == 0 && ! window.isWindowShowing(), "right-click on a loaded slot opens its menu");
+                click (slots[1]);
+                check (menus == 2 && menuSlot == 1, "click on an empty slot opens its menu");
+                click (slots[0]);
+                check (menus == 2 && window.isWindowShowing(), "click on a loaded slot opens the effect's editor");
+                window.closeWindowExplicitly();
+                mv.onEffectsMenu = nullptr;
+            }
+
             const auto wet = render ("masterfx");
             engine.setMasterEffectBypassed (0, true);
             const auto bypassed = render ("masterfx_bypassed");
