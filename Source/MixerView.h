@@ -12,7 +12,8 @@ namespace lt
 
     Each track strip: name (click: select the track, right-click: track menu), pan bar,
     FX button + its 4 insert slots (click a slot: that slot's menu), gain fader with a
-    post-fader stereo meter, and M / S (Cmd/Alt-click S: solo this track only).
+    post-fader stereo meter, and M / S (Cmd/Alt-click S: solo this track only) - the
+    current pattern's mute / solo, so they follow the pattern that plays.
     The MASTER strip has the 4 master insert FX slots, the master fader and meter.
 
     Fader / pan: drag (Shift = fine), mouse wheel, double-click resets (0 dB / centre).
@@ -49,6 +50,9 @@ public:
     /** FX menu for a track (or -1 = master): slot -1 = all slots, else just that slot's menu. */
     std::function<void (int track, int slot, juce::Rectangle<int> screenArea)> onEffectsMenu;
     std::function<void()> onClose;
+    /** Runs a change to the current pattern (M / S: mute and solo belong to the pattern) as an
+        undoable edit; unset = just runs it. */
+    std::function<void (const std::function<void()>&)> onPatternEdit;
 
     //==============================================================================
     // Geometry (also used by the self-test to click things)
@@ -68,6 +72,7 @@ private:
     TrackerEngine& engine;
     std::array<Strip, numStrips> strips;
     int selectedTrack = 0;
+    uint32_t shownMuteSolo = 0;   // the M / S states last painted (bits 0..7 mute, 16..23 solo)
 
     // Meters: displayed level (dB) per strip and side, with a falling peak
     std::array<std::array<float, 2>, numStrips> meterDb {}, peakDb {};
@@ -92,6 +97,14 @@ private:
     juce::Rectangle<int> faderCap (int strip) const;
     juce::Rectangle<int> faderTrack (int strip) const;
     int stripAt (juce::Point<int>) const;
+
+    void patternEdit (const std::function<void()>& f)
+    {
+        if (onPatternEdit != nullptr)
+            onPatternEdit (f);
+        else
+            f();
+    }
 
     void paintStrip (juce::Graphics&, int index);
     void timerCallback() override;

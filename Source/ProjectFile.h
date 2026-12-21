@@ -14,7 +14,7 @@ namespace lt
             <Sample id="0" name="kick" sampleRate="44100" numChannels="1" length="12345" format="flac" data="..."/>
           </Samples>
           <Channels>
-            <Channel index="0" mode="sampler|midiOut|plugin" midiChannel="1" muted="0" solo="0" sliceKeys="0"
+            <Channel index="0" mode="sampler|midiOut|plugin" midiChannel="1" sliceKeys="0"
                      sliceCC="20" rollCC="30" crushBits="0" sample="0" slices="0 2205 4410"
                      sampleStart="0" sampleEnd="12345"     start / end points (only that part plays)
                      gain="0" pan="0">                     mixer: fader dB (-100 = -inf), pan -1..1
@@ -28,8 +28,8 @@ namespace lt
           <Master gain="-3">               master fader (dB) + master insert FX
             <Effect slot="0" bypassed="0" ...> same as a channel's </Effect>
           </Master>
-          <Patterns>                       only patterns with content or a non-default length
-            <Pattern index="0" name="A01" length="32">
+          <Patterns>                       only patterns with content or non-default settings
+            <Pattern index="0" name="A01" length="32" swing="58" mutes="2 5" solos="1">   mutes / solos: track numbers
               <Step track="0" row="0" note="60" vel="7F" fx1="C4A40" fx2="D0003"/>
             </Pattern>
           </Patterns>
@@ -38,6 +38,7 @@ namespace lt
 
     Step: note = MIDI note number or "off" (absent = empty), vel = hex, fx1/fx2 = command letter
     + index + value in hex (absent = empty), exactly as shown in the pattern.
+    Older files kept mute / solo on the Channel (muted="1" solo="1"): loaded into every pattern.
 */
 namespace ProjectFile
 {

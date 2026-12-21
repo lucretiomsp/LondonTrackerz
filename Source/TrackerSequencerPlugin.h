@@ -3,6 +3,7 @@
 #include "Pattern.h"
 #include "Chords.h"
 #include "Midi2.h"
+#include "TrackGate.h"
 
 namespace lt
 {
@@ -92,6 +93,10 @@ public:
     /** The patterns to play. The sequencer plays the bank's requested pattern from the start,
         and only switches to a newly requested one when the current pattern ends. */
     void setPatternBank (PatternBank* b) noexcept   { patternBank.store (b, std::memory_order_release); }
+
+    /** The track's mute gate (owned by the engine, shared with the scope tap). The sequencer plays
+        nothing while the pattern it plays mutes this track (or solos others), and tells the gate. */
+    void setGate (TrackGate* g) noexcept            { gate.store (g, std::memory_order_release); }
 
     /** Which pattern column (track) this sequencer plays. */
     void setTrackIndex (int t) noexcept             { trackIndex.store (juce::jlimit (0, Pattern::numTracks - 1, t)); }
@@ -216,6 +221,7 @@ private:
     static constexpr int maxEvents = 256;
 
     std::atomic<PatternBank*> patternBank { nullptr };
+    std::atomic<TrackGate*> gate { nullptr };
     std::atomic<int> trackIndex { 0 };
     std::atomic<bool> deferOnAllNotesOff { false };
     std::atomic<double> bpm { 136.0 };
@@ -251,6 +257,8 @@ private:
     std::array<int, Chords::maxVoices - 1> extraNotes {};   // the other notes of a chord sounding with activeNote
     int numExtraNotes = 0;
     bool wasPlaying = false;
+    bool silenced = false;         // the pattern mutes this track (or solos others)
+    double gateChangeAt = -1;      // where `silenced` changed in this block (-1 = it didn't)
     int patternPass = 0;           // how many times the current pattern has looped (loop condition I)
     int lastPatternNote = -1;      // the last note the pattern played on this track (slide start, arpeggio base)
     juce::Random random;
@@ -266,6 +274,7 @@ private:
     int numEvents = 0;
 
     void scheduleRow (const Pattern&, int row, double samplePos, double samplesPerRow);
+    void setSilenced (bool, double samplePos);
     bool rowPasses (const Step&) noexcept;
     void schedule (Event) noexcept;
     void dispatchEvents (int numSamples, double timeOffset, bool holdBack);

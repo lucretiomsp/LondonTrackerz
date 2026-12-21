@@ -1988,7 +1988,8 @@ bool PatternEditor::handleKey (const juce::KeyPress& key)
     if (code == juce::KeyPress::F2Key)               { setOctave (octave + 1); notify(); return true; }
 
     // --- editing
-    if (code == juce::KeyPress::insertKey || (cmd && ch == 'i'))                     { insertRow(); return true; }
+    // (Cmd+I alone loads an instrument - MainComponent)
+    if (code == juce::KeyPress::insertKey || (cmd && shift && code == 'I'))          { insertRow(); return true; }
     if (code == juce::KeyPress::backspaceKey && shift)                               { deleteRow(); return true; }
     if (code == juce::KeyPress::deleteKey || code == juce::KeyPress::backspaceKey)   { clearAtCursor(); return true; }
 
@@ -2178,19 +2179,25 @@ void PatternEditor::mouseDown (const juce::MouseEvent& e)
                 }
             }
 
+            // Mute / solo are part of the pattern: undoable like any other pattern edit
             if (getMuteButton (track).contains (e.getPosition()))
             {
-                engine.setMuted (track, ! engine.isMuted (track));
+                performUndoable ([this, track] { engine.setMuted (track, ! engine.isMuted (track)); }, engine.getCurrentPattern());
                 return;
             }
 
             // S toggles; Cmd/Alt-click solos this track alone
             if (getSoloButton (track).contains (e.getPosition()))
             {
-                if (e.mods.isCommandDown() || e.mods.isAltDown())
-                    engine.setSoloExclusive (track);
-                else
-                    engine.setSoloed (track, ! engine.isSoloed (track));
+                const bool exclusive = e.mods.isCommandDown() || e.mods.isAltDown();
+
+                performUndoable ([this, track, exclusive]
+                {
+                    if (exclusive)
+                        engine.setSoloExclusive (track);
+                    else
+                        engine.setSoloed (track, ! engine.isSoloed (track));
+                }, engine.getCurrentPattern());
 
                 return;
             }

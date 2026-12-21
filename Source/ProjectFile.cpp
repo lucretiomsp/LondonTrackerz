@@ -18,7 +18,7 @@ namespace
         LT_ID (version)  LT_ID (app)  LT_ID (bpm)  LT_ID (pattern)  LT_ID (midiOutId)  LT_ID (midiOutName)
         LT_ID (Samples)  LT_ID (Sample)  LT_ID (id)  LT_ID (name)  LT_ID (sampleRate)  LT_ID (numChannels)
         LT_ID (length)  LT_ID (swing)  LT_ID (format)  LT_ID (data)  LT_ID (hash)
-        LT_ID (Channels)  LT_ID (Channel)  LT_ID (index)  LT_ID (mode)  LT_ID (midiChannel)  LT_ID (muted)  LT_ID (solo)
+        LT_ID (Channels)  LT_ID (Channel)  LT_ID (index)  LT_ID (mode)  LT_ID (midiChannel)  LT_ID (muted)  LT_ID (solo)  LT_ID (mutes)  LT_ID (solos)
         LT_ID (sliceKeys)  LT_ID (sliceCC)  LT_ID (rollCC)  LT_ID (bendRange)  LT_ID (crushBits)  LT_ID (sample)  LT_ID (slices)
         LT_ID (tune)  LT_ID (sampleGainDb)  LT_ID (sampleBpm)
         LT_ID (sampleStart)  LT_ID (sampleEnd)  LT_ID (gain)  LT_ID (pan)  LT_ID (Master)
@@ -70,6 +70,29 @@ namespace
         }
 
         return f;
+    }
+
+    /** A pattern's mute / solo mask as track numbers 1..8 ("2 5"), and back. */
+    juce::String maskToString (uint32_t mask)
+    {
+        juce::StringArray tracks;
+
+        for (int t = 0; t < Pattern::numTracks; ++t)
+            if ((mask & (1u << t)) != 0)
+                tracks.add (juce::String (t + 1));
+
+        return tracks.joinIntoString (" ");
+    }
+
+    uint32_t maskFromString (const juce::String& text)
+    {
+        uint32_t mask = 0;
+
+        for (const auto& token : juce::StringArray::fromTokens (text, false))
+            if (const int t = token.getIntValue() - 1; juce::isPositiveAndBelow (t, Pattern::numTracks))
+                mask |= 1u << t;
+
+        return mask;
     }
 
     juce::ValueTree stepToTree (int track, int row, const Step& s)
@@ -461,8 +484,6 @@ juce::ValueTree createState (TrackerEngine& engine, bool includeAudio)
         c.setProperty (ids::index, i, nullptr);
         c.setProperty (ids::mode, toString (engine.getMode (i)), nullptr);
         c.setProperty (ids::midiChannel, engine.getMidiChannel (i), nullptr);
-        c.setProperty (ids::muted, engine.isMuted (i), nullptr);
-        c.setProperty (ids::solo, engine.isSoloed (i), nullptr);
         c.setProperty (ids::sliceKeys, engine.isSliceKeys (i), nullptr);
         c.setProperty (ids::sliceCC, engine.getSliceCC (i), nullptr);
         c.setProperty (ids::rollCC, engine.getRollCC (i), nullptr);
@@ -528,7 +549,8 @@ juce::ValueTree createState (TrackerEngine& engine, bool includeAudio)
     {
         const auto& pattern = engine.getPattern (index);
 
-        if (pattern.isEmpty() && pattern.getLength() == Pattern::defaultLength && pattern.getSwing() == Pattern::noSwing)
+        if (pattern.isEmpty() && pattern.getLength() == Pattern::defaultLength && pattern.getSwing() == Pattern::noSwing
+             && pattern.getMuteMask() == 0 && pattern.getSoloMask() == 0)
             continue;
 
         juce::ValueTree p (ids::Pattern);
@@ -538,6 +560,13 @@ juce::ValueTree createState (TrackerEngine& engine, bool includeAudio)
 
         if (pattern.getSwing() != Pattern::noSwing)
             p.setProperty (ids::swing, pattern.getSwing(), nullptr);
+
+        // Mutes / solos belong to the pattern: track numbers 1..8, e.g. mutes="2 5"
+        if (pattern.getMuteMask() != 0)
+            p.setProperty (ids::mutes, maskToString (pattern.getMuteMask()), nullptr);
+
+        if (pattern.getSoloMask() != 0)
+            p.setProperty (ids::solos, maskToString (pattern.getSoloMask()), nullptr);
 
         // Steps beyond the length are kept too: shortening a pattern doesn't erase them in the app
         for (int track = 0; track < Pattern::numTracks; ++track)
@@ -579,6 +608,7 @@ LoadResult restoreState (TrackerEngine& engine, const juce::ValueTree& root)
         auto& pattern = engine.getPattern (static_cast<int> (p[ids::index]));
         pattern.setLength (p.getProperty (ids::length, Pattern::defaultLength));
         pattern.setSwing (p.getProperty (ids::swing, Pattern::noSwing));
+        pattern.setMuteSoloMasks (maskFromString (p[ids::mutes].toString()), maskFromString (p[ids::solos].toString()));
 
         for (const auto& s : p)
             if (s.hasType (ids::Step))
@@ -628,8 +658,14 @@ LoadResult restoreState (TrackerEngine& engine, const juce::ValueTree& root)
         }
 
         engine.setMidiChannel (i, c.getProperty (ids::midiChannel, i + 1));
-        engine.setMuted (i, c[ids::muted]);
-        engine.setSoloed (i, c[ids::solo]);
+        // Older files: mute / solo were per track, for the whole song - they now go into every pattern
+        if (c.hasProperty (ids::muted) || c.hasProperty (ids::solo))
+            for (int index = 0; index < PatternBank::numPatterns; ++index)
+            {
+                engine.getPattern (index).setMuted (i, c[ids::muted]);
+                engine.getPattern (index).setSoloed (i, c[ids::solo]);
+            }
+
         engine.setSliceKeys (i, c[ids::sliceKeys]);
         engine.setSliceCC (i, c.getProperty (ids::sliceCC, SlicerSamplerPlugin::sliceSelectCC));
         engine.setRollCC (i, c.getProperty (ids::rollCC, TrackerSequencerPlugin::defaultRollCC));

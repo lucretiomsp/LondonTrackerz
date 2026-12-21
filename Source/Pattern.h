@@ -7,6 +7,8 @@
 namespace lt
 {
 
+inline juce::String hex2 (int v)    { return juce::String::toHexString (v & 0xff).toUpperCase().paddedLeft ('0', 2); }
+
 //==============================================================================
 /** Effect commands available in the FX columns.  Cell format:  CMD  INDEX  VALUE
     (index and value are MIDI 1.0 ranges, 00..7F, entered as two hex digits).
@@ -197,6 +199,44 @@ public:
         }
     }
 
+    //==============================================================================
+    /** Mute / solo of the tracks, one bit per track: part of the pattern, so each pattern has its own
+        mix (they switch with the pattern, and are copied, saved and undone with its notes).
+        While any track is soloed only soloed tracks play; a muted track never plays. */
+    uint32_t getMuteMask() const noexcept          { return muteMask.load (std::memory_order_acquire); }
+    uint32_t getSoloMask() const noexcept          { return soloMask.load (std::memory_order_acquire); }
+
+    bool isMuted (int track) const noexcept        { return juce::isPositiveAndBelow (track, numTracks) && (getMuteMask() & (1u << track)) != 0; }
+    bool isSoloed (int track) const noexcept       { return juce::isPositiveAndBelow (track, numTracks) && (getSoloMask() & (1u << track)) != 0; }
+    bool isAnySoloed() const noexcept              { return getSoloMask() != 0; }
+
+    /** False when the track is muted, or silenced because other tracks are soloed. Any thread. */
+    bool isAudible (int track) const noexcept
+    {
+        if (! juce::isPositiveAndBelow (track, numTracks))
+            return false;
+
+        const auto bit = 1u << track;
+        const auto solo = getSoloMask();
+        return (getMuteMask() & bit) == 0 && (solo == 0 || (solo & bit) != 0);
+    }
+
+    void setMuted (int track, bool shouldMute)     { setMaskBit (muteMask, track, shouldMute); }
+    void setSoloed (int track, bool shouldSolo)    { setMaskBit (soloMask, track, shouldSolo); }
+
+    void setMuteSoloMasks (uint32_t mutes, uint32_t solos)
+    {
+        mutes &= allTracksMask;
+        solos &= allTracksMask;
+
+        if (mutes != getMuteMask() || solos != getSoloMask())
+        {
+            muteMask.store (mutes, std::memory_order_release);
+            soloMask.store (solos, std::memory_order_release);
+            sendChangeMessage();
+        }
+    }
+
     void setStep (int track, int row, const Step& s)
     {
         if (! juce::isPositiveAndBelow (track, numTracks) || ! juce::isPositiveAndBelow (row, maxLength))
@@ -248,14 +288,15 @@ public:
     }
 
     //==============================================================================
-    /** Whole-pattern clipboard text: a header line with the length and swing, then one line per row
+    /** Whole-pattern clipboard text: a header line with the length, swing and mute / solo masks (hex), then one line per row
         with one packed step (16 hex digits) per track, separated by spaces. */
     static inline const juce::String clipboardHeaderPrefix = "SOFTCOMPUTINGTRACKER-PATTERN";
 
     juce::String toClipboardText() const
     {
         const int len = getLength();
-        juce::String text = clipboardHeaderPrefix + " 1 " + juce::String (len) + " " + juce::String (getSwing()) + "\n";
+        juce::String text = clipboardHeaderPrefix + " 1 " + juce::String (len) + " " + juce::String (getSwing())
+                             + " " + hex2 (static_cast<int> (getMuteMask())) + " " + hex2 (static_cast<int> (getSoloMask())) + "\n";
 
         for (int r = 0; r < len; ++r)
         {
@@ -275,7 +316,7 @@ public:
         return text.trimStart().startsWith (clipboardHeaderPrefix);
     }
 
-    /** Replaces the whole pattern (steps, length and swing). Returns false if the text isn't a pattern. */
+    /** Replaces the whole pattern (steps, length, swing, mutes and solos). Returns false if the text isn't a pattern. */
     bool pasteFromClipboardText (const juce::String& text)
     {
         auto lines = juce::StringArray::fromLines (text.trim());
@@ -287,6 +328,8 @@ public:
         header.removeEmptyStrings();
         const int newLength = header.size() >= 3 ? header[2].getIntValue() : lines.size() - 1;
         const int newSwing = header.size() >= 4 ? header[3].getIntValue() : noSwing;   // older copies: straight
+        const auto newMutes = header.size() >= 5 ? static_cast<uint32_t> (header[4].getHexValue32()) : 0u;   // older copies: all on
+        const auto newSolos = header.size() >= 6 ? static_cast<uint32_t> (header[5].getHexValue32()) : 0u;
 
         for (auto& track : steps)
             for (auto& s : track)
@@ -305,19 +348,26 @@ public:
 
         length.store (juce::jlimit (1, maxLength, newLength), std::memory_order_release);
         swing.store (juce::jlimit (noSwing, maxSwing, newSwing), std::memory_order_release);
+        muteMask.store (newMutes & allTracksMask, std::memory_order_release);
+        soloMask.store (newSolos & allTracksMask, std::memory_order_release);
         sendChangeMessage();
         return true;
     }
 
     //==============================================================================
-    /** A copy of the whole pattern (steps + length + swing), for undo. Message thread. */
+    /** A copy of the whole pattern (steps + length + swing + mutes / solos), for undo. Message thread. */
     struct Snapshot
     {
         std::vector<uint64_t> steps;   // numTracks * maxLength packed steps, track-major
         int length = defaultLength;
         int swing = noSwing;
+        uint32_t mutes = 0, solos = 0;
 
-        bool operator== (const Snapshot& other) const   { return length == other.length && swing == other.swing && steps == other.steps; }
+        bool operator== (const Snapshot& other) const
+        {
+            return length == other.length && swing == other.swing && mutes == other.mutes && solos == other.solos && steps == other.steps;
+        }
+
         bool operator!= (const Snapshot& other) const   { return ! operator== (other); }
     };
 
@@ -326,6 +376,8 @@ public:
         Snapshot s;
         s.length = getLength();
         s.swing = getSwing();
+        s.mutes = getMuteMask();
+        s.solos = getSoloMask();
         s.steps.reserve (static_cast<size_t> (numTracks * maxLength));
 
         for (auto& track : steps)
@@ -348,6 +400,8 @@ public:
 
         length.store (juce::jlimit (1, maxLength, s.length), std::memory_order_release);
         swing.store (juce::jlimit (noSwing, maxSwing, s.swing), std::memory_order_release);
+        muteMask.store (s.mutes & allTracksMask, std::memory_order_release);
+        soloMask.store (s.solos & allTracksMask, std::memory_order_release);
         sendChangeMessage();
     }
 
@@ -355,6 +409,25 @@ private:
     std::array<std::array<std::atomic<uint64_t>, maxLength>, numTracks> steps;
     std::atomic<int> length { defaultLength };
     std::atomic<int> swing { noSwing };
+    std::atomic<uint32_t> muteMask { 0 }, soloMask { 0 };
+
+    static constexpr uint32_t allTracksMask = (1u << numTracks) - 1;
+
+    void setMaskBit (std::atomic<uint32_t>& mask, int track, bool on)
+    {
+        if (! juce::isPositiveAndBelow (track, numTracks))
+            return;
+
+        const auto bit = 1u << track;
+        const auto old = mask.load (std::memory_order_acquire);
+        const auto now = on ? (old | bit) : (old & ~bit);
+
+        if (now != old)
+        {
+            mask.store (now, std::memory_order_release);
+            sendChangeMessage();
+        }
+    }
 
     JUCE_DECLARE_NON_COPYABLE (Pattern)
 };
@@ -443,7 +516,5 @@ namespace NoteNames
         return juce::String (names[static_cast<size_t> (s.note % 12)]) + (octave < 0 ? juce::String ("-") : juce::String (octave));
     }
 }
-
-inline juce::String hex2 (int v)    { return juce::String::toHexString (v & 0xff).toUpperCase().paddedLeft ('0', 2); }
 
 } // namespace lt

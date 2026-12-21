@@ -197,6 +197,8 @@ private:
     void addEffectItems (juce::PopupMenu&, int track);
     juce::PopupMenu createEffectSlotMenu (int track, int slot, const juce::String& header = {});
     void loadEffect (int track, int slot, const juce::PluginDescription&);
+    void showLoadInstrumentList (int track);    ///< Cmd+I: the plugin list straight away
+    void showLoadEffectList (int track);        ///< Cmd+F: the plugin list for the first empty FX slot
     void showError (const juce::String&);
 
     /** Scanned plugins grouped in one submenu per manufacturer (+ "Scan for plugins..."). */

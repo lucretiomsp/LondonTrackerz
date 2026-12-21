@@ -109,6 +109,16 @@ void TrackerSequencerPlugin::applyToBuffer (const te::PluginRenderContext& fc)
     wasPlaying = playing;
     expectedBlockStart = fc.editTime.getEnd().inSeconds();
 
+    // Mute / solo come from the pattern: the playing one (or, stopped, the selected one).
+    // Checked every block (a live M / S click) and on every row (a pattern change).
+    const int track = trackIndex.load();
+    gateChangeAt = -1;
+
+    if (bank != nullptr)
+        setSilenced (! bank->get (playing ? currentPattern : bank->getRequested()).isAudible (track), 0.0);
+    else
+        setSilenced (false, 0.0);
+
     if (playing)
     {
         const auto numSamples = static_cast<double> (fc.bufferNumSamples);
@@ -130,7 +140,12 @@ void TrackerSequencerPlugin::applyToBuffer (const te::PluginRenderContext& fc)
                 currentRow = currentRow < -1 ? 0 : currentRow + 1;
             }
 
-            scheduleRow (bank->get (currentPattern), currentRow, samplesUntilNextRow, samplesPerRow);
+            const auto& pattern = bank->get (currentPattern);
+            setSilenced (! pattern.isAudible (track), samplesUntilNextRow);
+
+            if (! silenced)
+                scheduleRow (pattern, currentRow, samplesUntilNextRow, samplesPerRow);
+
             samplesUntilNextRow += samplesPerRow;
         }
 
@@ -138,6 +153,13 @@ void TrackerSequencerPlugin::applyToBuffer (const te::PluginRenderContext& fc)
     }
 
     dispatchEvents (fc.bufferNumSamples, offset, midi->isAllNotesOff && deferOnAllNotesOff.load());
+
+    if (auto* g = gate.load (std::memory_order_acquire))
+    {
+        g->open.store (! silenced, std::memory_order_relaxed);
+        g->changeAt.store (gateChangeAt < 0 ? -1 : juce::jlimit (0, std::max (0, fc.bufferNumSamples - 1), static_cast<int> (gateChangeAt)),
+                           std::memory_order_release);
+    }
 
     playingPattern.store (currentPattern, std::memory_order_release);
     playingRow.store (playing ? currentRow : -1, std::memory_order_release);
@@ -269,6 +291,30 @@ void TrackerSequencerPlugin::scheduleRow (const Pattern& pat, int row, double po
                 break;
         }
     }
+}
+
+void TrackerSequencerPlugin::setSilenced (bool shouldBeSilent, double pos)
+{
+    if (shouldBeSilent == silenced)
+        return;
+
+    silenced = shouldBeSilent;
+    gateChangeAt = pos;
+
+    if (! silenced)
+        return;
+
+    // Muted from here on: what the track still had to play (delayed rows, retriggers, cuts...)
+    // is dropped, and the sounding note ends; slide / vibrato bends go back to rest
+    int keep = 0;
+
+    while (keep < numEvents && events[static_cast<size_t> (keep)].samplePos < pos)
+        ++keep;
+
+    numEvents = keep;
+    schedule ({ pos, Event::releaseActive, -1, 0, 0 });
+    schedule ({ pos, Event::slide, -1, 0, 0, 0.0f, 0.0 });
+    schedule ({ pos, Event::vibrato, -1, 0, 0 });
 }
 
 bool TrackerSequencerPlugin::rowPasses (const Step& step) noexcept

@@ -464,6 +464,20 @@ void MixerView::timerCallback()
 {
     constexpr float fallDbPerTick = 1.5f;   // ~45 dB/s
 
+    // Mute / solo belong to the pattern: redraw when the next pattern starts with its own
+    {
+        uint32_t muteSolo = 0;
+
+        for (int t = 0; t < TrackerEngine::numChannels; ++t)
+            muteSolo |= (engine.isMuted (t) ? 1u << t : 0u) | (engine.isSoloed (t) ? 1u << (t + 16) : 0u);
+
+        if (muteSolo != shownMuteSolo)
+        {
+            shownMuteSolo = muteSolo;
+            repaint();
+        }
+    }
+
     {
         const auto lv = engine.getInput().getAndClearLevels();
         bool changed = false;
@@ -623,16 +637,21 @@ void MixerView::mouseDown (const juce::MouseEvent& e)
 
     if (! isMaster && s.mute.contains (p))
     {
-        engine.setMuted (i, ! engine.isMuted (i));
+        patternEdit ([this, i] { engine.setMuted (i, ! engine.isMuted (i)); });
         return;
     }
 
     if (! isMaster && s.solo.contains (p))
     {
-        if (e.mods.isCommandDown() || e.mods.isAltDown())
-            engine.setSoloExclusive (i);
-        else
-            engine.setSoloed (i, ! engine.isSoloed (i));
+        const bool exclusive = e.mods.isCommandDown() || e.mods.isAltDown();
+
+        patternEdit ([this, i, exclusive]
+        {
+            if (exclusive)
+                engine.setSoloExclusive (i);
+            else
+                engine.setSoloed (i, ! engine.isSoloed (i));
+        });
     }
 }
 
@@ -757,8 +776,8 @@ bool MixerView::keyPressed (const juce::KeyPress& key)
 
     const auto c = juce::CharacterFunctions::toLowerCase (key.getTextCharacter());
 
-    if (c == 'm')  { engine.setMuted (selectedTrack, ! engine.isMuted (selectedTrack)); return true; }
-    if (c == 's')  { engine.setSoloed (selectedTrack, ! engine.isSoloed (selectedTrack)); return true; }
+    if (c == 'm')  { patternEdit ([this] { engine.setMuted (selectedTrack, ! engine.isMuted (selectedTrack)); }); return true; }
+    if (c == 's')  { patternEdit ([this] { engine.setSoloed (selectedTrack, ! engine.isSoloed (selectedTrack)); }); return true; }
 
     return false;
 }

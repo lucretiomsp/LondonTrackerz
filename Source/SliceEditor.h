@@ -1,5 +1,6 @@
 #pragma once
 
+#include "SliceUndo.h"
 #include "TrackerEngine.h"
 #include "Widgets.h"
 
@@ -11,6 +12,7 @@ namespace lt
     Double-click: add a slice (or delete the line under the mouse).
     Drag a line: move it.  Click anywhere: play from that point while the button is held.
     Drag the S / E markers: start / end points (only that part plays); double-click one: reset it.
+    Right-click: the menu (undo / redo...). Every edit is undoable (SliceUndo, a drag = one step).
     A thin white playhead follows every note the sampler is playing (pattern, keys or click).
     Mouse wheel: zoom around the pointer.  Horizontal wheel / trackpad: scroll.
 */
@@ -19,7 +21,7 @@ class SliceWaveform  : public juce::Component,
                        private juce::Timer
 {
 public:
-    SliceWaveform (TrackerEngine&);
+    SliceWaveform (TrackerEngine&, SliceUndo&);
     ~SliceWaveform() override;
 
     void paint (juce::Graphics&) override;
@@ -49,8 +51,12 @@ public:
     /** Called whenever the visible range changes (for the scrollbar). */
     std::function<void()> onViewChanged;
 
+    /** Right-click: the slice screen's menu. */
+    std::function<void()> onContextMenu;
+
 private:
     TrackerEngine& engine;
+    SliceUndo& undo;
     int channel = 0;
     std::vector<std::pair<float, float>> peaks;   // min/max per pixel column
     bool peaksDirty = true;
@@ -122,8 +128,23 @@ public:
     /** Which tracker channel the screen edits. */
     void setChannel (int channel);
 
+    /** Undo / redo of the shown track's slice screen edits (Cmd+Z / Cmd+Shift+Z, menu, buttons). */
+    void undo();
+    void redo();
+    SliceUndo& getUndo() noexcept                   { return undoHistory; }
+
+    /** New / loaded project. */
+    void clearUndoHistory();
+
 private:
     TrackerEngine& engine;
+    SliceUndo undoHistory { engine };   // before the waveform, which uses it
+
+    // mergeIds: quick repeats on the same box are one undo step
+    static constexpr int crushUndoId = 1, tuneUndoId = 2, gainUndoId = 3, bpmUndoId = 4;
+    void edit (const std::function<void()>& change, int mergeId = 0);
+    void showMenu();
+    void updateUndoButtons();
 
     juce::TextButton autoButton { "AUTO SLICE" }, clearButton { "CLEAR SLICES" };
     ValueBox countBox { "SLICES", 2, SlicerSamplerPlugin::maxSlices, 16, 1, 8 };
@@ -166,6 +187,7 @@ private:
     SkButton skButton;
 
     juce::TextButton zoomOutButton { "-" }, zoomInButton { "+" }, zoomAllButton { "ALL" };
+    juce::TextButton undoButton { "UNDO" }, redoButton { "REDO" };
     juce::ScrollBar scrollBar { false };
 
     void changeListenerCallback (juce::ChangeBroadcaster*) override  { updateInfo(); }

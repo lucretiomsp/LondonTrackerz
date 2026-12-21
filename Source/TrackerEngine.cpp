@@ -60,6 +60,8 @@ TrackerEngine::TrackerEngine()
 
         c.sequencer->setPatternBank (&patterns);
         c.sequencer->setTrackIndex (i);
+        c.sequencer->setGate (&gates[static_cast<size_t> (i)]);
+        c.scope->setGate (&gates[static_cast<size_t> (i)]);
         c.sequencer->setDestination (0, static_cast<uint8_t> (c.midiChannel - 1));
     }
 
@@ -128,6 +130,7 @@ TrackerEngine::~TrackerEngine()
         if (c.sequencer != nullptr)
         {
             c.sequencer->setPatternBank (nullptr);
+            c.sequencer->setGate (nullptr);
             c.sequencer->setCcMap (nullptr);
         }
 
@@ -144,6 +147,10 @@ TrackerEngine::~TrackerEngine()
 
         c.instrument = nullptr;
         c.slicer = nullptr;
+
+        if (c.scope != nullptr)
+            c.scope->setGate (nullptr);
+
         c.scope = nullptr;
         c.sequencer = nullptr;
     }
@@ -186,12 +193,7 @@ void TrackerEngine::stop()
 
 const TrackerSequencerPlugin& TrackerEngine::getLeadSequencer() const
 {
-    // Muted tracks and tracks silenced by a solo aren't processed by Tracktion, so their
-    // sequencers stand still: follow the first track that is actually running.
-    for (int i = 0; i < numChannels; ++i)
-        if (isAudible (i))
-            return *channels[static_cast<size_t> (i)].sequencer;
-
+    // Every track keeps running (a muted one is only silenced, see TrackGate), so they all agree
     return *channels[0].sequencer;
 }
 
@@ -251,7 +253,6 @@ double TrackerEngine::getBpm() const
 
 int TrackerEngine::getPlayingRow() const
 {
-    // (a sequencer that stopped being processed mid-play, e.g. by a solo, keeps its last row)
     return isPlaying() ? getLeadSequencer().getPlayingRow() : -1;
 }
 
@@ -295,58 +296,48 @@ void TrackerEngine::setMidiChannel (int channel, int midiChannel)
     sendChangeMessage();
 }
 
+// Mute / solo live in the pattern (see Pattern::isAudible): these act on the current one
 bool TrackerEngine::isMuted (int channel) const
 {
-    return channels[static_cast<size_t> (channel)].track->isMuted (false);
+    return patterns.get (getCurrentPattern()).isMuted (channel);
 }
 
 void TrackerEngine::setMuted (int channel, bool shouldMute)
 {
-    ch (channel).track->setMute (shouldMute);
+    getPattern().setMuted (juce::jlimit (0, numChannels - 1, channel), shouldMute);
     sendChangeMessage();
 }
 
 bool TrackerEngine::isSoloed (int channel) const
 {
-    return channels[static_cast<size_t> (juce::jlimit (0, numChannels - 1, channel))].track->isSolo (false);
+    return patterns.get (getCurrentPattern()).isSoloed (channel);
 }
 
 void TrackerEngine::setSoloed (int channel, bool shouldSolo)
 {
-    ch (channel).track->setSolo (shouldSolo);
+    getPattern().setSoloed (juce::jlimit (0, numChannels - 1, channel), shouldSolo);
     sendChangeMessage();
 }
 
 void TrackerEngine::setSoloExclusive (int channel)
 {
     channel = juce::jlimit (0, numChannels - 1, channel);
-    bool alreadyExclusive = isSoloed (channel);
+    auto& pattern = getPattern();
+    const auto only = 1u << channel;
+    const bool alreadyExclusive = pattern.getSoloMask() == only;
 
-    for (int i = 0; i < numChannels; ++i)
-        if (i != channel && isSoloed (i))
-            alreadyExclusive = false;
-
-    for (int i = 0; i < numChannels; ++i)
-        channels[static_cast<size_t> (i)].track->setSolo (i == channel && ! alreadyExclusive);
-
+    pattern.setMuteSoloMasks (pattern.getMuteMask(), alreadyExclusive ? 0u : only);
     sendChangeMessage();
 }
 
 bool TrackerEngine::isAnySoloed() const
 {
-    for (int i = 0; i < numChannels; ++i)
-        if (isSoloed (i))
-            return true;
-
-    return false;
+    return patterns.get (getCurrentPattern()).isAnySoloed();
 }
 
 bool TrackerEngine::isAudible (int channel) const
 {
-    if (isMuted (channel))
-        return false;
-
-    return isSoloed (channel) || ! isAnySoloed();
+    return patterns.get (getCurrentPattern()).isAudible (channel);
 }
 
 void TrackerEngine::setSliceKeys (int channel, bool shouldBeOn)
@@ -1264,6 +1255,7 @@ void TrackerEngine::resetToDefaults()
         p.clear();
         p.setLength (Pattern::defaultLength);
         p.setSwing (Pattern::noSwing);
+        p.setMuteSoloMasks (0, 0);
     }
 
     patterns.setRequested (0);
@@ -1277,8 +1269,6 @@ void TrackerEngine::resetToDefaults()
         removeInstrument (i);
 
         auto& c = channels[static_cast<size_t> (i)];
-        c.track->setMute (false);
-        c.track->setSolo (false);
         setChannelGainDb (i, 0.0f);
         setChannelPan (i, 0.0f);
         c.sliceKeys = false;
@@ -1499,9 +1489,8 @@ bool TrackerEngine::renderToFile (const juce::File& file, double seconds)
         auto& c = channels[static_cast<size_t> (i)];
         c.sequencer->setStartRow (0);
 
-        // Only what you'd hear: Tracktion's renderer un-mutes and solo-isolates the tracks it is
-        // given, so muted tracks (and non-soloed ones while anything is soloed) are left out here
-        if (c.mode != Mode::midiOut && isAudible (i))
+        // Every audio track: each pattern's mutes / solos silence the tracks as it plays (TrackGate)
+        if (c.mode != Mode::midiOut)
             tracksToDo.setBit (allTracks.indexOf (c.track));
 
         // Cmajor patches JIT-compile in the background after loading and are silent until built

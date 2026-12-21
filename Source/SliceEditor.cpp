@@ -19,7 +19,7 @@ namespace
 }
 
 //==============================================================================
-SliceWaveform::SliceWaveform (TrackerEngine& e) : engine (e)
+SliceWaveform::SliceWaveform (TrackerEngine& e, SliceUndo& u) : engine (e), undo (u)
 {
     engine.addChangeListener (this);
     setOpaque (true);
@@ -393,9 +393,18 @@ void SliceWaveform::mouseExit (const juce::MouseEvent&)
 
 void SliceWaveform::mouseDown (const juce::MouseEvent& e)
 {
+    if (e.mods.isPopupMenu())
+    {
+        if (onContextMenu)
+            onContextMenu();
+
+        return;
+    }
+
     if (getLength() == 0)
         return;
 
+    undo.beginGesture (channel);   // a drag (or a double-click) is one undo step, recorded on mouse up
     draggingMarker = findMarkerNear (e.x, 5);
     draggingSlice = draggingMarker == Marker::none ? findLineNear (e.x, 4) : -1;
 
@@ -454,6 +463,7 @@ void SliceWaveform::mouseUp (const juce::MouseEvent&)
     }
 
     draggingSlice = -1;
+    undo.endGesture();
 
     if (draggingMarker != Marker::none)
     {
@@ -507,34 +517,37 @@ void SliceWaveform::mouseDoubleClick (const juce::MouseEvent& e)
     if (getLength() == 0)
         return;
 
-    // On a start / end marker: reset it to the sample start / end
-    if (const auto m = findMarkerNear (e.x, 5); m != Marker::none)
+    undo.perform (channel, [this, &e]
     {
-        if (m == Marker::start)  engine.setSampleRange (channel, 0, engine.getSampleEnd (channel));
-        else                     engine.setSampleRange (channel, engine.getSampleStart (channel), getLength());
+        // On a start / end marker: reset it to the sample start / end
+        if (const auto m = findMarkerNear (e.x, 5); m != Marker::none)
+        {
+            if (m == Marker::start)  engine.setSampleRange (channel, 0, engine.getSampleEnd (channel));
+            else                     engine.setSampleRange (channel, engine.getSampleStart (channel), getLength());
 
-        return;
-    }
+            return;
+        }
 
-    auto s = engine.getSlices (channel);
-    const int line = findLineNear (e.x, 5);
+        auto s = engine.getSlices (channel);
+        const int line = findLineNear (e.x, 5);
 
-    if (line > 0)
-    {
-        s.erase (s.begin() + line);     // double-click on a line: delete it
-        hoverSlice = -1;
-    }
-    else if (static_cast<int> (s.size()) < SlicerSamplerPlugin::maxSlices)
-    {
-        s.push_back (xToSample (e.x));  // elsewhere: add a slice
-    }
+        if (line > 0)
+        {
+            s.erase (s.begin() + line);     // double-click on a line: delete it
+            hoverSlice = -1;
+        }
+        else if (static_cast<int> (s.size()) < SlicerSamplerPlugin::maxSlices)
+        {
+            s.push_back (xToSample (e.x));  // elsewhere: add a slice
+        }
 
-    engine.setSlices (channel, s);
+        engine.setSlices (channel, s);
+    });
 }
 
 //==============================================================================
 SliceEditor::SliceEditor (TrackerEngine& e)
-    : engine (e), waveform (e)
+    : engine (e), waveform (e, undoHistory)
 {
     for (auto* b : { &autoButton, &clearButton, &detectButton, &repitchButton, &saveButton })
     {
@@ -556,10 +569,10 @@ SliceEditor::SliceEditor (TrackerEngine& e)
     skButton.setWantsKeyboardFocus (false);
     skButton.setMouseClickGrabsKeyboardFocus (false);
     skButton.setTooltip ("Slice keys: keyboard notes play slices (C-3 = slice 00) - Cmd+K");
-    skButton.onClick = [this] { engine.setSliceKeys (waveform.getChannel(), skButton.getToggleState()); };
+    skButton.onClick = [this] { edit ([this] { engine.setSliceKeys (waveform.getChannel(), skButton.getToggleState()); }); };
     addAndMakeVisible (skButton);
 
-    for (auto* b : { &zoomOutButton, &zoomInButton, &zoomAllButton })
+    for (auto* b : { &zoomOutButton, &zoomInButton, &zoomAllButton, &undoButton, &redoButton })
     {
         b->setWantsKeyboardFocus (false);
         b->setMouseClickGrabsKeyboardFocus (false);
@@ -570,6 +583,11 @@ SliceEditor::SliceEditor (TrackerEngine& e)
     zoomOutButton.onClick = [this] { waveform.zoom (2.0); };
     zoomAllButton.onClick = [this] { waveform.zoomAll(); };
     zoomInButton.setRepeatSpeed (400, 80);
+    undoButton.onClick = [this] { undo(); };
+    redoButton.onClick = [this] { redo(); };
+    undoButton.setTooltip ("Undo the last slice / start-end / tune / gain / crush / BPM change on this track - Cmd+Z");
+    redoButton.setTooltip ("Redo - Cmd+Shift+Z");
+    waveform.onContextMenu = [this] { showMenu(); };
     zoomOutButton.setRepeatSpeed (400, 80);
 
     scrollBar.setAutoHide (false);
@@ -581,12 +599,12 @@ SliceEditor::SliceEditor (TrackerEngine& e)
     waveform.onViewChanged = [this] { updateScrollBar(); };
     updateScrollBar();
 
-    autoButton.onClick  = [this] { engine.autoSlice (waveform.getChannel(), countBox.getValue()); };
-    clearButton.onClick = [this] { engine.setSlices (waveform.getChannel(), { 0 }); };
+    autoButton.onClick  = [this] { edit ([this] { engine.autoSlice (waveform.getChannel(), countBox.getValue()); }); };
+    clearButton.onClick = [this] { edit ([this] { engine.setSlices (waveform.getChannel(), { 0 }); }); };
 
     crushBox.formatter = [] (int v) { return v == 1 ? juce::String ("12") : v == 2 ? juce::String ("8") : juce::String ("OFF"); };
     crushBox.parser = [] (const juce::String& s) { const int b = s.getIntValue(); return b == 12 ? 1 : b == 8 ? 2 : 0; };
-    crushBox.onValueChange = [this] (int v) { engine.setCrushBits (waveform.getChannel(), v == 1 ? 12 : v == 2 ? 8 : 0); };
+    crushBox.onValueChange = [this] (int v) { edit ([this, v] { engine.setCrushBits (waveform.getChannel(), v == 1 ? 12 : v == 2 ? 8 : 0); }, crushUndoId); };
     addAndMakeVisible (crushBox);
 
     countBox.setLabelWidth (64);
@@ -598,18 +616,18 @@ SliceEditor::SliceEditor (TrackerEngine& e)
     tuneBox.formatter = signedFormat;
     fineBox.formatter = signedFormat;
     gainBox.formatter = [] (int v) { return (v > 0 ? "+" + juce::String (v) : juce::String (v)) + " DB"; };
-    gainBox.onValueChange = [this] (int v) { engine.setGainDb (waveform.getChannel(), v); };
+    gainBox.onValueChange = [this] (int v) { edit ([this, v] { engine.setGainDb (waveform.getChannel(), v); }, gainUndoId); };
     tuneBox.onValueChange = [this] (int) { setTuneFromBoxes(); };
     fineBox.onValueChange = [this] (int) { setTuneFromBoxes(); };
 
     // The sample's tempo: typed, or DETECT; REPITCH fits it to the song tempo
     bpmBox.formatter = [] (int v) { return v <= 0 ? juce::String ("---") : juce::String (v / 10.0, 1); };
     bpmBox.parser = [] (const juce::String& s) { return juce::roundToInt (s.getDoubleValue() * 10.0); };
-    bpmBox.onValueChange = [this] (int v) { engine.setSampleBpm (waveform.getChannel(), v / 10.0); };
-    detectButton.onClick  = [this] { engine.detectSampleBpm (waveform.getChannel()); };
+    bpmBox.onValueChange = [this] (int v) { edit ([this, v] { engine.setSampleBpm (waveform.getChannel(), v / 10.0); }, bpmUndoId); };
+    detectButton.onClick  = [this] { edit ([this] { engine.detectSampleBpm (waveform.getChannel()); }); };
     saveButton.onClick    = [this] { saveSample(); };
     saveButton.setTooltip ("Save the part between the start and end markers as a WAV file");
-    repitchButton.onClick = [this] { engine.repitchToTempo (waveform.getChannel()); };
+    repitchButton.onClick = [this] { edit ([this] { engine.repitchToTempo (waveform.getChannel()); }); };
 
     for (auto* b : { &tuneBox, &fineBox, &gainBox, &bpmBox })
         addAndMakeVisible (b);
@@ -650,7 +668,54 @@ void SliceEditor::scrollBarMoved (juce::ScrollBar*, double newRangeStart)
 
 void SliceEditor::setTuneFromBoxes()
 {
-    engine.setTuneCents (waveform.getChannel(), tuneBox.getValue() * 100 + fineBox.getValue());
+    edit ([this] { engine.setTuneCents (waveform.getChannel(), tuneBox.getValue() * 100 + fineBox.getValue()); }, tuneUndoId);
+}
+
+void SliceEditor::edit (const std::function<void()>& change, int mergeId)
+{
+    undoHistory.perform (waveform.getChannel(), change, mergeId);
+    updateUndoButtons();
+}
+
+void SliceEditor::undo()
+{
+    undoHistory.undo (waveform.getChannel());
+    updateUndoButtons();
+}
+
+void SliceEditor::redo()
+{
+    undoHistory.redo (waveform.getChannel());
+    updateUndoButtons();
+}
+
+void SliceEditor::clearUndoHistory()
+{
+    undoHistory.clear();
+    updateUndoButtons();
+}
+
+void SliceEditor::updateUndoButtons()
+{
+    undoButton.setEnabled (undoHistory.canUndo (waveform.getChannel()));
+    redoButton.setEnabled (undoHistory.canRedo (waveform.getChannel()));
+}
+
+void SliceEditor::showMenu()
+{
+    const int ch = waveform.getChannel();
+    const bool hasSample = waveform.getLength() > 0;
+    juce::PopupMenu m;
+    m.addItem ("Undo          Cmd+Z", undoHistory.canUndo (ch), false, [this] { undo(); });
+    m.addItem ("Redo    Cmd+Shift+Z", undoHistory.canRedo (ch), false, [this] { redo(); });
+    m.addSeparator();
+    m.addItem ("Auto slice", hasSample, false, [this] { autoButton.triggerClick(); });
+    m.addItem ("Clear slices", hasSample, false, [this] { clearButton.triggerClick(); });
+    m.addItem ("Detect BPM", hasSample, false, [this] { detectButton.triggerClick(); });
+    m.addItem ("Repitch to song tempo", hasSample, false, [this] { repitchButton.triggerClick(); });
+    m.addItem ("Reset tune", hasSample && engine.getTuneCents (ch) != 0, false,
+               [this] { edit ([this] { engine.setTuneCents (waveform.getChannel(), 0); }); });
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&waveform).withMousePosition());
 }
 
 void SliceEditor::updateInfo()
@@ -677,6 +742,7 @@ void SliceEditor::updateInfo()
     tempoBox.setText (text + "   TUNE " + (cents > 0 ? "+" : "") + juce::String (cents / 100.0, 2) + " ST");
 
     skButton.setToggleState (engine.isSliceKeys (channel), juce::dontSendNotification);
+    updateUndoButtons();
 
     const auto n = static_cast<int> (engine.getSlices (waveform.getChannel()).size());
     infoBox.setText ("TRACK " + juce::String (waveform.getChannel() + 1).paddedLeft ('0', 2) + "  " + juce::String (n) + (n == 1 ? " SLICE" : " SLICES") + "  CC20: C14 00.." + hex2 (n - 1)
@@ -769,6 +835,8 @@ void SliceEditor::resized()
     zoomOutButton.setBounds (bottom.removeFromLeft (40).reduced (1, 0));
     zoomInButton.setBounds (bottom.removeFromLeft (40).reduced (1, 0));
     zoomAllButton.setBounds (bottom.removeFromLeft (56).reduced (1, 0));
+    redoButton.setBounds (bottom.removeFromRight (64).reduced (1, 0));
+    undoButton.setBounds (bottom.removeFromRight (64).reduced (1, 0));
     scrollBar.setBounds (bottom.reduced (2, 3));
 
     auto keyRow = r.removeFromBottom (90).reduced (2, 2);
@@ -827,10 +895,21 @@ bool SliceEditor::keyPressed (const juce::KeyPress& key)
         && (key.getKeyCode() == 'K' || key.getKeyCode() == 'k'))
     {
         const auto ch = waveform.getChannel();
-        engine.setSliceKeys (ch, ! engine.isSliceKeys (ch));
+        edit ([this, ch] { engine.setSliceKeys (ch, ! engine.isSliceKeys (ch)); });
         skButton.setToggleState (engine.isSliceKeys (ch), juce::dontSendNotification);
         return true;
     }
+
+    // Cmd+Z undo, Cmd+Shift+Z (or Cmd+Y) redo: this track's slice screen edits
+    if (key.getModifiers().isCommandDown() && key.getKeyCode() == 'Z')
+    {
+        if (key.getModifiers().isShiftDown())  redo();
+        else                                   undo();
+
+        return true;
+    }
+
+    if (key.getModifiers().isCommandDown() && key.getKeyCode() == 'Y')   { redo(); return true; }
 
     const auto c = key.getTextCharacter();
 

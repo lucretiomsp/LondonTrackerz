@@ -97,6 +97,7 @@ MainComponent::MainComponent (TrackerEngine& e)
     mixerView.onSelectTrack = [this] (int track) { patternEditor.setCursorTrack (track); syncFromEditor(); };
     mixerView.onTrackMenu   = [this] (int track) { showTrackMenu (track); };
     mixerView.onEffectsMenu = [this] (int track, int slot, juce::Rectangle<int> area) { showEffectsMenu (track, slot, area); };
+    mixerView.onPatternEdit = [this] (const std::function<void()>& f) { patternEditor.performUndoable (f, engine.getCurrentPattern()); };
 
     // --- values
     bpmBox.setValue (static_cast<int> (engine.getBpm()), juce::dontSendNotification);
@@ -689,10 +690,12 @@ void MainComponent::showTrackMenu (int track)
     addEffectItems (fxMenu, track);
     m.addSubMenu ("Insert FX (" + juce::String (engine.getNumEffects (track)) + "/" + juce::String (TrackerEngine::maxEffects) + ")", fxMenu);
     m.addSeparator();
-    m.addItem ("Mute", true, engine.isMuted (track), [this, track] { engine.setMuted (track, ! engine.isMuted (track)); });
-    m.addItem ("Solo", true, engine.isSoloed (track), [this, track] { engine.setSoloed (track, ! engine.isSoloed (track)); });
-    m.addItem ("Solo this track only", [this, track] { engine.setSoloExclusive (track); });
-    m.addItem ("Clear all mutes and solos", [this] { for (int i = 0; i < TrackerEngine::numChannels; ++i) { engine.setMuted (i, false); engine.setSoloed (i, false); } });
+    // (mute / solo belong to the current pattern, and are undone with it)
+    const auto patternEdit = [this] (std::function<void()> f) { patternEditor.performUndoable (f, engine.getCurrentPattern()); };
+    m.addItem ("Mute (this pattern)", true, engine.isMuted (track), [this, track, patternEdit] { patternEdit ([this, track] { engine.setMuted (track, ! engine.isMuted (track)); }); });
+    m.addItem ("Solo (this pattern)", true, engine.isSoloed (track), [this, track, patternEdit] { patternEdit ([this, track] { engine.setSoloed (track, ! engine.isSoloed (track)); }); });
+    m.addItem ("Solo this track only", [this, track, patternEdit] { patternEdit ([this, track] { engine.setSoloExclusive (track); }); });
+    m.addItem ("Clear all mutes and solos", [this, patternEdit] { patternEdit ([this] { engine.getPattern().setMuteSoloMasks (0, 0); engine.sendChangeMessage(); }); });
 
     m.showMenuAsync (juce::PopupMenu::Options().withMousePosition(), [this] (int) { restorePatternFocus(); });
 }
@@ -832,6 +835,20 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
         if (key.getKeyCode() == 'R')
         {
             showView (view == View::slice ? View::pattern : View::slice);
+            return true;
+        }
+
+        // Cmd+I: load an instrument on the current track
+        if (key.getKeyCode() == 'I')
+        {
+            showLoadInstrumentList (currentTrack());
+            return true;
+        }
+
+        // Cmd+F: load an effect into the current track's first empty insert slot
+        if (key.getKeyCode() == 'F')
+        {
+            showLoadEffectList (currentTrack());
             return true;
         }
     }
@@ -1017,6 +1034,7 @@ ProjectFile::LoadResult MainComponent::loadProjectFile (const juce::File& file)
 
     restoreEditorState (state.getChildWithName (ProjectFile::editorType));
     patternEditor.clearUndoHistory();
+    sliceEditor.clearUndoHistory();
     projectFile = file;
     markSaved();
     updateWindowTitle();
@@ -1077,6 +1095,7 @@ void MainComponent::newProject()
     {
         engine.resetToDefaults();
         patternEditor.clearUndoHistory();
+        sliceEditor.clearUndoHistory();
         projectFile = juce::File();
         markSaved();
         updateWindowTitle();
@@ -1382,6 +1401,31 @@ void MainComponent::loadInstrument (int track, const juce::PluginDescription& d)
         return showError (error);
 
     engine.showInstrumentEditor (track);
+}
+
+void MainComponent::showLoadInstrumentList (int track)
+{
+    auto* instrument = engine.getInstrument (track);
+    auto m = createPluginMenu (engine.getAvailableInstruments(), instrument != nullptr ? instrument->getName() : juce::String(),
+                               [this, track] (const juce::PluginDescription& d) { loadInstrument (track, d); });
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&instrumentButton), [this] (int) { restorePatternFocus(); });
+}
+
+void MainComponent::showLoadEffectList (int track)
+{
+    for (int slot = 0; slot < TrackerEngine::maxEffects; ++slot)
+    {
+        if (engine.getEffect (track, slot) == nullptr)
+        {
+            auto m = createPluginMenu (engine.getAvailableEffects(), {},
+                                       [this, track, slot] (const juce::PluginDescription& d) { loadEffect (track, slot, d); });
+            m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&fxButton), [this] (int) { restorePatternFocus(); });
+            return;
+        }
+    }
+
+    // Every slot is taken: show the slots so one can be replaced
+    showEffectsMenu (track);
 }
 
 void MainComponent::showAudioSettings()

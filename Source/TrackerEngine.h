@@ -98,10 +98,12 @@ public:
     int getMidiChannel (int channel) const          { return channels[static_cast<size_t> (channel)].midiChannel; }
     void setMidiChannel (int channel, int midiChannel);
 
+    /** Mute / solo belong to each pattern (Pattern::isMuted...): these read and set the current
+        pattern's, so they change when another pattern starts playing. */
     bool isMuted (int channel) const;
     void setMuted (int channel, bool);
 
-    /** Solo: while any track is soloed, only soloed tracks play (Tracktion's track solo). */
+    /** Solo: while any track is soloed, only soloed tracks play. */
     bool isSoloed (int channel) const;
     void setSoloed (int channel, bool);
     /** Solo this track alone (clears every other solo); soloing an already exclusive track clears it. */
@@ -382,6 +384,7 @@ private:
     std::vector<std::function<void()>> pluginScanDoneCallbacks;
     int takeChannel = 0;
     std::array<Channel, numChannels> channels;
+    std::array<TrackGate, numChannels> gates;   // each track's mute gate: sequencer -> scope tap
     juce::String midiOutputId;
     std::map<te::Plugin*, juce::String> pluginErrors;   // last error seen per loaded Cmajor patch
 

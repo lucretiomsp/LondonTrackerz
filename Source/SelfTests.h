@@ -42,6 +42,7 @@
       <app>         --randomtest <out.txt>     Random > styles: notes in range / scale, undo
       <app>         --duplicatetest <out.txt>  DUPLICATE: pattern + copy of itself (32 -> 64, capped at 256), undo
       <app>         --swingtest <out.txt>      per-pattern MPC swing: playback timing, undo, clipboard, project, MIDI export
+      <app>         --sliceundotest <out.txt>  SLICE screen undo / redo (per track, 10 levels) + project round trip of its settings
       <app>         --melodictest <out.txt> Y chance / I loop condition / J arpeggio / S slide / V vibrato: the MIDI
                                             a stand-alone sequencer produces (offline), bend range per track
       <app>         --chordtest <out.txt>   K / H chords (3..5 notes), voice limits, X / R on chords, MIDI export (offline)
@@ -2884,6 +2885,317 @@ inline bool runMuteSoloTest (TrackerEngine& engine, const juce::File& png)
 }
 
 //==============================================================================
+/** Mute / solo belong to the pattern: a stand-alone sequencer silences / un-silences its track
+    exactly on the row where the next pattern (with other mutes / solos) starts, and a live M stops
+    the sounding note; the scope tap fades the audio from where the gate changed. M / S clicks are
+    undo steps, copy / paste and the project file keep each pattern's mutes, old projects (mute /
+    solo on the channel) load into every pattern, and a render of a pattern with every track muted
+    is silent. Writes <out.txt>. */
+inline bool runPatternMuteTest (TrackerEngine& engine, const juce::File& txt)
+{
+    engine.resetToDefaults();
+
+    juce::String log;
+    bool ok = true;
+
+    auto check = [&] (bool condition, const juce::String& what)
+    {
+        log << (condition ? "  ok      " : "  FAILED  ") << what << "\n";
+        ok = ok && condition;
+    };
+
+    constexpr double sr = 48000.0, rowTime = 0.125;
+    constexpr int block = 512;
+    const int boundary = juce::roundToInt (4 * rowTime * sr);   // patterns of 4 rows: the switch at 0.5 s
+    auto near = [] (double a, double b) { return std::abs (a - b) < 1.0e-4; };
+
+    struct NoteEvent { double time; bool on; int note; };
+    struct GateLog { juce::int64 blockStart; bool open; int changeAt; };
+
+    // A stand-alone sequencer for track 0 of `bank`; beforeBlock (sample position) can queue patterns,
+    // toggle mutes...
+    auto run = [&] (PatternBank& bank, double seconds, std::function<void (juce::int64)> beforeBlock,
+                    std::vector<NoteEvent>& notes, std::vector<GateLog>& gateLog)
+    {
+        auto plugin = engine.getEdit().getPluginCache().createNewPlugin (TrackerSequencerPlugin::xmlTypeName, {});
+        juce::ReferenceCountedObjectPtr<TrackerSequencerPlugin> seq (dynamic_cast<TrackerSequencerPlugin*> (plugin.get()));
+
+        if (seq == nullptr)
+            return;
+
+        TrackGate gate;
+        bank.resetLatch();
+        seq->setPatternBank (&bank);
+        seq->setGate (&gate);
+        seq->setTrackIndex (0);
+        seq->setBpm (120.0);
+        seq->setRowsPerBeat (4);
+        seq->initialise ({ tracktion::TimePosition(), sr, block });
+        juce::AudioBuffer<float> audio (2, block);
+
+        for (juce::int64 s = 0; s < static_cast<juce::int64> (seconds * sr); s += block)
+        {
+            if (beforeBlock != nullptr)
+                beforeBlock (s);
+
+            te::MidiMessageArray midi;
+            const auto t0 = static_cast<double> (s) / sr;
+            te::PluginRenderContext rc (&audio, 0, block, &midi, 0.0,
+                                        { tracktion::TimePosition::fromSeconds (t0), tracktion::TimePosition::fromSeconds (static_cast<double> (s + block) / sr) },
+                                        true, false, true, false);
+            seq->applyToBuffer (rc);
+
+            for (auto& m : midi)
+                if (m.isNoteOn() || m.isNoteOff())
+                    notes.push_back ({ t0 + m.getTimeStamp(), m.isNoteOn(), m.getNoteNumber() });
+
+            gateLog.push_back ({ s, gate.open.load(), gate.changeAt.load() });
+        }
+
+        seq->setGate (nullptr);
+        seq->setPatternBank (nullptr);
+    };
+
+    auto countOns = [] (const std::vector<NoteEvent>& notes, double from, double to)
+    {
+        return static_cast<int> (std::count_if (notes.begin(), notes.end(), [&] (const NoteEvent& e) { return e.on && e.time >= from - 1.0e-6 && e.time < to - 1.0e-6; }));
+    };
+
+    // Where the gate changed: the sample position on the timeline, -1 = never
+    auto gateChange = [] (const std::vector<GateLog>& gateLog, bool toOpen)
+    {
+        for (size_t i = 1; i < gateLog.size(); ++i)
+            if (gateLog[i].open == toOpen && gateLog[i - 1].open != toOpen)
+                return gateLog[i].changeAt >= 0 ? gateLog[i].blockStart + gateLog[i].changeAt : static_cast<juce::int64> (-1);
+
+        return static_cast<juce::int64> (-1);
+    };
+
+    auto makeBank = [] (PatternBank& bank)
+    {
+        for (int index : { 0, 1 })
+        {
+            auto& p = bank.get (index);
+            p.setLength (4);
+
+            for (int r = 0; r < 4; ++r)
+                p.setStep (0, r, makeStep (60 + index * 12 + r, 0x60));
+        }
+    };
+
+    // 1. Playback: A01 mutes track 1, A02 doesn't -> the first note is A02's row 0, right on the switch
+    {
+        PatternBank bank;
+        makeBank (bank);
+        bank.get (0).setMuted (0, true);
+        bank.setRequested (0);
+
+        std::vector<NoteEvent> notes;
+        std::vector<GateLog> gateLog;
+        run (bank, 1.0, [&] (juce::int64 s) { if (s == block) bank.setRequested (1); }, notes, gateLog);
+
+        check (countOns (notes, 0.0, 0.5) == 0, "muted in A01: no notes while it plays");
+        check (! notes.empty() && notes.front().on && notes.front().note == 72 && near (notes.front().time, 0.5),
+               "A02 unmutes it: its row 0 plays right on the switch (first note at "
+                 + juce::String (notes.empty() ? -1.0 : notes.front().time, 4) + " s)");
+        check (countOns (notes, 0.5, 1.0) == 4, "...and all of A02 plays");
+        check (! gateLog.empty() && ! gateLog.front().open && gateChange (gateLog, true) == boundary,
+               "gate closed in A01, opens at sample " + juce::String (gateChange (gateLog, true)) + " (switch at " + juce::String (boundary) + ")");
+    }
+
+    // 2. The other way round: A02 mutes it -> the sounding note ends on the switch, then nothing
+    for (const bool bySolo : { false, true })
+    {
+        PatternBank bank;
+        makeBank (bank);
+
+        if (bySolo)
+            bank.get (1).setSoloed (1, true);   // another track soloed silences this one
+        else
+            bank.get (1).setMuted (0, true);
+
+        bank.setRequested (0);
+        std::vector<NoteEvent> notes;
+        std::vector<GateLog> gateLog;
+        run (bank, 1.0, [&] (juce::int64 s) { if (s == block) bank.setRequested (1); }, notes, gateLog);
+
+        const auto offAtSwitch = std::any_of (notes.begin(), notes.end(), [&] (const NoteEvent& e) { return ! e.on && e.note == 63 && near (e.time, 0.5); });
+        const juce::String how (bySolo ? "solo on another track" : "mute");
+
+        check (countOns (notes, 0.0, 0.5) == 4, "A01 plays (" + how + " in A02)");
+        check (offAtSwitch && countOns (notes, 0.5, 1.0) == 0, "A02's " + how + ": the last note ends on the switch, then silence");
+        check (gateChange (gateLog, false) == boundary, "gate closes at sample " + juce::String (gateChange (gateLog, false)));
+    }
+
+    // 3. A live M while the pattern plays: the note stops at the next block, the rest of the pattern is silent
+    {
+        PatternBank bank;
+        makeBank (bank);
+        bank.setRequested (0);
+        const juce::int64 muteAt = 10 * block;   // ~0.107 s, during row 0
+
+        std::vector<NoteEvent> notes;
+        std::vector<GateLog> gateLog;
+        run (bank, 0.5, [&] (juce::int64 s) { if (s == muteAt) bank.get (0).setMuted (0, true); }, notes, gateLog);
+
+        const auto t = static_cast<double> (muteAt) / sr;
+        check (countOns (notes, 0.0, 0.5) == 1 && std::any_of (notes.begin(), notes.end(), [&] (const NoteEvent& e) { return ! e.on && e.note == 60 && near (e.time, t); }),
+               "live mute: the sounding note ends at once and the next rows are silent");
+        check (gateChange (gateLog, false) == muteAt, "gate closes at the start of that block");
+    }
+
+    // 4. The scope tap fades by the gate: untouched before the change, silent a fade length after it
+    {
+        auto plugin = engine.getEdit().getPluginCache().createNewPlugin (ScopeTapPlugin::xmlTypeName, {});
+        juce::ReferenceCountedObjectPtr<ScopeTapPlugin> tap (dynamic_cast<ScopeTapPlugin*> (plugin.get()));
+        TrackGate gate;
+
+        if (tap != nullptr)
+        {
+            tap->setGate (&gate);
+            tap->initialise ({ tracktion::TimePosition(), sr, block });
+            juce::AudioBuffer<float> audio (2, block);
+            auto process = [&] (bool open, int changeAt)
+            {
+                for (int c = 0; c < 2; ++c)
+                    juce::FloatVectorOperations::fill (audio.getWritePointer (c), 1.0f, block);
+
+                gate.open = open;
+                gate.changeAt = changeAt;
+                te::PluginRenderContext rc (&audio, 0, block, nullptr, 0.0, { tracktion::TimePosition(), tracktion::TimePosition::fromSeconds (block / sr) },
+                                            true, false, true, false);
+                tap->applyToBuffer (rc);
+            };
+
+            process (true, -1);
+            const bool openPasses = juce::exactlyEqual (audio.getMagnitude (0, block), 1.0f) && juce::exactlyEqual (audio.getSample (1, 0), 1.0f);
+
+            process (false, 100);
+            const int fade = juce::roundToInt (ScopeTapPlugin::gateFadeSeconds * sr);
+            const bool closes = juce::exactlyEqual (audio.getSample (0, 99), 1.0f) && audio.getSample (0, 100 + fade / 2) < 0.6f
+                                  && audio.getMagnitude (0, 100 + fade + 1, block - 100 - fade - 1) < 1.0e-6f;
+            process (false, -1);
+            const bool staysShut = audio.getMagnitude (0, block) < 1.0e-6f;
+            process (true, 0);
+            const bool reopens = audio.getSample (0, 0) < 0.1f && juce::exactlyEqual (audio.getSample (1, block - 1), 1.0f);
+
+            check (openPasses, "open gate: audio untouched");
+            check (closes, "closing gate: untouched before the change, faded out " + juce::String (fade) + " samples after");
+            check (staysShut && reopens, "closed gate stays silent, reopening fades back in");
+            tap->setGate (nullptr);
+        }
+        else
+        {
+            check (false, "create a scope tap");
+        }
+    }
+
+    // 5. The engine reads the current pattern; M / S clicks are undo steps of that pattern
+    {
+        engine.resetToDefaults();
+        fillDemoPattern (engine.getPattern (0));
+        engine.getPattern (1).setMuted (3, true);
+
+        check (! engine.isMuted (3), "A01 current: track 4 not muted");
+        engine.selectPattern (1);
+        check (engine.isMuted (3) && ! engine.isAudible (3), "select A02: its mute shows (track 4 muted)");
+        engine.selectPattern (0);
+
+        PatternEditor pe (engine);
+        pe.setSize (1600, 600);
+        auto click = [&pe] (juce::Rectangle<int> r, juce::ModifierKeys mods = {})
+        {
+            const auto pos = r.getCentre().toFloat();
+            const auto now = juce::Time::getCurrentTime();
+            pe.mouseDown (juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), pos, mods.withFlags (juce::ModifierKeys::leftButtonModifier),
+                                            0.0f, 0.0f, 0.0f, 0.0f, 0.0f, &pe, &pe, now, pos, now, 1, false));
+        };
+        auto undo = [&pe] { pe.keyPressed (juce::KeyPress ('Z', juce::ModifierKeys (juce::ModifierKeys::commandModifier), 0)); };
+        auto& p = engine.getPattern (0);
+
+        click (pe.getMuteButton (2));
+        check (p.isMuted (2) && ! engine.getPattern (1).isMuted (2), "click M mutes track 3 in A01 only");
+        pe.performUndoable ([&] { p.setStep (5, 0, makeStep (40, 0x40)); }, 0);
+        undo();
+        check (p.getStep (5, 0).isEmpty() && p.isMuted (2), "undo of a later note edit keeps the mute");
+        undo();
+        check (! p.isMuted (2), "undo again takes the mute back");
+
+        click (pe.getSoloButton (6), juce::ModifierKeys::commandModifier);
+        check (p.getSoloMask() == (1u << 6), "Cmd-click S: solo track 7 only (in A01)");
+        undo();
+        check (p.getSoloMask() == 0, "undo clears the solo");
+    }
+
+    // 6. Copy / paste and the project file keep each pattern's mutes / solos
+    {
+        auto& a = engine.getPattern (0);
+        a.setMuteSoloMasks ((1u << 1) | (1u << 4), 1u << 7);
+        auto& other = engine.getPattern (20);
+        check (other.pasteFromClipboardText (a.toClipboardText()) && other.getMuteMask() == a.getMuteMask() && other.getSoloMask() == a.getSoloMask(),
+               "pattern copy / paste takes the mutes and solos along");
+        check (other.pasteFromClipboardText (Pattern::clipboardHeaderPrefix + " 1 4 50\n0 0 0 0 0 0 0 0\n") && other.getMuteMask() == 0 && other.getSoloMask() == 0,
+               "old clipboard text (no masks) pastes with everything on");
+
+        engine.getPattern (9).setMuted (5, true);   // an otherwise empty pattern: saved for its mute alone
+        const auto state = ProjectFile::createState (engine, false);
+        const auto xml = state.toXmlString();
+        engine.resetToDefaults();
+        check (engine.getPattern (0).getMuteMask() == 0 && engine.getPattern (9).getMuteMask() == 0, "new project: no mutes");
+        check (ProjectFile::restoreState (engine, state).error.isEmpty()
+                 && engine.getPattern (0).getMuteMask() == ((1u << 1) | (1u << 4)) && engine.getPattern (0).getSoloMask() == (1u << 7)
+                 && engine.getPattern (9).getMuteMask() == (1u << 5) && engine.getPattern (1).getMuteMask() == (1u << 3)   // (from part 5)
+                 && engine.getPattern (2).getMuteMask() == 0 && engine.getPattern (20).getMuteMask() == 0,
+               "project round trip keeps each pattern's mutes / solos");
+        check (xml.contains ("mutes=\"2 5\"") && xml.contains ("solos=\"8\"") && ! xml.contains ("muted=\""), "saved as Pattern mutes=\"2 5\" solos=\"8\" (no Channel muted)");
+
+        // An older project: mute / solo on the channel -> every pattern
+        auto legacy = state.createCopy();
+        legacy.getChildWithName ("Channels").getChild (2).setProperty ("muted", true, nullptr);
+        legacy.getChildWithName ("Channels").getChild (6).setProperty ("solo", true, nullptr);
+
+        for (auto p : legacy.getChildWithName ("Patterns"))
+        {
+            p.removeProperty ("mutes", nullptr);
+            p.removeProperty ("solos", nullptr);
+        }
+
+        ProjectFile::restoreState (engine, legacy);
+        bool everyPattern = true;
+
+        for (int i = 0; i < PatternBank::numPatterns; ++i)
+            everyPattern = everyPattern && engine.getPattern (i).getMuteMask() == (1u << 2) && engine.getPattern (i).getSoloMask() == (1u << 6);
+
+        check (everyPattern, "old project: the channel's mute / solo goes into every pattern");
+    }
+
+    // 7. Rendering follows the pattern's mutes: everything muted = silence
+    {
+        engine.resetToDefaults();
+        fillDemoPattern (engine.getPattern());
+        const auto wav = txt.getSiblingFile (txt.getFileNameWithoutExtension() + "_allmuted.wav");
+        const auto loud = txt.getSiblingFile (txt.getFileNameWithoutExtension() + "_open.wav");
+
+        check (engine.renderToFile (loud, 1.0) && readWav (loud).getMagnitude (0, readWav (loud).getNumSamples()) > 0.01f, "render of A01: sound");
+
+        for (int t = 0; t < TrackerEngine::numChannels; ++t)
+            engine.getPattern().setMuted (t, true);
+
+        const auto silent = engine.renderToFile (wav, 1.0) ? readWav (wav) : juce::AudioBuffer<float>();
+        check (silent.getNumSamples() > 0 && silent.getMagnitude (0, silent.getNumSamples()) < 1.0e-4f,
+               "render of A01 with every track muted: silent (peak " + juce::String (silent.getNumSamples() > 0 ? silent.getMagnitude (0, silent.getNumSamples()) : -1.0f, 6) + ")");
+        wav.deleteFile();
+        loud.deleteFile();
+    }
+
+    engine.resetToDefaults();
+    log << (ok ? "PATTERN MUTE TEST PASSED" : "PATTERN MUTE TEST FAILED") << "\n";
+    std::cout << log;
+    txt.replaceWithText (log);
+    return ok;
+}
+
+//==============================================================================
 /** SLICE screen playheads on track 1 (a 1 s sine): after rendering part of a note offline, the
     sampler reports where its voice is (pattern note at original pitch, an octave up, the click
     preview) and the waveform picks it up. Writes <out.png> (the SLICE screen with a playhead). */
@@ -3220,6 +3532,173 @@ inline bool runTuneTest (TrackerEngine& engine, const juce::File& png)
         engine.setMuted (i, false);
 
     std::cout << "tunetest " << (ok ? "PASSED" : "FAILED") << std::endl;
+    return ok;
+}
+
+//==============================================================================
+/** --sliceundotest: undo / redo on the SLICE screen (per track, 10 levels, Cmd+Z / Cmd+Shift+Z /
+    Cmd+Y, merged value-box runs, a drag = one step, only what the step changed is put back,
+    steps of an older sample dropped) and the project round trip of every slice screen setting. */
+inline bool runSliceUndoTest (TrackerEngine& engine, const juce::File& txt)
+{
+    engine.resetToDefaults();
+    juce::String log;
+    bool ok = true;
+
+    auto check = [&] (bool condition, const juce::String& what)
+    {
+        log << (condition ? "  ok      " : "  FAILED  ") << what << "\n";
+        ok = ok && condition;
+    };
+
+    // 2 s of noise bursts every 1/8 s: something for AUTO SLICE to find
+    constexpr double sr = 48000.0;
+    auto makeSample = [&]
+    {
+        auto b = std::make_shared<juce::AudioBuffer<float>> (2, static_cast<int> (sr * 2.0));
+        b->clear();
+        juce::Random rng (99);
+
+        for (int hit = 0; hit < 16; ++hit)
+            for (int i = 0; i < 2000; ++i)
+                for (int c = 0; c < 2; ++c)
+                    b->setSample (c, hit * 6000 + i, 0.8f * std::exp (-i / 400.0f) * (rng.nextFloat() * 2.0f - 1.0f));
+
+        return b;
+    };
+
+    engine.setSample (0, makeSample(), sr, "hits");
+    engine.setSample (1, makeSample(), sr, "hits2");
+
+    MainComponent mc (engine);
+    mc.showSliceScreen (true);
+    auto& se = mc.getSliceEditor();
+    auto& u = se.getUndo();
+    se.setChannel (0);
+    se.clearUndoHistory();
+
+    auto cmd = juce::ModifierKeys (juce::ModifierKeys::commandModifier);
+    auto cmdShift = juce::ModifierKeys (juce::ModifierKeys::commandModifier | juce::ModifierKeys::shiftModifier);
+    auto press = [&] (int code, juce::ModifierKeys mods) { se.keyPressed (juce::KeyPress (code, mods, 0)); };
+    auto numSlices = [&] (int ch) { return static_cast<int> (engine.getSlices (ch).size()); };
+
+    // AUTO SLICE, Cmd+Z, Cmd+Shift+Z, Cmd+Y
+    u.perform (0, [&] { engine.autoSlice (0, 8); });
+    const auto autoSlices = engine.getSlices (0);
+    check (numSlices (0) == 8 && u.canUndo (0), "AUTO SLICE: 8 slices, undoable");
+    press ('Z', cmd);
+    check (numSlices (0) == 1 && ! u.canUndo (0) && u.canRedo (0), "Cmd+Z: back to one slice");
+    press ('Z', cmdShift);
+    check (engine.getSlices (0) == autoSlices, "Cmd+Shift+Z: the 8 slices again");
+    press ('Z', cmd);
+    press ('Y', cmd);
+    check (engine.getSlices (0) == autoSlices, "Cmd+Y redoes too");
+
+    // A run of TUNE box changes is one step (REPITCH-like edits too)
+    for (int cents : { 100, 200, 300, 437 })
+        u.perform (0, [&, cents] { engine.setTuneCents (0, cents); }, 2);
+
+    check (engine.getTuneCents (0) == 437 && u.getNumUndoLevels (0) == 2, "4 quick TUNE changes = one step");
+    press ('Z', cmd);
+    check (engine.getTuneCents (0) == 0 && engine.getSlices (0) == autoSlices, "undo TUNE -> 0 cents, slices kept");
+
+    engine.setBpm (136.0);
+    u.perform (0, [&] { engine.setSampleBpm (0, 120.0); engine.repitchToTempo (0); });
+    const int repitched = engine.getTuneCents (0);
+    check (repitched != 0, "REPITCH 120 -> 136 BPM: " + juce::String (repitched) + " cents");
+    press ('Z', cmd);
+    check (engine.getTuneCents (0) == 0 && juce::exactlyEqual (engine.getSampleBpm (0), 0.0), "undo REPITCH: tune 0, BPM unknown again");
+    press ('Z', cmdShift);
+    check (engine.getTuneCents (0) == repitched && juce::exactlyEqual (engine.getSampleBpm (0), 120.0), "redo REPITCH");
+
+    // Undo puts back only what its step changed: a crush set from the track menu stays
+    u.perform (0, [&] { engine.setGainDb (0, 6); });
+    engine.setCrushBits (0, 8);
+    press ('Z', cmd);
+    check (engine.getGainDb (0) == 0 && engine.getCrushBits (0) == 8, "undo GAIN leaves the menu's crush alone");
+    engine.setCrushBits (0, 0);
+
+    // A drag of the S marker (many range changes, a double-click inside it) is one step
+    const int levelsBefore = u.getNumUndoLevels (0);
+    u.beginGesture (0);
+
+    for (int s = 1000; s <= 5000; s += 1000)
+        engine.setSampleRange (0, s, engine.getSampleEnd (0));
+
+    u.perform (0, [&] { engine.setSampleRange (0, 6000, engine.getSampleEnd (0)); });   // inside the drag
+    u.endGesture();
+    check (engine.getSampleStart (0) == 6000 && u.getNumUndoLevels (0) == juce::jmin (SliceUndo::maxUndoLevels, levelsBefore + 1), "a drag = one step");
+    press ('Z', cmd);
+    check (engine.getSampleStart (0) == 0, "undo the drag: start back at 0");
+
+    // A click that changes nothing isn't recorded
+    const int levels = u.getNumUndoLevels (0);
+    u.beginGesture (0);
+    u.endGesture();
+    check (u.getNumUndoLevels (0) == levels, "an audition click isn't a step");
+
+    // Per track
+    se.setChannel (1);
+    check (! u.canUndo (1), "track 2 has its own (empty) history");
+    u.perform (1, [&] { engine.setSlices (1, { 0, 4000 }); });
+    press ('Z', cmd);
+    check (numSlices (1) == 1 && engine.getTuneCents (0) == repitched, "Cmd+Z on track 2 leaves track 1 alone");
+    se.setChannel (0);
+
+    // 10 levels
+    for (int i = 1; i <= 12; ++i)
+        u.perform (0, [&, i] { engine.setGainDb (0, i); });
+
+    check (u.getNumUndoLevels (0) == SliceUndo::maxUndoLevels, "history capped at 10");
+
+    for (int i = 0; i < 12; ++i)
+        se.undo();
+
+    check (engine.getGainDb (0) == 2, "10 undos: gain back to 2 dB (" + juce::String (engine.getGainDb (0)) + ")");
+
+    // A new sample: the old steps can't apply any more
+    u.perform (0, [&] { engine.setGainDb (0, 3); });
+    engine.setSample (0, makeSample(), sr, "new");
+    check (! u.canUndo (0) && ! u.canRedo (0), "a new sample drops the old steps");
+    se.undo();
+    check (engine.getGainDb (0) == 3 && numSlices (0) == 1, "undo after a new sample does nothing");
+
+    u.perform (0, [&] { engine.setGainDb (0, 4); });
+    se.clearUndoHistory();
+    check (! u.canUndo (0), "clearUndoHistory (new / loaded project)");
+
+    // --- project round trip of everything on the slice screen
+    engine.setSlices (0, { 0, 6000, 12000, 30000 });
+    engine.setSampleRange (0, 3000, 90000);
+    engine.setTuneCents (0, -437);
+    engine.setGainDb (0, -5);
+    engine.setCrushBits (0, 12);
+    engine.setSampleBpm (0, 97.5);
+    engine.setSliceKeys (0, true);
+
+    const auto state = ProjectFile::createState (engine, true);
+    engine.resetToDefaults();
+    check (engine.getTuneCents (0) == 0 && ! engine.isSliceKeys (0) && engine.getSlices (0).size() == 1, "reset: settings cleared");
+    ProjectFile::restoreState (engine, state);
+
+    check (engine.getSampleBuffer (0) != nullptr && engine.getSampleBuffer (0)->getNumSamples() == static_cast<int> (sr * 2.0), "project: sample restored");
+    check (engine.getSlices (0) == std::vector<int> { 0, 6000, 12000, 30000 }, "project: slices");
+    check (engine.getSampleStart (0) == 3000 && engine.getSampleEnd (0) == 90000, "project: start / end");
+    check (engine.getTuneCents (0) == -437, "project: tune (" + juce::String (engine.getTuneCents (0)) + ")");
+    check (engine.getGainDb (0) == -5, "project: gain");
+    check (engine.getCrushBits (0) == 12, "project: crush");
+    check (std::abs (engine.getSampleBpm (0) - 97.5) < 0.001, "project: sample BPM");
+    check (engine.isSliceKeys (0), "project: slice keys");
+
+    // The screen with its UNDO / REDO buttons (one undoable step on track 1)
+    se.setChannel (0);
+    u.perform (0, [&] { engine.setGainDb (0, 0); });
+    engine.dispatchPendingMessages();
+    writePng (mc, txt.withFileExtension ("png"));
+
+    log << (ok ? "SLICE UNDO TEST PASSED" : "SLICE UNDO TEST FAILED") << "\n";
+    std::cout << log;
+    txt.replaceWithText (log);
     return ok;
 }
 
