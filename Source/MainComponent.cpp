@@ -694,7 +694,6 @@ void MainComponent::showTrackMenu (int track)
     const auto patternEdit = [this] (std::function<void()> f) { patternEditor.performUndoable (f, engine.getCurrentPattern()); };
     m.addItem ("Mute (this pattern)", true, engine.isMuted (track), [this, track, patternEdit] { patternEdit ([this, track] { engine.setMuted (track, ! engine.isMuted (track)); }); });
     m.addItem ("Solo (this pattern)", true, engine.isSoloed (track), [this, track, patternEdit] { patternEdit ([this, track] { engine.setSoloed (track, ! engine.isSoloed (track)); }); });
-    m.addItem ("Solo this track only", [this, track, patternEdit] { patternEdit ([this, track] { engine.setSoloExclusive (track); }); });
     m.addItem ("Clear all mutes and solos", [this, patternEdit] { patternEdit ([this] { engine.getPattern().setMuteSoloMasks (0, 0); engine.sendChangeMessage(); }); });
 
     m.showMenuAsync (juce::PopupMenu::Options().withMousePosition(), [this] (int) { restorePatternFocus(); });
