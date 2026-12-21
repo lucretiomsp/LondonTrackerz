@@ -49,7 +49,7 @@ Rules of thumb for the generator:
   is ugly.
 - Keep one parameter per endpoint; the app stores parameter values by endpoint ID, so **don't rename
   IDs between versions** (saved projects would lose the values).
-- Footer text ("MADE WITH PHARO AND CMAJOR", `V<version>`) comes from the manifest `version`.
+- Footer text: "MADE WITH PHARO, FAUST AND CMAJOR" is fixed; `V<version>` comes from the manifest `version`.
   Title strip: manifest `name`; tag INSTR / FX comes from `isInstrument` / `"category": "effect"`.
 
 ### Manifest (`<Name>.cmajorpatch`)

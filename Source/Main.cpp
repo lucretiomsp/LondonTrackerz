@@ -17,7 +17,7 @@ public:
                 || cl.contains ("--cctest") || cl.contains ("--mutesolotest") || cl.contains ("--rangetest")
                 || cl.contains ("--scopetest") || cl.contains ("--projectload") || cl.contains ("--undotest") || cl.contains ("--transposetest") || cl.contains ("--fadetest") || cl.contains ("--randomtest")
                 || cl.contains ("--duplicatetest") || cl.contains ("--swingtest") || cl.contains ("--patternmutetest") || cl.contains ("--sliceundotest") || cl.contains ("--cmajorviewtest") || cl.contains ("--scaletest")
-                || cl.contains ("--filltest") || cl.contains ("--mixertest") || cl.contains ("--monotest")
+                || cl.contains ("--filltest") || cl.contains ("--menuhovertest") || cl.contains ("--mixertest") || cl.contains ("--monotest")
                 || cl.contains ("--melodictest") || cl.contains ("--chordtest") || cl.contains ("--playheadtest") || cl.contains ("--tunetest")
                 || cl.contains ("--detecttest") || cl.contains ("--midiexporttest") || cl.contains ("--autoscantest");
     }
@@ -449,6 +449,14 @@ private:
         if (auto i = args.indexOf ("--chordtest"); i >= 0)
         {
             const bool ok = lt::selftest::runChordTest (*trackerEngine, argFile (i));
+            setApplicationReturnValue (ok ? 0 : 1);
+            quit();
+            return true;
+        }
+
+        if (auto i = args.indexOf ("--menuhovertest"); i >= 0)
+        {
+            const bool ok = lt::selftest::runMenuHoverTest (*trackerEngine, argFile (i));
             setApplicationReturnValue (ok ? 0 : 1);
             quit();
             return true;

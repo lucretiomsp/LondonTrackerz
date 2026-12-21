@@ -1350,12 +1350,12 @@ void PatternEditor::fillSelection (int every)
     if (every < 1)
         return;
 
-    std::vector<bool> cycle (static_cast<size_t> (every), false);
-    cycle[0] = true;
+    std::vector<int> cycle (static_cast<size_t> (every), FillExpression::rest);
+    cycle[0] = FillExpression::defaultNote;
     fillWithCycle (cycle);
 }
 
-void PatternEditor::fillWithCycle (const std::vector<bool>& cycle)
+void PatternEditor::fillWithCycle (const std::vector<int>& cycle)
 {
     if (cycle.empty())
         return;
@@ -1367,15 +1367,22 @@ void PatternEditor::fillWithCycle (const std::vector<bool>& cycle)
     if (! hasSelection())
         rows = { cursorRow, pattern->getLength() };
 
-    // A C-3 (MIDI 60) at full velocity on the cycle's onsets, the cycle starting at the top
-    // of the selection and repeating; the rows in between are cleared.
-    Step hit;
-    hit.note = 60;
-    hit.velocity = 127;
-
+    // Each step's note at full velocity, the cycle starting at the top of the selection
+    // and repeating; rests clear their rows.
     for (int t = tracks.getStart(); t < tracks.getEnd(); ++t)
         for (int r = rows.getStart(); r < rows.getEnd(); ++r)
-            pattern->setStep (t, r, cycle[static_cast<size_t> (r - rows.getStart()) % cycle.size()] ? hit : Step {});
+        {
+            const int note = cycle[static_cast<size_t> (r - rows.getStart()) % cycle.size()];
+            Step step;
+
+            if (note != FillExpression::rest)
+            {
+                step.note = note;
+                step.velocity = 127;
+            }
+
+            pattern->setStep (t, r, step);
+        }
 
     if (! hasSelection())
     {
@@ -1395,7 +1402,7 @@ juce::String PatternEditor::fillWithExpression (const juce::String& text)
         return juce::String (result.error);
 
     lastFillExpression = text.trim();
-    performUndoable ([this, &result] { fillWithCycle (result.onsets); });
+    performUndoable ([this, &result] { fillWithCycle (result.notes); });
     return {};
 }
 

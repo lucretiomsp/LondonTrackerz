@@ -295,7 +295,7 @@ private:
     void paste();
     void clearSelectionContents();
     void fillSelection (int every);                 // C-3 at full velocity every N rows
-    void fillWithCycle (const std::vector<bool>&);  // C-3 on the onsets, cycle repeated over the rows
+    void fillWithCycle (const std::vector<int>&);   // a MIDI note per step (FillExpression::rest = empty row), repeated over the rows
     juce::String fillWithExpression (const juce::String&);   // FillExpression.h; returns an error
     void showFillPrompt (juce::Point<int> near);
     void showTransposePrompt (juce::Point<int> near);

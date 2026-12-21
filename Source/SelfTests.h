@@ -2,6 +2,7 @@
 
 #include "MainComponent.h"
 #include "CmajorSupport.h"
+#include "FillExpression.h"
 
 /*  Headless self-tests, run from the command line:
 
@@ -50,6 +51,9 @@
                                             loopback (live playback)
       <app>         --filltest <out.txt>    Fill > Expression prompt: keeps the focus through the menu closing,
                                             typed "#(5 16) euclidean" fills a Euclidean rhythm (opens a window briefly)
+      <app>         --menuhovertest <out.txt> popup menus with real cursor moves (the mouse is warped): hover each row
+                                            with a submenu (FX menu, track menu > Insert FX > slots), glide into the
+                                            submenu straight / curving up late / early - it must stay open (opens a window)
       <app>         --rangetest <out.png>
                                             sample start / end points: clamping, renders, S / E marker drag, project round trip
       <app>         --tunetest <out.png>    sampler TUNE (playback speed), DETECT BPM on a synthetic loop, REPITCH to the
@@ -1511,6 +1515,216 @@ inline bool runSwingTest (TrackerEngine& engine, const juce::File& txt)
 }
 
 //==============================================================================
+/** The open popup-menu windows (top level first), and the item rows of one. */
+inline juce::Array<juce::Component*> openMenuWindows()
+{
+    juce::Array<juce::Component*> windows;
+    auto& desktop = juce::Desktop::getInstance();
+
+    for (int i = 0; i < desktop.getNumComponents(); ++i)
+        if (auto* c = desktop.getComponent (i); c->isVisible() && juce::String (typeid (*c).name()).contains ("MenuWindow"))
+            windows.add (c);
+
+    return windows;
+}
+
+inline juce::Array<juce::Component*> menuItemRows (juce::Component& window)
+{
+    juce::Array<juce::Component*> rows;
+
+    for (auto* c : window.getChildren())
+        if (juce::String (typeid (*c).name()).contains ("ItemComponent"))
+            rows.add (c);
+
+    std::sort (rows.begin(), rows.end(), [] (auto* a, auto* b) { return a->getY() < b->getY(); });
+    return rows;
+}
+
+/** Real mouse moves (the cursor is warped; JUCE menus poll the mouse position) over the FX
+    menu: hover a slot row, then move right into its submenu - it must stay open on every row. */
+inline bool runMenuHoverTest (TrackerEngine& engine, const juce::File& txt)
+{
+    engine.resetToDefaults();
+    MainComponent mc (engine);
+
+    juce::String log;
+    bool ok = true;
+
+    auto check = [&] (bool condition, const juce::String& what)
+    {
+        log << (condition ? "  ok      " : "  FAILED  ") << what << "\n";
+        ok = ok && condition;
+    };
+
+    auto pump = [] (int ms) { juce::MessageManager::getInstance()->runDispatchLoopUntil (ms); };
+    const auto oldMouse = juce::Desktop::getMousePosition();
+
+    juce::Process::makeForegroundProcess();
+    mc.addToDesktop (juce::ComponentPeer::windowHasTitleBar);
+    mc.setVisible (true);
+    mc.toFront (true);
+    pump (500);
+
+    juce::Button* fxButton = nullptr;
+
+    for (auto* c : mc.getChildren())
+        if (auto* b = dynamic_cast<juce::TextButton*> (c); b != nullptr && b->getButtonText().startsWith ("FX"))
+            fxButton = b;
+
+    check (fxButton != nullptr, "FX button found");
+
+    if (fxButton == nullptr)
+        return false;
+
+    auto rowText = [] (juce::Component* row)
+    {
+        auto* h = row != nullptr ? row->getAccessibilityHandler() : nullptr;
+        return h != nullptr ? h->getTitle() : juce::String ("?");
+    };
+
+    // Opens the menu, walks into the rows of `prefix` (one per level), then for every row of the
+    // deepest menu that opens a submenu: hover it, glide sideways into the submenu, check it stays
+    auto probe = [&] (const juce::String& name, std::function<void()> open, juce::StringArray prefix, int diagonal = 0)
+    {
+        for (int row = 0;; ++row)
+        {
+            // (menus close and open asynchronously: wait for it, and try the opening again if a
+            // click landed while the last menu was still going away)
+            for (int attempt = 0; attempt == 0 || (attempt < 3 && openMenuWindows().size() != 1); ++attempt)
+            {
+                juce::PopupMenu::dismissAllActiveMenus();
+
+                for (int i = 0; i < 50 && ! openMenuWindows().isEmpty(); ++i)
+                    pump (20);
+
+                pump (200);
+                open();
+
+                for (int i = 0; i < 50 && openMenuWindows().size() != 1; ++i)
+                    pump (20);
+
+                pump (300);
+            }
+
+            juce::String path = name;
+            bool walked = openMenuWindows().size() == 1;
+
+            for (int level = 0; walked && level < prefix.size(); ++level)
+            {
+                auto windows = openMenuWindows();
+                juce::Component* item = nullptr;
+
+                for (auto* r : menuItemRows (*windows.getLast()))
+                    if (item == nullptr && rowText (r).startsWith (prefix[level]))
+                        item = r;
+
+                walked = item != nullptr;
+
+                if (walked)
+                {
+                    path << " > " << rowText (item);
+                    juce::Desktop::setMousePosition (item->getScreenBounds().getCentre());
+                    pump (400);
+                    walked = openMenuWindows().size() == windows.size() + 1;
+                }
+            }
+
+            if (! walked)
+            {
+                check (false, path + ": walked into the submenus");
+                return;
+            }
+
+            auto windows = openMenuWindows();
+            auto* menu = windows.getLast();
+            auto rows = menuItemRows (*menu);
+
+            if (row >= rows.size())
+                return;
+
+            auto* item = rows[row];
+            const auto start = item->getScreenBounds().getCentre();
+            juce::Desktop::setMousePosition (start);
+            pump (400);
+
+            if (openMenuWindows().size() != windows.size() + 1)
+                continue;   // (no submenu on this row)
+
+            auto* sub = openMenuWindows().getLast();
+
+            if (! sub->getScreenBounds().getVerticalRange().contains (start.y))
+                continue;   // (a submenu left over from before the jump, not this row's)
+            const bool right = sub->getScreenX() > menu->getScreenX();
+            const auto subArea = sub->getScreenBounds();
+            auto target = juce::Point<int> (right ? subArea.getX() + 20 : subArea.getRight() - 20, start.y);
+
+            if (diagonal)   // to the submenu's first row, along a curve (mostly sideways first, as a hand does)
+                if (auto* first = menuItemRows (*sub)[0])
+                    target.y = first->getScreenBounds().getCentreY();
+            const int steps = juce::jmax (1, std::abs (target.x - start.x) / 4);
+            juce::String trace = "menu " + menu->getScreenBounds().toString() + " row " + item->getScreenBounds().toString()
+                                   + " sub " + subArea.toString();
+            bool stayed = true;
+
+            for (int s = 1; s <= steps && stayed; ++s)
+            {
+                const float t = static_cast<float> (s) / static_cast<float> (steps);
+                const auto p = juce::Point<int> (start.x + juce::roundToInt (static_cast<float> (target.x - start.x) * t),
+                                                 start.y + juce::roundToInt (static_cast<float> (target.y - start.y) * (diagonal == 1 ? t * t : diagonal == 2 ? std::sqrt (t) : t)));
+                juce::Desktop::setMousePosition (p);
+                pump (16);
+
+                if (! openMenuWindows().contains (sub))
+                {
+                    stayed = false;
+                    trace << "  closed at " << p.toString();
+                }
+            }
+
+            pump (300);
+            stayed = stayed && openMenuWindows().contains (sub);
+            check (stayed, path + " > " + rowText (item) + (right ? " (right" : " (left") + (diagonal == 1 ? ", to its first row)" : diagonal == 2 ? ", to its first row, rising early)" : ")") + "  [" + trace + "]");
+        }
+    };
+
+    auto openFx = [&] { juce::Desktop::setMousePosition (fxButton->getScreenBounds().getCentre()); pump (100); fxButton->triggerClick(); };
+    auto openTrack = [&]
+    {
+        juce::Desktop::setMousePosition (mc.getScreenBounds().getTopLeft() + juce::Point<int> (120, 150));
+        pump (100);
+        if (mc.getPatternEditor().onTrackHeaderClicked != nullptr)
+            mc.getPatternEditor().onTrackHeaderClicked (0);
+    };
+
+    for (auto pos : { juce::Point<int> (40, 60), juce::Point<int> (400, 300) })
+    {
+        mc.setTopLeftPosition (pos);
+        pump (300);
+        log << "window at " << pos.toString() << "\n";
+        probe ("FX", openFx, {});
+        probe ("FX", openFx, { "FX 4" });
+        probe ("FX", openFx, { "FX 4", "Load effect" });
+        probe ("TRACK", openTrack, {});
+        probe ("TRACK", openTrack, { "Insert FX" });
+        probe ("TRACK", openTrack, { "Insert FX", "FX 4" });
+        for (int curve : { 1, 2 })
+        {
+            probe ("FX", openFx, {}, curve);
+            probe ("TRACK", openTrack, {}, curve);
+            probe ("TRACK", openTrack, { "Insert FX" }, curve);
+            probe ("TRACK", openTrack, { "Insert FX", "FX 4" }, curve);
+        }
+    }
+
+    juce::PopupMenu::dismissAllActiveMenus();
+    pump (300);
+
+    juce::Desktop::setMousePosition (oldMouse);
+    mc.removeFromDesktop();
+    txt.replaceWithText (log);
+    return ok;
+}
+
 /** Fill > Expression...: the prompt opens in a real on-screen window and keeps the keyboard
     while the focus bounces around as it does when the context menu closes (another window
     takes the focus, then the pattern editor is refocused). Then "#(5 16 ) euclidean" is typed through the
@@ -1614,7 +1828,7 @@ inline bool runFillTest (TrackerEngine& engine, const juce::File& txt)
     }
 
     check (euclid && p.getLength() >= 16, "track 1 = E(5,16) repeated: " + row0);
-    check (p.getStep (7, 3).isNote() && ! p.getStep (7, 1).isNote(), "every selected track filled");
+    check (! p.getStep (7, 0).isNote() && ! p.getStep (7, 3).isNote(), "only the selected track filled (Cmd+A = cursor track)");
 
     // A bad expression keeps the prompt open and changes nothing; ESC closes it
     const auto before = p.getSnapshot();
@@ -1629,6 +1843,57 @@ inline bool runFillTest (TrackerEngine& engine, const juce::File& txt)
     key (juce::KeyPress::escapeKey);
     pump (200);
     check (editor.getFillPrompt() == nullptr && editor.hasKeyboardFocus (false), "ESC closes it, focus back on the pattern" + focusInfo());
+
+    // Coypu's asDirtNotes: the parser on its own...
+    auto notesOf = [] (const std::string& text)
+    {
+        const auto r = FillExpression::parse (text);
+        juce::String s;
+
+        if (! r.ok())
+            return "error: " + juce::String (r.error);
+
+        for (auto n : r.notes)
+            s << (n == FillExpression::rest ? juce::String ("~") : juce::String (n)) << " ";
+
+        return s.trim();
+    };
+
+    const juce::String dirtExpected = "56 45 ~ 32 32 32 56 ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~";
+    check (notesOf ("'56 , 45 , ~ , 32*3 , 56/16 , ~*2' asDirtNotes") == dirtExpected,
+           "asDirtNotes: " + notesOf ("'56 , 45 , ~ , 32*3 , 56/16 , ~*2' asDirtNotes"));
+    check (notesOf ("56, 45, ~, 32*3, 56/16, ~*2") == dirtExpected, "bare dirt notes (no quotes / message)");
+    check (notesOf ("'c4 , f#3 , Bb2 , cs5 , e , - , 0 3 * 2 , 7 / 2' asDirtNotes") == "60 54 46 73 64 ~ 0 3 0 3 7 ~",
+           "note names, '-' rest, several notes per entry: " + notesOf ("'c4 , f#3 , Bb2 , cs5 , e , - , 0 3 * 2 , 7 / 2' asDirtNotes"));
+    check (notesOf ("'56 , 200' asDirtNotes").startsWith ("error: Note 200"), "out of range note rejected");
+    check (notesOf ("'56 , , 3' asDirtNotes").startsWith ("error: Empty entry"), "empty entry rejected");
+    check (notesOf ("'56 , h2' asDirtNotes").startsWith ("error: Unknown note"), "unknown note rejected");
+    check (notesOf ("'56' foo").startsWith ("error: doesNotUnderstand: #foo"), "unknown message on a string");
+    check (notesOf ("'56 , 32*x' asDirtNotes").startsWith ("error: Expected a number"), "bad count rejected");
+
+    // ...and typed into the prompt, filling the selection
+    openLikeTheMenu();
+    key ('A', juce::ModifierKeys::commandModifier);
+    type ("'56 , 45 , ~ , 32*3 , 56/16 , ~*2' asDirtNotes");
+    key (juce::KeyPress::returnKey);
+    pump (200);
+    check (editor.getFillPrompt() == nullptr, "asDirtNotes applied and closed the prompt");
+
+    const auto cycleNotes = FillExpression::parse ("56, 45, ~, 32*3, 56/16, ~*2").notes;
+    bool dirt = ! cycleNotes.empty();
+    juce::String rows;
+
+    for (int r = 0; r < p.getLength() && dirt; ++r)
+    {
+        const auto& st = p.getStep (0, r);
+        const int want = cycleNotes[static_cast<size_t> (r) % cycleNotes.size()];
+        dirt = want == FillExpression::rest ? st.isEmpty() : (st.isNote() && st.note == want && st.velocity == 127);
+
+        if (r < 24)
+            rows << (st.isNote() ? juce::String (st.note) : juce::String ("~")) << " ";
+    }
+
+    check (dirt && p.getLength() > static_cast<int> (cycleNotes.size()), "track 1 = the dirt notes repeated: " + rows.trim());
 
     mc.removeFromDesktop();
 

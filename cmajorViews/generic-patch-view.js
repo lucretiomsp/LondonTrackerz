@@ -311,7 +311,7 @@ class SoftComputingTrackerGenericView extends HTMLElement
     showIdle()
     {
         const manifest = this.status?.manifest ?? {};
-        this.displayName.textContent = "MADE WITH PHARO AND CMAJOR";
+        this.displayName.textContent = "MADE WITH PHARO, FAUST AND CMAJOR";
         this.displayValue.textContent = manifest.version ? "V" + manifest.version : "";
         this.displayValue.classList.add ("idle");
     }
