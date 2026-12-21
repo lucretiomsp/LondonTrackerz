@@ -1819,7 +1819,10 @@ void PatternEditor::showContextMenu()
     m.addSeparator();
 
     juce::PopupMenu fill;
-    // Note values with one row = a 1/16: 1/4 = every 4 rows, 1/8 = every 2, 1/16 = every row
+    // Note values with one row = a 1/16: 1/1 = every 16 rows, 1/2 = every 8, 1/4 = every 4,
+    // 1/8 = every 2, 1/16 = every row
+    fill.addItem ("1/1",  [this] { performUndoable ([this] { fillSelection (16); }); });
+    fill.addItem ("1/2",  [this] { performUndoable ([this] { fillSelection (8); }); });
     fill.addItem ("1/4",  [this] { performUndoable ([this] { fillSelection (4); }); });
     fill.addItem ("1/8",  [this] { performUndoable ([this] { fillSelection (2); }); });
     fill.addItem ("1/16", [this] { performUndoable ([this] { fillSelection (1); }); });

@@ -240,7 +240,7 @@ inline std::vector<HelpPage> getHelpPages()
         "  Cmd+Shift+Z / Y    redo\n"
         "\n"
         "FILL  (right-click > Fill)\n"
-        "  1/4, 1/8, 1/16     C-3 hits over the selection (no selection: cursor to pattern end)\n"
+        "  1/1 .. 1/16        C-3 hits over the selection (no selection: cursor to pattern end)\n"
         "  Expression...      #(5 16) euclidean   5 hits spread over 16 steps\n"
         "                     (the cycle repeats over the rows; RETURN applies, ESC closes)\n"
         "\n"
