@@ -2041,14 +2041,14 @@ bool PatternEditor::handleKey (const juce::KeyPress& key)
     {
         case Column::note:
         {
-            // On a note, 0-9 set its octave; anywhere else 1 is a note off
+            // On a note, 0-9 set its octave; anywhere else 1 is a note off (= always is)
             if (ch >= '0' && ch <= '9' && isEditMode() && getCursorStep().isNote())
             {
                 setNoteOctave (static_cast<int> (ch - '0'));
                 return true;
             }
 
-            if (ch == '1' || ch == '`' || ch == '\\')    { enterNoteOff(); return true; }
+            if (ch == '=' || ch == '1' || ch == '`' || ch == '\\')    { enterNoteOff(); return true; }
 
             if (handleNoteKey (key))
                 return true;

@@ -268,6 +268,12 @@ inline bool runUndoTest (TrackerEngine& engine, const juce::File& txt)
         press (juce::KeyPress::downKey);
         press ('1', {}, '1');
         check (q.getStep (track, 1).isNoteOff(), "1 on an empty row is still a note off");
+
+        q.setStep (track, 1, makeStep (60, 0x50));
+        press (juce::KeyPress::homeKey);
+        press (juce::KeyPress::downKey);
+        press ('=', {}, '=');
+        check (q.getStep (track, 1).isNoteOff(), "= is a note off, also on a row with a note");
     }
 
     // A new project forgets the history
