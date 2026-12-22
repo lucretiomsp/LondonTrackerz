@@ -264,6 +264,7 @@ inline std::vector<HelpPage> getHelpPages()
         "  written at full velocity (7F). The prompt remembers the last expression. A mistake\n"
         "  is reported in the prompt and the pattern stays unchanged.\n"
         "  The syntax is Smalltalk, as in Coypu (live coding in Pharo): a value, then a message.\n"
+        "  https://lucretiomsp.github.io/musicwithpharo/coypuFloss/index.html\n"
         "\n"
         "  #(k n) euclidean     a Euclidean rhythm: k C-3 hits spread as evenly as possible\n"
         "                       over n steps (n = 1-256), as in Tidal / Strudel\n"
@@ -582,6 +583,31 @@ inline std::vector<HelpPage> getHelpPages()
         "  MIDI IN            keyboard / controller input (see the TRACKS tab)\n" });
 
     //==========================================================================
+    pages.push_back ({ "CREDITS",
+        "MADE WITH PHARO\n"
+        "  Soft Computing Tracker shares its ideas and its sounds with two Pharo projects\n"
+        "  for making music with code. Click a link to open it in your browser.\n"
+        "\n"
+        "COYPU\n"
+        "  Live coding music in Pharo. The live coding expressions of the tracker\n"
+        "  (right-click > Fill > Expression..., see the FILL tab) were prototyped with Coypu.\n"
+        "  https://lucretiomsp.github.io/musicwithpharo/coypuFloss/index.html\n"
+        "\n"
+        "PHAUSTO\n"
+        "  Sound synthesis and DSP programming in Pharo. The Soft Computing instruments and\n"
+        "  effects (QuattroSynth, Degrader, DJFilter, Dynamiks) were made with Phausto, which\n"
+        "  exports them to Cmajor thanks to its embedded Faust compiler.\n"
+        "  https://lucretiomsp.github.io/musicwithpharo/phaustoFloss/index.html\n"
+        "\n"
+        "CMAJOR\n"
+        "  The language and runtime that play the bundled instruments and effects.\n"
+        "  https://cmajor.dev/\n"
+        "\n"
+        "FAUST\n"
+        "  The functional language for sound synthesis and audio processing, by GRAME.\n"
+        "  https://faust.grame.fr/\n" });
+
+    //==========================================================================
     pages.push_back ({ "LICENSE",
         "SOFT COMPUTING TRACKER\n"
         "  Copyright (C) 2026 Domenico Cipriani / Soft Computing\n"
@@ -618,7 +644,8 @@ inline std::vector<HelpPage> getHelpPages()
 }
 
 //==============================================================================
-/** One help page drawn line by line, pattern-screen style (headings in the accent colour). */
+/** One help page drawn line by line, pattern-screen style (headings in the accent colour).
+    A web address in the text (at most one per line) is a link: click it to open the browser. */
 class HelpText  : public juce::Component
 {
 public:
@@ -664,12 +691,65 @@ public:
             g.setFont (heading ? headingFont : font);
             g.setColour (heading ? Palette::accent : Palette::valueText);
             g.drawText (line, r, juce::Justification::centredLeft, false);
+
+            if (const auto link = getLink (i); link.url.isNotEmpty())
+            {
+                // Over the plain text: the same glyphs in the link colour, underlined
+                g.setColour (Palette::patternBg);
+                g.fillRect (link.area);
+                g.setColour (Palette::velocityText);
+                g.drawText (link.url, link.area, juce::Justification::centredLeft, false);
+                g.fillRect (link.area.withTop (link.area.getBottom() - 2).withHeight (1));
+            }
         }
+    }
+
+    void mouseMove (const juce::MouseEvent& e) override
+    {
+        setMouseCursor (getLinkAt (e.getPosition()).isNotEmpty() ? juce::MouseCursor::PointingHandCursor
+                                                                 : juce::MouseCursor::NormalCursor);
+    }
+
+    void mouseUp (const juce::MouseEvent& e) override
+    {
+        if (const auto url = getLinkAt (e.getPosition()); url.isNotEmpty() && e.mouseWasClicked())
+            juce::URL (url).launchInDefaultBrowser();
     }
 
     static constexpr int lineHeight = 17;
 
 private:
+    struct Link
+    {
+        juce::String url;             // empty = no link on the line
+        juce::Rectangle<int> area;
+    };
+
+    Link getLink (int lineIndex) const
+    {
+        const auto& line = lines[lineIndex];
+        const int start = line.indexOf ("https://");
+
+        if (start < 0)
+            return {};
+
+        const auto url = line.substring (start).upToFirstOccurrenceOf (" ", false, false);
+        const auto font = trackerFont (13.0f, false);
+        const int x = margin + juce::GlyphArrangement::getStringWidthInt (font, juce::String::repeatedString ("0", start));   // monospaced
+
+        return { url, { x, top + lineIndex * lineHeight,
+                        juce::GlyphArrangement::getStringWidthInt (font, url) + 1, lineHeight } };
+    }
+
+    juce::String getLinkAt (juce::Point<int> pos) const
+    {
+        if (pos.y < top)
+            return {};
+
+        const auto link = getLink ((pos.y - top) / lineHeight);
+        return link.area.contains (pos) ? link.url : juce::String();
+    }
+
     static constexpr int margin = 10;
     static constexpr int logoBannerHeight = 200;
     juce::StringArray lines;
