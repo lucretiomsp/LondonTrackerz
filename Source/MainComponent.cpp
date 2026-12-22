@@ -47,9 +47,10 @@ MainComponent::MainComponent (TrackerEngine& e)
     addChildComponent (mixerView);
 
     // --- transport
-    playButton.onClick    = [this] { engine.play (0); syncFromEditor(); };
-    playRowButton.onClick = [this] { engine.play (patternEditor.getCursorRow()); syncFromEditor(); };
-    stopButton.onClick    = [this] { engine.stop(); syncFromEditor(); };
+    // (these take the keyboard back from a plugin window, so the note keys play right away)
+    playButton.onClick    = [this] { engine.play (0); syncFromEditor(); restorePatternFocus(); };
+    playRowButton.onClick = [this] { engine.play (patternEditor.getCursorRow()); syncFromEditor(); restorePatternFocus(); };
+    stopButton.onClick    = [this] { engine.stop(); syncFromEditor(); restorePatternFocus(); };
     recButton.setTooltip ("Record the master output to a WAV file - click for the file name, bit depth, sample rate, mono / stereo and arming");
     recButton.onClick     = [this]
     {
@@ -61,10 +62,11 @@ MainComponent::MainComponent (TrackerEngine& e)
         if (std::exchange (liveRightClick, false))
             return showLiveMenu();
 
-        patternEditor.setLiveArmed (! patternEditor.isLiveArmed());   
+        patternEditor.setLiveArmed (! patternEditor.isLiveArmed());
         syncFromEditor();
+        restorePatternFocus();
     };
-    editButton.onClick    = [this] { patternEditor.setEditMode (! patternEditor.isEditMode()); syncFromEditor(); };
+    editButton.onClick    = [this] { patternEditor.setEditMode (! patternEditor.isEditMode()); syncFromEditor(); restorePatternFocus(); };
     clearButton.onClick   = [this] { patternEditor.performUndoable ([this] { engine.getPattern().clear(); }, engine.getCurrentPattern()); };
     duplicateButton.onClick = [this]
     {
@@ -148,6 +150,32 @@ MainComponent::MainComponent (TrackerEngine& e)
     patternEditor.onTrackHeaderClicked = [this] (int track) { showTrackMenu (track); };
     patternEditor.onScopeClicked = [this] (int) { showView (View::slice); };
 
+    // --- keys typed in a plugin window: SPACE = play / stop, note keys play that window's track
+    // (written only by live recording: EDIT mode never writes from another window)
+    engine.onPluginWindowKey = [this] (int track, const juce::KeyPress& k)
+    {
+        if (k == juce::KeyPress (juce::KeyPress::spaceKey))
+        {
+            patternEditor.togglePlay (false);
+            return true;
+        }
+
+        const auto mods = k.getModifiers();
+
+        if (mods.isCommandDown() || mods.isCtrlDown() || mods.isAltDown()
+             || ! juce::CharacterFunctions::isLetterOrDigit (k.getTextCharacter()))
+            return false;
+
+        if (track >= 0)
+            patternEditor.setCursorTrack (track);
+
+        bool handled = false;
+        patternEditor.performUndoable ([&] { handled = patternEditor.handleNoteKey (k, patternEditor.isLiveRecording()); },
+                                       engine.getCurrentPattern());
+        return handled;
+    };
+    engine.onPluginWindowKeyRelease = [this] (bool force) { patternEditor.releaseNoteKey (force); };
+
     // --- MIDI keyboard: notes go to the cursor's track (only written while the pattern view is up)
     midiInput.onNoteOn  = [this] (int note, int velocity) { patternEditor.midiNoteOn (note, velocity, patternEditor.isVisible()); };
     midiInput.onNoteOff = [this] (int note) { patternEditor.midiNoteOff (note); };
@@ -211,6 +239,8 @@ MainComponent::~MainComponent()
 {
     engine.removeChangeListener (this);
     engine.onPluginError = nullptr;
+    engine.onPluginWindowKey = nullptr;
+    engine.onPluginWindowKeyRelease = nullptr;
     juce::PopupMenu::dismissAllActiveMenus();
     tooltipWindow.reset();
     helpWindow.reset();   // before the look-and-feel goes away

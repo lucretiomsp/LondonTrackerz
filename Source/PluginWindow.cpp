@@ -437,9 +437,9 @@ namespace
     class PluginWindow  : public juce::DocumentWindow
     {
     public:
-        PluginWindow (te::Plugin& p, TrackerEngine* tracker)
+        PluginWindow (te::Plugin& p, TrackerEngine* t)
             : DocumentWindow (p.getName(), juce::Colours::black, DocumentWindow::closeButton, true),
-              plugin (p), content (p, tracker)
+              plugin (p), tracker (t), content (p, t)
         {
             getConstrainer()->setMinimumOnscreenAmounts (0x10000, 50, 30, 50);
             setResizeLimits (100, 50, 4000, 4000);
@@ -494,6 +494,7 @@ namespace
 
     private:
         te::Plugin& plugin;
+        TrackerEngine* tracker;
         PluginWindowContent content;
         OffsetConstrainer offsetConstrainer;
         bool updateStoredBounds = false;
@@ -524,6 +525,37 @@ namespace
                 plugin.windowState->lastWindowBounds = getBounds();
                 plugin.edit.pluginChanged (plugin);
             }
+        }
+
+        // Opening the window gives it the keyboard: keys neither the plugin nor the learn strip wants
+        // go to the tracker, so the note keys keep playing. (A plugin view that takes the keyboard
+        // itself, e.g. a clicked web GUI, gets its keys directly from the OS.)
+        bool keyPressed (const juce::KeyPress& key) override
+        {
+            if (dynamic_cast<juce::TextEditor*> (juce::Component::getCurrentlyFocusedComponent()) == nullptr
+                 && tracker != nullptr && tracker->onPluginWindowKey != nullptr
+                 && tracker->onPluginWindowKey (tracker->getChannelOf (plugin), key))
+                return true;
+
+            return DocumentWindow::keyPressed (key);
+        }
+
+        bool keyStateChanged (bool isKeyDown) override
+        {
+            releaseNoteKey (false);
+            return DocumentWindow::keyStateChanged (isKeyDown);
+        }
+
+        void focusOfChildComponentChanged (FocusChangeType) override
+        {
+            if (! hasKeyboardFocus (true))
+                releaseNoteKey (true);
+        }
+
+        void releaseNoteKey (bool force)
+        {
+            if (tracker != nullptr && tracker->onPluginWindowKeyRelease != nullptr)
+                tracker->onPluginWindowKeyRelease (force);
         }
 
         void closeButtonPressed() override              { plugin.windowState->closeWindowExplicitly(); }

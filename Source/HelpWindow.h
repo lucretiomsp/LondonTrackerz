@@ -126,6 +126,8 @@ inline std::vector<HelpPage> getHelpPages()
         "  Z / X              octave down / up\n"
         "  F1 / F2            octave down / up (any column)\n"
         "  C / V              default velocity -20 / +20\n"
+        "  In a plugin window the note keys play that window's track, SPACE = play / stop\n"
+        "                     (written to the pattern only while LIVE REC is recording)\n"
         "\n"
         "FX COMMAND COLUMN\n"
         "  C N P B A G D X R  enter that command (see the FX tab)\n"

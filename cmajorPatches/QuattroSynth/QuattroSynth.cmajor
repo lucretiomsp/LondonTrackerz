@@ -1,0 +1,581 @@
+/* ------------------------------------------------------------
+name: "MyApp"
+Code generated with Faust 2.78.1 (https://faust.grame.fr)
+Compilation options: -a /Users/domenicocipriani/Documents/Pharo/images/Pharo 14.0 - JUGGLER/architecture/cmajor/poly-dsp.cmajor -lang cmajor-poly -ec -ct 1 -cn QuattroSynth -es 1 -mcd 16 -mdd 1024 -mdy 33 -single -ftz 0
+------------------------------------------------------------ */
+/************************************************************************ 
+ IMPORTANT NOTE : this file contains two clearly delimited sections :
+ the ARCHITECTURE section (in two parts) and the USER section. Each section
+ is governed by its own copyright and license. Please check individually
+ each section for license and copyright information.
+ *************************************************************************/
+
+/******************* BEGIN poly-dsp.cmajor ****************/
+
+/************************************************************************
+ FAUST Architecture File
+ Copyright (C) 2003-2019 GRAME, Centre National de Creation Musicale
+ ---------------------------------------------------------------------
+ This Architecture section is free software; you can redistribute it
+ and/or modify it under the terms of the GNU General Public License
+ as published by the Free Software Foundation; either version 3 of
+ the License, or (at your option) any later version.
+ 
+ This program is distributed in the hope that it will be useful,
+ but WITHOUT ANY WARRANTY; without even the implied warranty of
+ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ GNU General Public License for more details.
+ 
+ You should have received a copy of the GNU General Public License
+ along with this program; If not, see <http://www.gnu.org/licenses/>.
+ 
+ EXCEPTION : As a special exception, you may create a larger work
+ that contains this FAUST architecture section and distribute
+ that work under terms of your choice, so long as this FAUST
+ architecture section is not modified.
+ 
+ ************************************************************************
+ ************************************************************************/
+  
+//----------------------------------------------------------------------------
+//  FAUST generated signal processor
+//----------------------------------------------------------------------------
+namespace faust 
+{
+	processor QuattroSynth
+	{
+		input event float32 event_Attack [[ name: "Attack", min: 0.0f, max: 4.0f, init: 0.01f, step: 0.001f ]];
+		input event float32 event_Decay [[ name: "Decay", min: 0.001f, max: 2.0f, init: 0.2f, step: 1.0f ]];
+		input event float32 event_NoiseLevel [[ name: "NoiseLevel", min: 0.0f, max: 1.0f, init: 0.5f, step: 0.001f ]];
+		input event float32 event_PulseDuty [[ name: "PulseDuty", min: 0.0f, max: 1.0f, init: 0.5f, step: 0.001f ]];
+		input event float32 event_PulseLevel [[ name: "PulseLevel", min: 0.0f, max: 1.0f, init: 0.5f, step: 0.001f ]];
+		input event float32 event_Release [[ name: "Release", min: 0.001f, max: 2.0f, init: 0.1f, step: 0.001f ]];
+		input event float32 event_SawLevel [[ name: "SawLevel", min: 0.0f, max: 1.0f, init: 0.5f, step: 0.001f ]];
+		input event float32 event_Sustain [[ name: "Sustain", min: 0.0f, max: 1.0f, init: 0.5f, step: 0.001f ]];
+		input event float32 event_TriLevel [[ name: "TriLevel", min: 0.0f, max: 1.0f, init: 0.5f, step: 0.001f ]];
+		input event float32 event_Waveform [[ name: "Waveform", min: 0.0f, max: 3.0f, init: 0.0f, step: 1.0f ]];
+		input event float32 event_freq [[ name: "freq", min: 2e+01f, max: 4086.0f, init: 4.4e+02f, step: 1.0f ]];
+		input event float32 event_gain [[ name: "gain", min: 0.0f, max: 1.0f, init: 0.5f, step: 0.01f ]];
+		input event float32 event_gate [[ name: "gate", text: "off|on", boolean ]];
+		input event float32 event_noiseAlpha [[ name: "noiseAlpha", min: -1.0f, max: 1.0f, init: 0.0f, step: 0.25f ]];
+		output stream float32 output0;
+		output stream float32 output1;
+		float32 fHslider0;
+		float32 fSlow0;
+		float32 fEntry0;
+		float32 fSlow1;
+		int32 iSlow2;
+		int32 iSlow3;
+		float32 fHslider1;
+		float32 fSlow4;
+		int32 fSampleRate;
+		float32 fConst0;
+		float32 fConst1;
+		float32 fHslider2;
+		float32 fSlow5;
+		float32 fSlow6;
+		float32 fSlow7;
+		int32[2] iVec0;
+		float32[2] fRec0;
+		float32 fSlow8;
+		float32 fHslider3;
+		float32 fSlow9;
+		float32 fConst2;
+		float32 fSlow10;
+		float32 fSlow11;
+		float32 fSlow12;
+		float32 fSlow13;
+		float32[2] fRec2;
+		float32[2] fVec1;
+		int32 IOTA0;
+		float32[4096] fVec2;
+		float32 fHslider4;
+		float32 fSlow14;
+		float32 fSlow15;
+		float32 fSlow16;
+		int32 iSlow17;
+		float32 fSlow18;
+		int32 iSlow19;
+		int32 iSlow20;
+		float32 fHslider5;
+		float32 fSlow21;
+		float32 fHslider6;
+		float32 fSlow22;
+		float32 fConst3;
+		float32 fConst4;
+		float32 fVslider0;
+		float32 fSlow23;
+		float32 fSlow24;
+		float32 fSlow25;
+		float32 fConst5;
+		float32 fConst6;
+		float32 fConst7;
+		float32 fConst8;
+		float32 fConst9;
+		float32 fConst10;
+		float32 fConst11;
+		float32 fSlow26;
+		float32 fSlow27;
+		float32 fSlow28;
+		float32 fConst12;
+		float32 fConst13;
+		float32 fConst14;
+		float32 fConst15;
+		float32 fSlow29;
+		float32 fSlow30;
+		float32 fSlow31;
+		float32 fConst16;
+		float32 fConst17;
+		float32 fConst18;
+		float32 fConst19;
+		float32 fSlow32;
+		float32 fSlow33;
+		float32 fSlow34;
+		float32 fConst20;
+		float32 fConst21;
+		float32 fConst22;
+		float32 fConst23;
+		float32 fSlow35;
+		float32 fSlow36;
+		float32 fSlow37;
+		float32 fConst24;
+		float32 fConst25;
+		float32 fConst26;
+		float32 fConst27;
+		float32 fSlow38;
+		float32 fSlow39;
+		float32 fSlow40;
+		float32 fConst28;
+		float32 fConst29;
+		float32 fConst30;
+		float32 fConst31;
+		float32 fSlow41;
+		float32 fSlow42;
+		float32 fSlow43;
+		float32 fConst32;
+		float32 fConst33;
+		float32 fConst34;
+		float32 fSlow44;
+		float32 fSlow45;
+		float32 fSlow46;
+		float32 fConst35;
+		float32 fConst36;
+		float32 fSlow47;
+		float32 fSlow48;
+		int32[2] iRec12;
+		float32[2] fVec3;
+		float32[2] fRec11;
+		float32 fSlow49;
+		float32[2] fRec10;
+		float32 fSlow50;
+		float32 fSlow51;
+		float32[2] fVec4;
+		float32[2] fRec9;
+		float32 fSlow52;
+		float32 fSlow53;
+		float32[2] fVec5;
+		float32[2] fRec8;
+		float32 fSlow54;
+		float32 fSlow55;
+		float32[2] fVec6;
+		float32[2] fRec7;
+		float32 fSlow56;
+		float32 fSlow57;
+		float32[2] fVec7;
+		float32[2] fRec6;
+		float32 fSlow58;
+		float32 fSlow59;
+		float32[2] fVec8;
+		float32[2] fRec5;
+		float32 fSlow60;
+		float32 fSlow61;
+		float32[2] fVec9;
+		float32[2] fRec4;
+		float32 fSlow62;
+		float32 fSlow63;
+		float32[2] fVec10;
+		float32[2] fRec3;
+		float32 fSlow64;
+		int32 iSlow65;
+		float32 fSlow66;
+		float32 fHslider7;
+		float32 fSlow67;
+		float32 fSlow68;
+		float32 fButton0;
+		float32 fSlow69;
+		float32[2] fVec11;
+		float32[2] fRec13;
+		float32 fHslider8;
+		float32 fSlow70;
+		float32 fHslider9;
+		float32 fSlow71;
+		float32 fHslider10;
+		float32 fSlow72;
+		int32 iSlow73;
+		int32[2] iRec14;
+		bool fUpdated;
+		
+		
+		// Attack [init = 0.01f, min = 0.0f, max = 4.0f, step = 0.001f] 
+		event event_Attack (float32 val) { fUpdated ||= (fHslider7 != val); fHslider7 = val; } 
+		// Decay [init = 0.2f, min = 0.001f, max = 2.0f, step = 1.0f] 
+		event event_Decay (float32 val) { fUpdated ||= (fHslider9 != val); fHslider9 = val; } 
+		// NoiseLevel [init = 0.5f, min = 0.0f, max = 1.0f, step = 0.001f] 
+		event event_NoiseLevel (float32 val) { fUpdated ||= (fHslider6 != val); fHslider6 = val; } 
+		// PulseDuty [init = 0.5f, min = 0.0f, max = 1.0f, step = 0.001f] 
+		event event_PulseDuty (float32 val) { fUpdated ||= (fHslider4 != val); fHslider4 = val; } 
+		// PulseLevel [init = 0.5f, min = 0.0f, max = 1.0f, step = 0.001f] 
+		event event_PulseLevel (float32 val) { fUpdated ||= (fHslider3 != val); fHslider3 = val; } 
+		// Release [init = 0.1f, min = 0.001f, max = 2.0f, step = 0.001f] 
+		event event_Release (float32 val) { fUpdated ||= (fHslider10 != val); fHslider10 = val; } 
+		// SawLevel [init = 0.5f, min = 0.0f, max = 1.0f, step = 0.001f] 
+		event event_SawLevel (float32 val) { fUpdated ||= (fHslider5 != val); fHslider5 = val; } 
+		// Sustain [init = 0.5f, min = 0.0f, max = 1.0f, step = 0.001f] 
+		event event_Sustain (float32 val) { fUpdated ||= (fHslider8 != val); fHslider8 = val; } 
+		// TriLevel [init = 0.5f, min = 0.0f, max = 1.0f, step = 0.001f] 
+		event event_TriLevel (float32 val) { fUpdated ||= (fHslider1 != val); fHslider1 = val; } 
+		// Waveform [init = 0.0f, min = 0.0f, max = 3.0f, step = 1.0f] 
+		event event_Waveform (float32 val) { fUpdated ||= (fEntry0 != val); fEntry0 = val; } 
+		// freq [init = 4.4e+02f, min = 2e+01f, max = 4086.0f, step = 1.0f] 
+		event event_freq (float32 val) { fUpdated ||= (fHslider2 != val); fHslider2 = val; } 
+		// gain [init = 0.5f, min = 0.0f, max = 1.0f, step = 0.01f] 
+		event event_gain (float32 val) { fUpdated ||= (fHslider0 != val); fHslider0 = val; } 
+		// gate 
+		event event_gate (float32 val) { fUpdated ||= (fButton0 != val); fButton0 = val; } 
+		// noiseAlpha [init = 0.0f, min = -1.0f, max = 1.0f, step = 0.25f] 
+		event event_noiseAlpha (float32 val) { fUpdated ||= (fVslider0 != val); fVslider0 = val; } 
+		
+		float32 copysign(float32 x, float32 y) { return abs(x) * ((y < 0.0f) ? -1.0f : 1.0f); }
+		float32 round(float32 x) { return float32(roundToInt(x)); }
+		
+		int getNumInputs() { return 0; }
+		
+		int getNumOuputs() { return 2; }
+		
+		void classInit (int sample_rate)
+		{
+		}
+		
+		void instanceConstants (int sample_rate)
+		{
+			fSampleRate = sample_rate;
+			fConst0 = min (1.92e+05f, max (1.0f, float32 (fSampleRate)));
+			fConst1 = 1.0f / fConst0;
+			fConst2 = 0.25f * fConst0;
+			fConst3 = tan (62831.85f / fConst0);
+			fConst4 = 62.831852f / fConst0;
+			fConst5 = 1.0f / tan (0.5f / fConst0);
+			fConst6 = tan (fConst4);
+			fConst7 = 125.663704f * (fConst3 / fConst6);
+			fConst8 = 1.0f / (fConst5 + fConst7);
+			fConst9 = fConst7 - fConst5;
+			fConst10 = tan (23421.162f / fConst0);
+			fConst11 = 125.663704f / fConst6;
+			fConst12 = 125.663704f * (fConst10 / fConst6);
+			fConst13 = 1.0f / (fConst5 + fConst12);
+			fConst14 = fConst12 - fConst5;
+			fConst15 = tan (8730.458f / fConst0);
+			fConst16 = 125.663704f * (fConst15 / fConst6);
+			fConst17 = 1.0f / (fConst5 + fConst16);
+			fConst18 = fConst16 - fConst5;
+			fConst19 = tan (3254.3599f / fConst0);
+			fConst20 = 125.663704f * (fConst19 / fConst6);
+			fConst21 = 1.0f / (fConst5 + fConst20);
+			fConst22 = fConst20 - fConst5;
+			fConst23 = tan (1213.0931f / fConst0);
+			fConst24 = 125.663704f * (fConst23 / fConst6);
+			fConst25 = 1.0f / (fConst5 + fConst24);
+			fConst26 = fConst24 - fConst5;
+			fConst27 = tan (452.19183f / fConst0);
+			fConst28 = 125.663704f * (fConst27 / fConst6);
+			fConst29 = 1.0f / (fConst5 + fConst28);
+			fConst30 = fConst28 - fConst5;
+			fConst31 = tan (168.55875f / fConst0);
+			fConst32 = 125.663704f * (fConst31 / fConst6);
+			fConst33 = 1.0f / (fConst5 + fConst32);
+			fConst34 = fConst32 - fConst5;
+			fConst35 = 1.0f / (fConst5 + 125.663704f);
+			fConst36 = 125.663704f - fConst5;
+		}
+		
+		void instanceResetUserInterface()
+		{
+			fUpdated = true;
+			fHslider0 = 0.5f;
+			fEntry0 = 0.0f;
+			fHslider1 = 0.5f;
+			fHslider2 = 4.4e+02f;
+			fHslider3 = 0.5f;
+			fHslider4 = 0.5f;
+			fHslider5 = 0.5f;
+			fHslider6 = 0.5f;
+			fVslider0 = 0.0f;
+			fHslider7 = 0.01f;
+			fButton0 = 0.0f;
+			fHslider8 = 0.5f;
+			fHslider9 = 0.2f;
+			fHslider10 = 0.1f;
+		}
+		
+		void instanceClear()
+		{
+			for (int32 l0 = 0; l0 < 2; l0 = l0 + 1) {
+				iVec0.at (l0) = 0;
+			}
+			for (int32 l1 = 0; l1 < 2; l1 = l1 + 1) {
+				fRec0.at (l1) = 0.0f;
+			}
+			for (int32 l2 = 0; l2 < 2; l2 = l2 + 1) {
+				fRec2.at (l2) = 0.0f;
+			}
+			for (int32 l3 = 0; l3 < 2; l3 = l3 + 1) {
+				fVec1.at (l3) = 0.0f;
+			}
+			IOTA0 = 0;
+			for (int32 l4 = 0; l4 < 4096; l4 = l4 + 1) {
+				fVec2.at (l4) = 0.0f;
+			}
+			for (int32 l5 = 0; l5 < 2; l5 = l5 + 1) {
+				iRec12.at (l5) = 0;
+			}
+			for (int32 l6 = 0; l6 < 2; l6 = l6 + 1) {
+				fVec3.at (l6) = 0.0f;
+			}
+			for (int32 l7 = 0; l7 < 2; l7 = l7 + 1) {
+				fRec11.at (l7) = 0.0f;
+			}
+			for (int32 l8 = 0; l8 < 2; l8 = l8 + 1) {
+				fRec10.at (l8) = 0.0f;
+			}
+			for (int32 l9 = 0; l9 < 2; l9 = l9 + 1) {
+				fVec4.at (l9) = 0.0f;
+			}
+			for (int32 l10 = 0; l10 < 2; l10 = l10 + 1) {
+				fRec9.at (l10) = 0.0f;
+			}
+			for (int32 l11 = 0; l11 < 2; l11 = l11 + 1) {
+				fVec5.at (l11) = 0.0f;
+			}
+			for (int32 l12 = 0; l12 < 2; l12 = l12 + 1) {
+				fRec8.at (l12) = 0.0f;
+			}
+			for (int32 l13 = 0; l13 < 2; l13 = l13 + 1) {
+				fVec6.at (l13) = 0.0f;
+			}
+			for (int32 l14 = 0; l14 < 2; l14 = l14 + 1) {
+				fRec7.at (l14) = 0.0f;
+			}
+			for (int32 l15 = 0; l15 < 2; l15 = l15 + 1) {
+				fVec7.at (l15) = 0.0f;
+			}
+			for (int32 l16 = 0; l16 < 2; l16 = l16 + 1) {
+				fRec6.at (l16) = 0.0f;
+			}
+			for (int32 l17 = 0; l17 < 2; l17 = l17 + 1) {
+				fVec8.at (l17) = 0.0f;
+			}
+			for (int32 l18 = 0; l18 < 2; l18 = l18 + 1) {
+				fRec5.at (l18) = 0.0f;
+			}
+			for (int32 l19 = 0; l19 < 2; l19 = l19 + 1) {
+				fVec9.at (l19) = 0.0f;
+			}
+			for (int32 l20 = 0; l20 < 2; l20 = l20 + 1) {
+				fRec4.at (l20) = 0.0f;
+			}
+			for (int32 l21 = 0; l21 < 2; l21 = l21 + 1) {
+				fVec10.at (l21) = 0.0f;
+			}
+			for (int32 l22 = 0; l22 < 2; l22 = l22 + 1) {
+				fRec3.at (l22) = 0.0f;
+			}
+			for (int32 l23 = 0; l23 < 2; l23 = l23 + 1) {
+				fVec11.at (l23) = 0.0f;
+			}
+			for (int32 l24 = 0; l24 < 2; l24 = l24 + 1) {
+				fRec13.at (l24) = 0.0f;
+			}
+			for (int32 l25 = 0; l25 < 2; l25 = l25 + 1) {
+				iRec14.at (l25) = 0;
+			}
+		}
+		
+		void init()
+		{
+			let sample_rate = int(processor.frequency);
+			// classInit is not called here since the tables are actually not shared between instances
+			instanceInit (sample_rate);
+		}
+		
+		void instanceInit (int sample_rate)
+		{
+			// classInit has to be called for each instance since the tables are actually not shared between instances
+			classInit (sample_rate);
+			instanceConstants (sample_rate);
+			instanceResetUserInterface();
+			instanceClear();
+		}
+		
+		
+		void control()
+		{
+			fSlow0 = fHslider0;
+			fSlow1 = fEntry0;
+			iSlow2 = int32 (fSlow1 >= 2.0f);
+			iSlow3 = int32 (fSlow1 >= 1.0f);
+			fSlow4 = fHslider1;
+			fSlow5 = fHslider2;
+			fSlow6 = max (1.1920929e-07f, abs (fSlow5));
+			fSlow7 = fConst1 * fSlow6;
+			fSlow8 = 1.0f - fConst0 / fSlow6;
+			fSlow9 = fHslider3;
+			fSlow10 = max (fSlow5, 23.44895f);
+			fSlow11 = max (2e+01f, abs (fSlow10));
+			fSlow12 = fConst2 / fSlow11;
+			fSlow13 = fConst1 * fSlow11;
+			fSlow14 = max (0.0f, min (2047.0f, fConst0 * (fHslider4 / fSlow10)));
+			fSlow15 = floor (fSlow14);
+			fSlow16 = fSlow15 + (1.0f - fSlow14);
+			iSlow17 = int32 (fSlow14);
+			fSlow18 = fSlow14 - fSlow15;
+			iSlow19 = iSlow17 + 1;
+			iSlow20 = int32 (fSlow1 >= 3.0f);
+			fSlow21 = fHslider5;
+			fSlow22 = fHslider6;
+			fSlow23 = fVslider0;
+			fSlow24 = tan (fConst4 * pow (2.6826959f, 7.0f - fSlow23));
+			fSlow25 = fConst3 / fSlow24;
+			fSlow26 = fConst11 * fSlow24;
+			fSlow27 = tan (fConst4 * pow (2.6826959f, 6.0f - fSlow23));
+			fSlow28 = fConst10 * ((fConst5 + fSlow26) / fSlow27);
+			fSlow29 = fConst11 * fSlow27;
+			fSlow30 = tan (fConst4 * pow (2.6826959f, 5.0f - fSlow23));
+			fSlow31 = fConst15 * ((fConst5 + fSlow29) / fSlow30);
+			fSlow32 = fConst11 * fSlow30;
+			fSlow33 = tan (fConst4 * pow (2.6826959f, 4.0f - fSlow23));
+			fSlow34 = fConst19 * ((fConst5 + fSlow32) / fSlow33);
+			fSlow35 = fConst11 * fSlow33;
+			fSlow36 = tan (fConst4 * pow (2.6826959f, 3.0f - fSlow23));
+			fSlow37 = fConst23 * ((fConst5 + fSlow35) / fSlow36);
+			fSlow38 = fConst11 * fSlow36;
+			fSlow39 = tan (fConst4 * pow (2.6826959f, 2.0f - fSlow23));
+			fSlow40 = fConst27 * ((fConst5 + fSlow38) / fSlow39);
+			fSlow41 = fConst11 * fSlow39;
+			fSlow42 = tan (fConst4 * pow (2.6826959f, 1.0f - fSlow23));
+			fSlow43 = fConst31 * ((fConst5 + fSlow41) / fSlow42);
+			fSlow44 = fConst11 * fSlow42;
+			fSlow45 = tan (fConst4 * pow (2.6826959f, -fSlow23));
+			fSlow46 = fConst6 * ((fConst5 + fSlow44) / fSlow45);
+			fSlow47 = fConst11 * fSlow45;
+			fSlow48 = fConst5 + fSlow47;
+			fSlow49 = fSlow47 - fConst5;
+			fSlow50 = fSlow44 - fConst5;
+			fSlow51 = fConst6 / fSlow45;
+			fSlow52 = fSlow41 - fConst5;
+			fSlow53 = fConst31 / fSlow42;
+			fSlow54 = fSlow38 - fConst5;
+			fSlow55 = fConst27 / fSlow39;
+			fSlow56 = fSlow35 - fConst5;
+			fSlow57 = fConst23 / fSlow36;
+			fSlow58 = fSlow32 - fConst5;
+			fSlow59 = fConst19 / fSlow33;
+			fSlow60 = fSlow29 - fConst5;
+			fSlow61 = fConst15 / fSlow30;
+			fSlow62 = fSlow26 - fConst5;
+			fSlow63 = fConst10 / fSlow27;
+			fSlow64 = 2.0f * fSlow23;
+			iSlow65 = int32 ((int32 (fSlow64 > 0.0f) - int32 (fSlow64 < 0.0f)) > 0);
+			fSlow66 = pow (((bool (iSlow65)) ? 1.0f : 0.8016f) * exp (-(fSlow64 * ((bool (iSlow65)) ? -4.28f : -2.633f))) + ((bool (iSlow65)) ? 0.0f : 0.1984f) * exp (-(fSlow64 * ((bool (iSlow65)) ? 0.0f : -0.7196f))), -1.0f);
+			fSlow67 = max (1.0f, fConst0 * fHslider7);
+			fSlow68 = 1.0f / fSlow67;
+			fSlow69 = fButton0;
+			fSlow70 = fHslider8;
+			fSlow71 = (1.0f - fSlow70) / max (1.0f, fConst0 * fHslider9);
+			fSlow72 = 1.0f / max (1.0f, fConst0 * fHslider10);
+			iSlow73 = int32 (fSlow69 == 0.0f);
+		}
+
+		void main()
+		{
+			// DSP loop running forever...
+			loop
+			{
+				if (fUpdated) { fUpdated = false; control(); }
+				
+				// Computes one sample
+				iVec0[0] = 1;
+				float32 fTemp0 = fSlow7 + fRec0[1] + -1.0f;
+				int32 iTemp1 = int32 (fTemp0 < 0.0f);
+				float32 fTemp2 = fSlow7 + fRec0[1];
+				fRec0[0] = ((bool (iTemp1)) ? fTemp2 : fTemp0);
+				float32 fRec1 = ((bool (iTemp1)) ? fTemp2 : fSlow7 + fRec0[1] + fSlow8 * fTemp0);
+				float32 fTemp3 = 2.0f * fRec1 + -1.0f;
+				float32 fTemp4 = ((bool (1 - iVec0[1])) ? 0.0f : fSlow13 + fRec2[1]);
+				fRec2[0] = fTemp4 - floor (fTemp4);
+				float32 fTemp5 = pow (2.0f * fRec2[0] + -1.0f, 2.0f);
+				fVec1[0] = fTemp5;
+				float32 fTemp6 = fSlow12 * float32 (iVec0[1]) * (fTemp5 - fVec1[1]);
+				fVec2.at (IOTA0 & 4095) = fTemp6;
+				iRec12[0] = 1103515245 * iRec12[1] + 12345;
+				float32 fTemp7 = float32 (iRec12[0]);
+				fVec3[0] = fTemp7;
+				fRec11[0] = 0.995f * fRec11[1] + 4.656613e-10f * (fTemp7 - fVec3[1]);
+				fRec10[0] = -(fConst35 * (fConst36 * fRec10[1] - (fSlow48 * fRec11[0] + fSlow49 * fRec11[1])));
+				fVec4[0] = fSlow51 * fRec10[0];
+				fRec9[0] = -(fConst33 * (fConst34 * fRec9[1] - (fSlow46 * fRec10[0] + fSlow50 * fVec4[1])));
+				fVec5[0] = fSlow53 * fRec9[0];
+				fRec8[0] = -(fConst29 * (fConst30 * fRec8[1] - (fSlow43 * fRec9[0] + fSlow52 * fVec5[1])));
+				fVec6[0] = fSlow55 * fRec8[0];
+				fRec7[0] = -(fConst25 * (fConst26 * fRec7[1] - (fSlow40 * fRec8[0] + fSlow54 * fVec6[1])));
+				fVec7[0] = fSlow57 * fRec7[0];
+				fRec6[0] = -(fConst21 * (fConst22 * fRec6[1] - (fSlow37 * fRec7[0] + fSlow56 * fVec7[1])));
+				fVec8[0] = fSlow59 * fRec6[0];
+				fRec5[0] = -(fConst17 * (fConst18 * fRec5[1] - (fSlow34 * fRec6[0] + fSlow58 * fVec8[1])));
+				fVec9[0] = fSlow61 * fRec5[0];
+				fRec4[0] = -(fConst13 * (fConst14 * fRec4[1] - (fSlow31 * fRec5[0] + fSlow60 * fVec9[1])));
+				fVec10[0] = fSlow63 * fRec4[0];
+				fRec3[0] = -(fConst8 * (fConst9 * fRec3[1] - (fSlow28 * fRec4[0] + fSlow62 * fVec10[1])));
+				fVec11[0] = fSlow69;
+				fRec13[0] = fSlow69 + fRec13[1] * float32 (int32 (fVec11[1] >= fSlow69));
+				iRec14[0] = iSlow73 * (iRec14[1] + 1);
+				float32 fTemp8 = fSlow0 * ((bool (iSlow2)) ? ((bool (iSlow20)) ? fSlow22 * min (1.0f, max (-1.0f, fSlow25 * fRec3[0] * fSlow66)) : fSlow21 * fTemp3) : ((bool (iSlow3)) ? fSlow9 * (fTemp6 - (fSlow16 * fVec2.at ((IOTA0 - iSlow17) & 4095) + fSlow18 * fVec2.at ((IOTA0 - iSlow19) & 4095))) : fSlow4 * fTemp3)) * max (0.0f, min (fSlow68 * fRec13[0], max (fSlow71 * (fSlow67 - fRec13[0]) + 1.0f, fSlow70)) * (1.0f - fSlow72 * float32 (iRec14[0])));
+				output0 <- fTemp8;
+				output1 <- fTemp8;
+				iVec0[1] = iVec0[0];
+				fRec0[1] = fRec0[0];
+				fRec2[1] = fRec2[0];
+				fVec1[1] = fVec1[0];
+				IOTA0 = IOTA0 + 1;
+				iRec12[1] = iRec12[0];
+				fVec3[1] = fVec3[0];
+				fRec11[1] = fRec11[0];
+				fRec10[1] = fRec10[0];
+				fVec4[1] = fVec4[0];
+				fRec9[1] = fRec9[0];
+				fVec5[1] = fVec5[0];
+				fRec8[1] = fRec8[0];
+				fVec6[1] = fVec6[0];
+				fRec7[1] = fRec7[0];
+				fVec7[1] = fVec7[0];
+				fRec6[1] = fRec6[0];
+				fVec8[1] = fVec8[0];
+				fRec5[1] = fRec5[0];
+				fVec9[1] = fVec9[0];
+				fRec4[1] = fRec4[0];
+				fVec10[1] = fVec10[0];
+				fRec3[1] = fRec3[0];
+				fVec11[1] = fVec11[0];
+				fRec13[1] = fRec13[0];
+				iRec14[1] = iRec14[0];
+				
+				// Moves all streams forward by one 'tick'
+				advance();
+			}
+		}
+	}
+}
+
+/*
+    Connect the wrapper with the real processor. 
+    This indirection is done since the "expose control event" model is not yet in place.
+    So we have some 'ad-hoc' code for now that may change in the future*/

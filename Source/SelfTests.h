@@ -2144,6 +2144,204 @@ inline std::optional<juce::PluginDescription> scanFirstPlugin (TrackerEngine& en
     return std::nullopt;
 }
 
+/** Live notes (typed / MIDI IN) on a Cmajor instrument, with real playback and the plugin window: they must
+    sound stopped and playing, without LIVE REC, whether or not the plugin window is (or was) open.
+    The levels are read at the track's scope tap; the master is turned down. */
+inline bool runLivePluginTest (TrackerEngine& engine, const juce::File& txt)
+{
+    engine.resetToDefaults();
+    engine.setMasterGainDb (TrackerEngine::minGainDb);
+
+    juce::String log;
+    bool ok = true;
+    int skipped = 0;
+
+    auto check = [&] (bool condition, const juce::String& what)
+    {
+        log << (condition ? "  ok      " : "  FAILED  ") << what << "\n";
+        ok = ok && condition;
+    };
+
+    auto pump = [] (int ms) { juce::MessageManager::getInstance()->runDispatchLoopUntil (ms); };
+
+    MainComponent mc (engine);
+    auto& editor = mc.getPatternEditor();
+    juce::Process::makeForegroundProcess();
+    mc.addToDesktop (juce::ComponentPeer::windowHasTitleBar);
+    mc.setVisible (true);
+    mc.toFront (true);
+    pump (500);
+    editor.grabKeyboardFocus();
+    editor.setEditMode (false);   // (on by default: the notes would be written, and play along)
+
+    const auto patch = cmajor::getBundledPatchesFolder().getChildFile ("TX81Z/TX81Z.cmajorpatch");
+    const auto desc = scanFirstPlugin (engine, patch, true);
+    check (desc.has_value(), "TX81Z patch found");
+    pump (500);
+
+    auto contextActive = [&] { return engine.getEdit().getTransport().isPlayContextActive(); };
+
+    auto focusInfo = [&]
+    {
+        auto* f = juce::Component::getCurrentlyFocusedComponent();
+        return juce::String (" [main window active: ") + (mc.getPeer()->isFocused() ? "yes" : "no")
+                 + ", pattern focus: " + (editor.hasKeyboardFocus (true) ? "yes" : "no")
+                 + ", focus: " + (f == nullptr ? "none" : typeid (*f).name())
+                 + ", app in front: " + (juce::Process::isForegroundProcess() ? "yes" : "no")
+                 + ", context: " + (contextActive() ? "yes" : "no") + "]";
+    };
+
+    // Plays a note the way MIDI IN does; the level is the loudest scope sample while it is held
+    auto playNote = [&] (int track, int note)
+    {
+        pump (900);   // the previous note's release
+        editor.setCursorTrack (track);
+        editor.midiNoteOn (note, 110);
+        float peak = 0;
+
+        for (int i = 0; i < 8; ++i)
+        {
+            pump (50);
+            std::array<float, 1024> samples {};
+            engine.getScopeTap (track)->getLatest (samples.data(), static_cast<int> (samples.size()));
+
+            for (auto s : samples)
+                peak = std::max (peak, std::abs (s));
+        }
+
+        editor.midiNoteOff (note);
+        return peak;
+    };
+
+    // Types A (= C) into whichever window has the keyboard
+    auto expectTyped = [&] (int track, const juce::String& when)
+    {
+        pump (900);
+
+        // No window has the keyboard while another app is in front: nothing to test then
+        if (! juce::Process::isForegroundProcess())
+        {
+            log << "  SKIPPED typed key, track " << (track + 1) << ", " << when << " (app not in front)\n";
+            ++skipped;
+            return;
+        }
+
+        const auto info = focusInfo();
+        auto* focused = juce::Component::getCurrentlyFocusedComponent();
+        auto* peer = focused != nullptr ? focused->getPeer() : nullptr;
+        float peak = 0;
+
+        if (peer != nullptr)
+            peer->handleKeyPress (juce::KeyPress ('a', {}, 'a'));
+
+        for (int i = 0; i < 8; ++i)
+        {
+            pump (50);
+            std::array<float, 1024> samples {};
+            engine.getScopeTap (track)->getLatest (samples.data(), static_cast<int> (samples.size()));
+
+            for (auto s : samples)
+                peak = std::max (peak, std::abs (s));
+        }
+
+        if (peer != nullptr && juce::ComponentPeer::isValidPeer (peer))
+            peer->handleKeyUpOrDown (false);
+
+        check (peak > 0.005f, "typed key, track " + juce::String (track + 1) + ", " + when + ": " + juce::String (peak, 3) + info);
+    };
+
+    auto clickButton = [&] (const juce::String& text)
+    {
+        for (auto* child : mc.getChildren())
+            if (auto* button = dynamic_cast<juce::Button*> (child); button != nullptr && button->getButtonText() == text)
+            {
+                button->triggerClick();
+                pump (100);
+                return;
+            }
+
+        check (false, "button " + text + " found");
+    };
+
+    auto expectSound = [&] (int track, const juce::String& when)
+    {
+        juce::String levels;
+        bool all = true;
+
+        for (int note : { 60, 64, 60 })
+        {
+            const auto peak = playNote (track, note);
+            levels << " " << juce::String (peak, 3);
+            all = all && peak > 0.005f;
+        }
+
+        check (all, "track " + juce::String (track + 1) + ", " + when + ":" + levels + focusInfo());
+    };
+
+    expectTyped (0, "sampler track, before loading");
+
+    if (desc.has_value())
+    {
+        for (int track : { 0, 2 })
+        {
+            editor.setCursorTrack (track);
+
+            // Like picking it in the menu: load, open the window, then the menu hands the focus back
+            check (engine.loadInstrument (track, *desc).isEmpty(), "loaded on track " + juce::String (track + 1));
+            engine.showInstrumentEditor (track);
+            editor.grabKeyboardFocus();
+            check (cmajor::waitUntilPlayable (*engine.getInstrument (track)), "patch built" + focusInfo());
+            pump (3000);
+            log << "  info    settled" << focusInfo() << "\n";
+
+            expectTyped (track, "stopped, window just opened");
+            engine.play (0);
+            expectTyped (track, "playing, window just opened");
+            clickButton ("PLAY");
+            check (editor.hasKeyboardFocus (true), "PLAY gives the keyboard back to the pattern" + focusInfo());
+            expectTyped (track, "PLAY clicked");
+            engine.showInstrumentEditor (track);
+            expectTyped (track, "playing, plugin window brought to the front");
+            clickButton ("STOP");
+            check (editor.hasKeyboardFocus (true), "STOP gives the keyboard back to the pattern" + focusInfo());
+            expectSound (track, "stopped");
+            engine.play (0);
+            expectSound (track, "playing");
+            editor.setLiveArmed (true);
+            expectSound (track, "playing, LIVE REC");
+            editor.setLiveArmed (false);
+            engine.getPattern().clear();
+            engine.getInstrument (track)->windowState->closeWindowExplicitly();
+            expectSound (track, "playing, window closed");
+            engine.showInstrumentEditor (track);
+            expectSound (track, "playing, window opened again");
+            engine.stop();
+            expectSound (track, "stopped again");
+            engine.getInstrument (track)->windowState->closeWindowExplicitly();
+        }
+
+        // Play pressed while the patch is still compiling
+        check (engine.loadInstrument (4, *desc).isEmpty(), "loaded on track 5");
+        engine.showInstrumentEditor (4);
+        engine.play (0);
+        check (cmajor::waitUntilPlayable (*engine.getInstrument (4)), "patch built while playing" + focusInfo());
+        pump (2000);
+        check (engine.isPlaying(), "still playing after the build");
+        expectSound (4, "played during the build");
+        engine.stop();
+    }
+
+    mc.removeFromDesktop();
+
+    if (skipped > 0)
+        log << "  " << skipped << " typed key checks skipped: run it with the app left in front\n";
+
+    log << (ok ? "LIVE PLUGIN TEST PASSED\n" : "LIVE PLUGIN TEST FAILED\n");
+    txt.replaceWithText (log);
+    std::cout << log << std::endl;
+    return ok;
+}
+
 /** Mono policy: every track is stereo. A mono-output instrument (default: the bundled TX81Z
     Cmajor patch, which has a single audio output) must come out centred - L == R, neither
     silent - not left-only; and the mixer pan must still place it (hard left -> right silent). */

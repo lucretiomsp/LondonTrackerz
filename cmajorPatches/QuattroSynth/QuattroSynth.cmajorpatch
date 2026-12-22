@@ -1,0 +1,10 @@
+
+{"CmajorVersion":	1,
+"ID":	"pharo.QuattroSynth",
+"version":	"1.0",
+"name":	"QuattroSynth",
+"description":	"A QuattroSynth generated in Pharo using Phausto",
+"manufacturer":	"Soft Computing",
+"isInstrument":	true,
+"source":	["QuattroSynthpolyWrapper.cmajor", "QuattroSynth.cmajor" ]
+}

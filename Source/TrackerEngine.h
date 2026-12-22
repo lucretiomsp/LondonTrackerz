@@ -323,6 +323,11 @@ public:
     /** Message thread: also given every MIDI IN controller, for the plugin window doing MIDI learn. */
     std::function<void (int cc)> onLearnCC;
 
+    /** Message thread: a key typed in a plugin window that the plugin doesn't use (track -1 = a master
+        effect; returns true if handled), and keys coming up there (force = the window lost the keyboard). */
+    std::function<bool (int track, const juce::KeyPress&)> onPluginWindowKey;
+    std::function<void (bool force)> onPluginWindowKeyRelease;
+
     /** Called (on the message thread) when a loaded plugin reports an error after loading:
         a Cmajor patch that fails to compile, at first or after its files are edited. */
     std::function<void (const juce::String&)> onPluginError;

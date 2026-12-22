@@ -17,7 +17,7 @@ public:
                 || cl.contains ("--cctest") || cl.contains ("--mutesolotest") || cl.contains ("--rangetest")
                 || cl.contains ("--scopetest") || cl.contains ("--projectload") || cl.contains ("--undotest") || cl.contains ("--transposetest") || cl.contains ("--fadetest") || cl.contains ("--randomtest")
                 || cl.contains ("--duplicatetest") || cl.contains ("--swingtest") || cl.contains ("--patternmutetest") || cl.contains ("--sliceundotest") || cl.contains ("--cmajorviewtest") || cl.contains ("--scaletest")
-                || cl.contains ("--filltest") || cl.contains ("--menuhovertest") || cl.contains ("--mixertest") || cl.contains ("--monotest")
+                || cl.contains ("--filltest") || cl.contains ("--menuhovertest") || cl.contains ("--mixertest") || cl.contains ("--monotest") || cl.contains ("--liveplugintest")
                 || cl.contains ("--melodictest") || cl.contains ("--chordtest") || cl.contains ("--playheadtest") || cl.contains ("--tunetest")
                 || cl.contains ("--detecttest") || cl.contains ("--midiexporttest") || cl.contains ("--autoscantest");
     }
@@ -287,6 +287,22 @@ private:
             const bool ok = lt::selftest::runMonoTest (*trackerEngine, argFile (i), instr);
             setApplicationReturnValue (ok ? 0 : 1);
             quit();
+            return true;
+        }
+
+        if (auto i = args.indexOf ("--liveplugintest"); i >= 0)
+        {
+            // Once launched: macOS only gives the app the keyboard after initialise() has returned
+            juce::Timer::callAfterDelay (1000, [this, file = argFile (i)]
+            {
+                // (not inside the timer callback: the test runs the message loop, which would fire it again)
+                juce::MessageManager::callAsync ([this, file]
+                {
+                    const bool ok = lt::selftest::runLivePluginTest (*trackerEngine, file);
+                    setApplicationReturnValue (ok ? 0 : 1);
+                    quit();
+                });
+            });
             return true;
         }
 
