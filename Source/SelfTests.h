@@ -2493,7 +2493,6 @@ inline bool runFxTest (TrackerEngine& engine, const juce::File& instrumentFile, 
     // --- order: FX loaded into slots 3 then 1, then the instrument replaced, must read Instr < FX1 < FX3
     bool orderOk = true;
 
-    // (no braced list of plugins as an argument here: it crashes MSVC 14.44, C1001)
     auto check = [&] (const char* what)
     {
         auto* list = engine.getEffect (0, 0)->getOwnerList();
@@ -2506,12 +2505,19 @@ inline bool runFxTest (TrackerEngine& engine, const juce::File& instrumentFile, 
         orderOk = orderOk && ok;
     };
 
-    for (const auto& error : { engine.loadInstrument (0, *instrument), engine.loadEffect (0, 2, *fx), engine.loadEffect (0, 0, *fx) })
+    // (no range-for over a braced list of juce::String temporaries here: it crashes MSVC 14.44, C1001)
+    const auto loadedOk = [] (const juce::String& error)
+    {
         if (error.isNotEmpty())
-        {
             std::cout << "fxtest FAILED: " << error << std::endl;
-            return false;
-        }
+
+        return error.isEmpty();
+    };
+
+    if (! loadedOk (engine.loadInstrument (0, *instrument))
+         || ! loadedOk (engine.loadEffect (0, 2, *fx))
+         || ! loadedOk (engine.loadEffect (0, 0, *fx)))
+        return false;
 
     check ("after loading FX 3 then FX 1");
     engine.loadInstrument (0, *instrument);
@@ -2520,12 +2526,8 @@ inline bool runFxTest (TrackerEngine& engine, const juce::File& instrumentFile, 
     orderOk = orderOk && engine.getNumEffects (0) == 1;
 
     for (int t = 1; t < 3; ++t)
-        for (const auto& error : { engine.loadInstrument (t, *instrument), engine.loadEffect (t, 0, *fx) })
-            if (error.isNotEmpty())
-            {
-                std::cout << "fxtest FAILED: " << error << std::endl;
-                return false;
-            }
+        if (! loadedOk (engine.loadInstrument (t, *instrument)) || ! loadedOk (engine.loadEffect (t, 0, *fx)))
+            return false;
 
     // --- sound: dry (FX bypassed) vs wet
     const auto dryWav = outWav.getSiblingFile (outWav.getFileNameWithoutExtension() + "_dry.wav");

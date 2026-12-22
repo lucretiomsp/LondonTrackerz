@@ -17,8 +17,8 @@
 //    - booleans: an ON/OFF button with an LED
 //    - lists ("a|b|c" text annotation): arrows to step, click the value for a menu
 //    - envelopes: four numbers of one group named Attack, Decay, Sustain and Release (optionally
-//                all with the same prefix, "Filter Attack"...) also get an envelope graph with
-//                draggable points (shift = fine, alt/cmd-click = reset)
+//                all with the same prefix, "Filter Attack"...) get one envelope graph instead of
+//                bars, with draggable points (shift = fine, alt/cmd-click = reset)
 //  The display at the bottom shows the control under the mouse, like the tracker's info boxes.
 //
 
@@ -294,7 +294,7 @@ class SoftComputingTrackerGenericView extends HTMLElement
 
             const envelope = envelopes.find (e => [e.attack, e.decay, e.sustain, e.release].includes (param));
 
-            // An envelope's panel holds the rows of all four parameters, and goes above the group's others
+            // An envelope's graph replaces the rows of its four parameters, and goes above the group's others
             if (! envelope)
                 grid.appendChild (this.createRow (param));
             else if (! this.controls.has (param.id))
@@ -542,7 +542,7 @@ class SoftComputingTrackerGenericView extends HTMLElement
         input.addEventListener ("pointerdown", (e) => e.stopPropagation());
     }
 
-    /** An ADSR graph with draggable points, above the bars of its four parameters. */
+    /** An ADSR graph with draggable points: the only control of its four parameters. */
     createEnvelope (envelope)
     {
         const { attack, decay, sustain, release } = envelope;
@@ -557,8 +557,7 @@ class SoftComputingTrackerGenericView extends HTMLElement
                 <path class="envelope-area"></path>
                 <path class="envelope-line"></path>
               </svg>
-            </div></div>
-            <div class="grid"></div>`;
+            </div></div>`;
 
         panel.querySelector (".envelope-title").textContent = envelope.title.toUpperCase();
         const plot = panel.querySelector (".envelope-plot");
@@ -672,17 +671,9 @@ class SoftComputingTrackerGenericView extends HTMLElement
             place (releaseHandle, endX, 100);
         };
 
-        const grid = panel.querySelector (".grid");
-
+        // The graph follows every change, whether from the points or the host
         for (const param of [attack, decay, sustain, release])
-        {
-            grid.appendChild (this.createRow (param));
-
-            // The graph follows every change, whether from the bars, the points or the host
-            const control = this.controls.get (param.id);
-            const updateBar = control.update;
-            control.update = (value) => { updateBar (value); redraw(); };
-        }
+            this.controls.set (param.id, { element: panel, update: redraw });
 
         redraw();
         return panel;
@@ -1043,7 +1034,7 @@ class SoftComputingTrackerGenericView extends HTMLElement
                 -webkit-user-select: text;
             }
 
-            /* Envelope: the graph above its four bars */
+            /* Envelope: a graph instead of four bars */
             .envelope {
                 margin-bottom: 4px;
                 padding: 4px;
@@ -1056,8 +1047,7 @@ class SoftComputingTrackerGenericView extends HTMLElement
             }
 
             .envelope-graph {
-                height: 120px;
-                margin-bottom: 4px;
+                height: 150px;
                 padding: 9px 10px;      /* room for the points at the edges */
             }
 

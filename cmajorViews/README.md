@@ -348,7 +348,7 @@ Order of parameters in the view = order of declaration in the patch.
 
 **Envelope graph:** four numeric parameters of the same `group` (or all without one) named `Attack`,
 `Decay`, `Sustain` and `Release`, optionally all with the same prefix (`Filter Attack`, …), are
-shown together under an ADSR graph with draggable points, whatever their declaration order. See
+shown as one ADSR graph with draggable points instead of four bars, whatever their declaration order. See
 `findEnvelopes()` and `createEnvelope()`.
 
 You can also invent your own annotations (e.g. `style: "knob"`, `colour: "#f80"`) and read them in
