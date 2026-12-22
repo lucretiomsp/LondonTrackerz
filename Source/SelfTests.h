@@ -224,6 +224,50 @@ inline bool runUndoTest (TrackerEngine& engine, const juce::File& txt)
     press ('Z', cmd);
     check (other.isEmpty() && engine.getCurrentPattern() == 5, "undo empties A06 again and shows it");
 
+    // Note column: 0-9 on a note change only its octave, BKSP clears the FX too, DEL keeps them
+    {
+        engine.selectPattern (0);   // the pattern the editor still shows (it follows the engine from its timer)
+        auto& q = engine.getPattern();
+        const int track = editor.getCursorTrack();
+        press (juce::KeyPress::homeKey);
+
+        auto step = makeStep (61, 0x50);
+        step.fx[0] = { Fx::controlChange, 0x14, 0x22 };
+        step.fx[1] = { Fx::noteDelay, 0, 3 };
+        q.setStep (track, 0, step);
+
+        auto expectNote = [&] (juce::juce_wchar ch, int note)
+        {
+            press (static_cast<int> (ch), {}, ch);
+            const auto s = q.getStep (track, 0);
+            check (s.note == note && s.velocity == 0x50 && s.fx[0].value == 0x22 && s.fx[1].value == 3 && editor.getCursorRow() == 0,
+                   "key " + juce::String::charToString (ch) + " on a note -> " + NoteNames::toString (s));
+        };
+
+        expectNote ('5', 85);
+        expectNote ('1', 37);
+        expectNote ('0', 25);
+        expectNote ('8', 121);
+        expectNote ('9', 121);   // no such MIDI note: unchanged
+        press ('Z', cmd);
+        check (q.getStep (track, 0).note == 25, "undo the octave change");
+
+        press (juce::KeyPress::deleteKey);
+        check (q.getStep (track, 0).isEmpty() && ! q.getStep (track, 0).fx[0].isEmpty() && ! q.getStep (track, 0).fx[1].isEmpty(), "DEL keeps the FX");
+        press ('Z', cmd);
+        press (juce::KeyPress::homeKey);
+        press (juce::KeyPress::backspaceKey);
+        check (q.getStep (track, 0).pack() == Step().pack() && editor.getCursorRow() == 1, "BKSP clears note, FX1 and FX2, cursor down");
+        press ('Z', cmd);
+        check (q.getStep (track, 0).note == 25 && q.getStep (track, 0).fx[1].value == 3, "undo brings note and FX back");
+
+        q.setStep (track, 1, {});
+        press (juce::KeyPress::homeKey);
+        press (juce::KeyPress::downKey);
+        press ('1', {}, '1');
+        check (q.getStep (track, 1).isNoteOff(), "1 on an empty row is still a note off");
+    }
+
     // A new project forgets the history
     editor.clearUndoHistory();
     check (! editor.canUndo() && ! editor.canRedo(), "clearUndoHistory");

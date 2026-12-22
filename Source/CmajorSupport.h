@@ -53,6 +53,9 @@ namespace lt::cmajor
         as served for the patch whose manifest is given (or none). {} if nothing. For tests. */
     juce::String readWebResource (const juce::String& path, const juce::File& patchManifest = {});
 
+    /** True if a patch GUI asking for `path` gets exactly the bytes of `expected` (works for images). For tests. */
+    bool hasWebResource (const juce::String& path, const juce::File& expected);
+
     /** The .cmajorpatch manifest a patch description refers to, or {} if it isn't one. */
     juce::File getPatchFile (const juce::PluginDescription&);
 

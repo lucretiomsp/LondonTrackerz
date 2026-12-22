@@ -61,6 +61,15 @@ namespace
                 return f.loadFileAsString().toStdString();
         }
 
+        // The logo that view shows for Soft Computing's own patches (binary: not via juce::String)
+        if (path == "cmaj_api/assets/softcomputing-logo.png")
+        {
+            juce::MemoryBlock data;
+
+            if (getViewsFolder().getChildFile ("softcomputing-logo.png").loadFileAsData (data))
+                return std::string (static_cast<const char*> (data.getData()), data.getSize());
+        }
+
         return {};
     }
 }
@@ -106,6 +115,14 @@ juce::String readWebResource (const juce::String& path, const juce::File& patchM
     return {};
 }
 
+bool hasWebResource (const juce::String& path, const juce::File& expected)
+{
+    juce::MemoryBlock data;
+    const auto content = ::cmaj::readJavascriptResource (path.toStdString(), nullptr);
+
+    return content && expected.loadFileAsData (data) && data.matches (content->data(), content->size());
+}
+
 bool isPlayable (te::Plugin& p)
 {
     if (auto ext = dynamic_cast<te::ExternalPlugin*> (&p))
@@ -123,6 +140,7 @@ bool isAvailable()              { return false; }
 juce::String getVersion()       { return {}; }
 bool isPlayable (te::Plugin&)   { return true; }
 juce::String readWebResource (const juce::String&, const juce::File&)   { return {}; }
+bool hasWebResource (const juce::String&, const juce::File&)            { return false; }
 
 #endif
 

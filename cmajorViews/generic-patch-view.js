@@ -8,13 +8,17 @@
 //  its own cmaj_api/cmaj-generic-patch-view.js, or by declaring a "view" in its manifest.
 //
 //  Styled like the rest of the app (ProTracker 2.x): grey bevelled panels, black sunken value
-//  displays, bold monospaced capitals. The Cmajor wordmark stays in the title strip.
+//  displays, bold monospaced capitals. The title strip shows the Soft Computing logo for patches
+//  whose manifest "manufacturer" is Soft Computing, and the Cmajor wordmark for all others.
 //
 //  Controls, per parameter endpoint:
 //    - numbers:  a bar - drag (shift = fine), mouse wheel, the arrows (hold to repeat, shift =
 //                coarse), double-click to type a value, alt/cmd-click to reset to the default
 //    - booleans: an ON/OFF button with an LED
 //    - lists ("a|b|c" text annotation): arrows to step, click the value for a menu
+//    - envelopes: four numbers of one group named Attack, Decay, Sustain and Release (optionally
+//                all with the same prefix, "Filter Attack"...) also get an envelope graph with
+//                draggable points (shift = fine, alt/cmd-click = reset)
 //  The display at the bottom shows the control under the mouse, like the tracker's info boxes.
 //
 
@@ -61,6 +65,12 @@ function decimalsFor (range, step)
 }
 
 function clamp (v, lo, hi)      { return Math.min (hi, Math.max (lo, v)); }
+
+/** True for Soft Computing's own patches (manifest "manufacturer", ignoring case and spaces). */
+function isSoftComputingPatch (manifest)
+{
+    return String (manifest.manufacturer ?? "").toLowerCase().replace (/\s+/g, "") === "softcomputing";
+}
 
 //==============================================================================
 /** One parameter: knows its range and how to show its value. */
@@ -114,6 +124,30 @@ class Parameter
 }
 
 //==============================================================================
+/** Finds the complete ADSR sets: a list of { title, attack, decay, sustain, release } (Parameters). */
+function findEnvelopes (params)
+{
+    const sets = new Map();
+
+    for (const param of params)
+    {
+        const match = /^(.*?)[\s_-]*(attack|decay|sustain|release)$/i.exec (param.name.trim());
+
+        if (! match || param.isBoolean || param.options || param.min < 0 || param.max <= param.min)
+            continue;
+
+        const key = param.group + "|" + match[1].toLowerCase();
+
+        if (! sets.has (key))
+            sets.set (key, { title: (match[1] + " envelope").trim() });
+
+        sets.get (key)[match[2].toLowerCase()] ??= param;
+    }
+
+    return [...sets.values()].filter (e => e.attack && e.decay && e.sustain && e.release);
+}
+
+//==============================================================================
 class SoftComputingTrackerGenericView extends HTMLElement
 {
     constructor (patchConnection)
@@ -131,6 +165,7 @@ class SoftComputingTrackerGenericView extends HTMLElement
 
         this.attachShadow ({ mode: "open" });
         this.shadowRoot.innerHTML = this.getHTML();
+        this.headerElement = this.shadowRoot.getElementById ("header");
         this.titleElement = this.shadowRoot.getElementById ("title");
         this.tagElement = this.shadowRoot.getElementById ("tag");
         this.paramsElement = this.shadowRoot.getElementById ("params");
@@ -216,6 +251,7 @@ class SoftComputingTrackerGenericView extends HTMLElement
 
         const manifest = this.status?.manifest ?? this.patchConnection.manifest ?? {};
         this.titleElement.textContent = String (manifest.name ?? "Cmajor patch").toUpperCase();
+        this.headerElement.classList.toggle ("soft-computing", isSoftComputingPatch (manifest));
         this.tagElement.textContent = manifest.isInstrument ? "INSTR" : (manifest.category === "effect" ? "FX" : "PATCH");
         this.showIdle();
 
@@ -233,12 +269,12 @@ class SoftComputingTrackerGenericView extends HTMLElement
             return;
         }
 
+        const params = inputs.map (endpoint => new Parameter (endpoint));
+        const envelopes = findEnvelopes (params);
         let currentGroup = null, grid = null;
 
-        for (const endpoint of inputs)
+        for (const param of params)
         {
-            const param = new Parameter (endpoint);
-
             if (grid === null || param.group !== currentGroup)
             {
                 currentGroup = param.group;
@@ -256,8 +292,13 @@ class SoftComputingTrackerGenericView extends HTMLElement
                 this.paramsElement.appendChild (grid);
             }
 
-            const row = this.createRow (param);
-            grid.appendChild (row);
+            const envelope = envelopes.find (e => [e.attack, e.decay, e.sustain, e.release].includes (param));
+
+            // An envelope's panel holds the rows of all four parameters, and goes above the group's others
+            if (! envelope)
+                grid.appendChild (this.createRow (param));
+            else if (! this.controls.has (param.id))
+                this.paramsElement.insertBefore (this.createEnvelope (envelope), grid);
 
             const listener = (value) =>
             {
@@ -501,6 +542,152 @@ class SoftComputingTrackerGenericView extends HTMLElement
         input.addEventListener ("pointerdown", (e) => e.stopPropagation());
     }
 
+    /** An ADSR graph with draggable points, above the bars of its four parameters. */
+    createEnvelope (envelope)
+    {
+        const { attack, decay, sustain, release } = envelope;
+
+        const panel = document.createElement ("div");
+        panel.className = "envelope raised";
+        panel.innerHTML = `
+            <div class="envelope-title"></div>
+            <div class="envelope-graph sunken"><div class="envelope-plot">
+              <svg viewBox="0 0 100 100" preserveAspectRatio="none">
+                <path class="envelope-guides"></path>
+                <path class="envelope-area"></path>
+                <path class="envelope-line"></path>
+              </svg>
+            </div></div>
+            <div class="grid"></div>`;
+
+        panel.querySelector (".envelope-title").textContent = envelope.title.toUpperCase();
+        const plot = panel.querySelector (".envelope-plot");
+        const guides = panel.querySelector (".envelope-guides");
+        const area = panel.querySelector (".envelope-area");
+        const line = panel.querySelector (".envelope-line");
+
+        // Attack, decay and release share one time scale, so equal times are equally wide. It's a
+        // square-root scale: short times stay visible. The sustain has no length: its width is fixed.
+        const longest = Math.max (attack.max, decay.max, release.max);
+        const segmentWidth = 28, sustainWidth = 16;     // percent of the plot
+        const timeToWidth = (t) => Math.sqrt (Math.max (0, t) / longest) * segmentWidth;
+        const widthToTime = (w) => Math.pow (clamp (w / segmentWidth, 0, 1), 2) * longest;
+
+        const createHandle = (timeParam, levelParam) =>
+        {
+            const handle = document.createElement ("div");
+            handle.className = "envelope-handle" + (levelParam ? " both" : "");
+            plot.appendChild (handle);
+
+            const handleParams = levelParam ? [timeParam, levelParam] : [timeParam];
+            let dragStart = null;
+
+            const show = () =>
+            {
+                this.displayName.textContent = handleParams.map (p => p.name.toUpperCase()).join (" / ");
+                this.displayValue.textContent = handleParams.map (p => p.format (p.value)).join (" / ");
+                this.displayValue.classList.remove ("idle");
+            };
+
+            handle.addEventListener ("pointerenter", show);
+            handle.addEventListener ("pointerleave", () => this.showIdle());
+
+            handle.addEventListener ("pointerdown", (e) =>
+            {
+                if (e.button !== 0)
+                    return;
+
+                e.preventDefault();
+
+                if (e.altKey || e.metaKey)
+                {
+                    for (const p of handleParams)
+                        this.withGesture (p, () => this.setValue (p, p.init));
+
+                    show();
+                    return;
+                }
+
+                handle.setPointerCapture (e.pointerId);
+                handle.classList.add ("dragging");
+                dragStart = { x: e.clientX, y: e.clientY, width: timeToWidth (timeParam.value), level: levelParam?.value };
+
+                for (const p of handleParams)
+                    this.patchConnection.sendParameterGestureStart (p.id);
+            });
+
+            handle.addEventListener ("pointermove", (e) =>
+            {
+                if (! dragStart)
+                    return;
+
+                const scale = e.shiftKey ? 0.1 : 1;
+                const dx = (e.clientX - dragStart.x) / Math.max (1, plot.clientWidth) * 100 * scale;
+                const dy = (e.clientY - dragStart.y) / Math.max (1, plot.clientHeight) * scale;
+                this.setValue (timeParam, widthToTime (dragStart.width + dx));
+
+                if (levelParam)
+                    this.setValue (levelParam, dragStart.level - dy * (levelParam.max - levelParam.min));
+
+                show();
+            });
+
+            const endDrag = () =>
+            {
+                if (! dragStart)
+                    return;
+
+                dragStart = null;
+                handle.classList.remove ("dragging");
+
+                for (const p of handleParams)
+                    this.patchConnection.sendParameterGestureEnd (p.id);
+            };
+
+            handle.addEventListener ("pointerup", endDrag);
+            handle.addEventListener ("pointercancel", endDrag);
+            return handle;
+        };
+
+        const attackHandle = createHandle (attack);
+        const decayHandle = createHandle (decay, sustain);
+        const releaseHandle = createHandle (release);
+
+        const place = (handle, x, y) => { handle.style.left = x + "%"; handle.style.top = y + "%"; };
+
+        const redraw = () =>
+        {
+            const peakX = timeToWidth (attack.value);
+            const sustainX = peakX + timeToWidth (decay.value);
+            const releaseX = sustainX + sustainWidth;
+            const endX = releaseX + timeToWidth (release.value);
+            const sustainY = 100 * (1 - sustain.toNormalised (sustain.value));
+            const shape = `M0 100 L${peakX} 0 L${sustainX} ${sustainY} L${releaseX} ${sustainY} L${endX} 100`;
+
+            line.setAttribute ("d", shape);
+            area.setAttribute ("d", shape + " Z");
+            guides.setAttribute ("d", [peakX, sustainX, releaseX].map (x => `M${x} 0 V100`).join (" "));
+            place (attackHandle, peakX, 0);
+            place (decayHandle, sustainX, sustainY);
+            place (releaseHandle, endX, 100);
+        };
+
+        const grid = panel.querySelector (".grid");
+
+        for (const param of [attack, decay, sustain, release])
+        {
+            grid.appendChild (this.createRow (param));
+
+            // The graph follows every change, whether from the bars, the points or the host
+            const control = this.controls.get (param.id);
+            const updateBar = control.update;
+            control.update = (value) => { updateBar (value); redraw(); };
+        }
+
+        redraw();
+        return panel;
+    }
+
     createToggle (param)
     {
         const element = document.createElement ("div");
@@ -694,7 +881,7 @@ class SoftComputingTrackerGenericView extends HTMLElement
                 background: ${p.panel};
             }
 
-            /* Title strip: Cmajor wordmark, patch name, kind */
+            /* Title strip: logo, patch name, kind */
             .header {
                 flex: none;
                 display: flex;
@@ -711,6 +898,21 @@ class SoftComputingTrackerGenericView extends HTMLElement
                 background-color: ${p.panelText};
                 mask: url(cmaj_api/assets/cmajor-logo.svg) center / contain no-repeat;
                 -webkit-mask: url(cmaj_api/assets/cmajor-logo.svg) center / contain no-repeat;
+            }
+
+            /* Soft Computing's own patches: a taller strip with the logo in a black well */
+            .sc-logo { display: none; }
+
+            .header.soft-computing { height: 50px; }
+            .header.soft-computing .logo { display: none; }
+
+            .header.soft-computing .sc-logo {
+                display: block;
+                flex: none;
+                width: 60px;
+                height: 42px;
+                padding: 1px 2px;
+                object-fit: contain;
             }
 
             .title-box {
@@ -840,6 +1042,61 @@ class SoftComputingTrackerGenericView extends HTMLElement
                 user-select: text;
                 -webkit-user-select: text;
             }
+
+            /* Envelope: the graph above its four bars */
+            .envelope {
+                margin-bottom: 4px;
+                padding: 4px;
+            }
+
+            .envelope-title {
+                padding: 0 2px 3px;
+                font-size: 11px;
+                cursor: default;
+            }
+
+            .envelope-graph {
+                height: 120px;
+                margin-bottom: 4px;
+                padding: 9px 10px;      /* room for the points at the edges */
+            }
+
+            .envelope-plot {
+                position: relative;
+                height: 100%;
+            }
+
+            .envelope-plot svg {
+                position: absolute;
+                width: 100%;
+                height: 100%;
+                overflow: visible;
+            }
+
+            .envelope-plot path { fill: none; vector-effect: non-scaling-stroke; }
+            .envelope-plot .envelope-area { fill: ${p.centreBar}; }
+            .envelope-line { stroke: ${p.accent}; stroke-width: 2px; stroke-linejoin: round; }
+            .envelope-guides { stroke: ${p.bevelDark}; stroke-width: 1px; stroke-dasharray: 2 3; }
+
+            .envelope-handle {
+                position: absolute;
+                width: 17px;            /* easier to grab than the square that's drawn */
+                height: 17px;
+                transform: translate(-50%, -50%);
+                cursor: ew-resize;
+            }
+
+            .envelope-handle.both { cursor: move; }
+
+            .envelope-handle::after {
+                content: "";
+                position: absolute;
+                inset: 4px;
+                background: ${p.valueBg};
+                border: 2px solid ${p.accent};
+            }
+
+            .envelope-handle:hover::after, .envelope-handle.dragging::after { background: ${p.accent}; }
 
             /* List: a sunken box */
             .choice {
@@ -1003,8 +1260,9 @@ class SoftComputingTrackerGenericView extends HTMLElement
             </style>
 
             <div class="main">
-              <div class="header raised">
+              <div class="header raised" id="header">
                 <span class="logo" title="Cmajor"></span>
+                <img class="sc-logo sunken" src="cmaj_api/assets/softcomputing-logo.png" alt="Soft Computing" title="Soft Computing" draggable="false">
                 <div class="title-box sunken"><span id="title"></span><span id="tag"></span></div>
               </div>
               <div id="params"></div>

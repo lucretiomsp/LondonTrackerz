@@ -51,6 +51,7 @@ Rules of thumb for the generator:
   IDs between versions** (saved projects would lose the values).
 - Footer text: "MADE WITH PHARO, FAUST AND CMAJOR" is fixed; `V<version>` comes from the manifest `version`.
   Title strip: manifest `name`; tag INSTR / FX comes from `isInstrument` / `"category": "effect"`.
+  `"manufacturer": "Soft Computing"` shows the Soft Computing logo there; any other shows Cmajor's.
 
 ### Manifest (`<Name>.cmajorpatch`)
 

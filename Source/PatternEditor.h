@@ -350,10 +350,11 @@ private:
     void enterNoteOff();
     void enterHexDigit (const Column&, int digit);
     void enterFxCommand (const Column&, uint8_t command);
-    void clearAtCursor();
+    void clearAtCursor (bool wholeStep = false);     // wholeStep: from the note column, the row's FX go too
     void insertRow();
     void deleteRow();
     void transpose (int semitones);
+    void setNoteOctave (int newOctave);             // the cursor note keeps its name, only the octave changes
     void stopAudition();
 
     static int pianoKeyToSemitone (juce::juce_wchar);

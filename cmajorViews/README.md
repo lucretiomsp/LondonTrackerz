@@ -19,7 +19,7 @@ open http://localhost:8000/preview.html        # Chrome/Safari; reload after eac
 
 `preview.html` creates the view with a fake patch (a handful of parameters with groups, units, a
 list, a boolean, a hidden one). Edit its `inputs` array to try other cases. Value changes are
-logged to the browser console. The Cmajor logo is blank there (served only inside the app). The
+logged to the browser console. The logos are missing there (served only inside the app). The
 preview box can be resized from its bottom-right corner to check the layout at different window
 sizes.
 
@@ -212,6 +212,8 @@ Toggles and lists stay horizontal; give `.toggle` `width: 100%` if they look odd
   it).
 - Header height: `.header { height: 32px }`. Logo size: `.logo { width: 64px; height: 19px }`.
   The logo is an SVG used as a mask, so its colour is `background-color` (currently `panelText`).
+- Patches whose manifest `manufacturer` is "Soft Computing" (case and spaces ignored) show
+  `softcomputing-logo.png` instead, in a taller strip: `.header.soft-computing` / `.sc-logo`.
 
 ### Window size
 
@@ -343,6 +345,11 @@ input value float debug   [[ name: "Debug", hidden ]];
 | `hidden` | Not shown |
 
 Order of parameters in the view = order of declaration in the patch.
+
+**Envelope graph:** four numeric parameters of the same `group` (or all without one) named `Attack`,
+`Decay`, `Sustain` and `Release`, optionally all with the same prefix (`Filter Attack`, …), are
+shown together under an ADSR graph with draggable points, whatever their declaration order. See
+`findEnvelopes()` and `createEnvelope()`.
 
 You can also invent your own annotations (e.g. `style: "knob"`, `colour: "#f80"`) and read them in
 `Parameter`'s constructor (`a.style`, `a.colour`) to drive the view per parameter.

@@ -269,6 +269,8 @@ private:
                    "cmaj_api/cmaj-patch-view.js is still Cmajor's");
             check (cm::readWebResource ("cmaj_api/assets/cmajor-logo.svg").contains ("<svg"),
                    "Cmajor logo still served");
+            check (cm::hasWebResource ("cmaj_api/assets/softcomputing-logo.png", cm::getViewsFolder().getChildFile ("softcomputing-logo.png")),
+                   "Soft Computing logo served byte for byte");
             check (cm::readWebResource ("gui/index.js", patches.getChildFile ("TX81Z/TX81Z.cmajorpatch")).contains ("TX81ZView"),
                    "a patch's own GUI (TX81Z) is untouched");
 

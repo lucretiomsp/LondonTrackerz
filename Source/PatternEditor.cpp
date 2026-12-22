@@ -1140,7 +1140,7 @@ void PatternEditor::enterFxCommand (const Column& c, uint8_t command)
     repaint();
 }
 
-void PatternEditor::clearAtCursor()
+void PatternEditor::clearAtCursor (bool wholeStep)
 {
     if (! isEditMode())
         return;
@@ -1148,7 +1148,11 @@ void PatternEditor::clearAtCursor()
     const auto& c = getColumns()[static_cast<size_t> (cursorColumn)];
     auto s = getCursorStep();
 
-    if (c.fx >= 0)
+    if (wholeStep && c.kind == Column::note)
+    {
+        s = {};
+    }
+    else if (c.fx >= 0)
     {
         s.fx[static_cast<size_t> (c.fx)] = {};
     }
@@ -1201,6 +1205,19 @@ void PatternEditor::transpose (int semitones)
         engine.auditionNoteOn (cursorTrack, s.note, s.velocity);
         engine.auditionNoteOff (cursorTrack, s.note);
     }
+}
+
+void PatternEditor::setNoteOctave (int newOctave)
+{
+    const auto s = getCursorStep();
+
+    if (! s.isNote())
+        return;
+
+    const int note = (newOctave + 2) * 12 + s.note % 12;   // octave 3: C-3 = MIDI 60
+
+    if (note <= 127)   // above G-8 there is no such MIDI note: leave the row alone
+        transpose (note - s.note);
 }
 
 void PatternEditor::stopAudition()
@@ -2001,7 +2018,8 @@ bool PatternEditor::handleKey (const juce::KeyPress& key)
     // (Cmd+I alone loads an instrument - MainComponent)
     if (code == juce::KeyPress::insertKey || (cmd && shift && code == 'I'))          { insertRow(); return true; }
     if (code == juce::KeyPress::backspaceKey && shift)                               { deleteRow(); return true; }
-    if (code == juce::KeyPress::deleteKey || code == juce::KeyPress::backspaceKey)   { clearAtCursor(); return true; }
+    if (code == juce::KeyPress::backspaceKey)                                        { clearAtCursor (true); return true; }
+    if (code == juce::KeyPress::deleteKey)                                           { clearAtCursor(); return true; }
 
     if (cmd || mods.isCtrlDown() || mods.isAltDown())
         return false;
@@ -2012,6 +2030,13 @@ bool PatternEditor::handleKey (const juce::KeyPress& key)
     {
         case Column::note:
         {
+            // On a note, 0-9 set its octave; anywhere else 1 is a note off
+            if (ch >= '0' && ch <= '9' && isEditMode() && getCursorStep().isNote())
+            {
+                setNoteOctave (static_cast<int> (ch - '0'));
+                return true;
+            }
+
             if (ch == '1' || ch == '`' || ch == '\\')    { enterNoteOff(); return true; }
 
             if (handleNoteKey (key))
