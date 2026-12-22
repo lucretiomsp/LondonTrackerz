@@ -361,7 +361,9 @@ private:
         threadedWriter.reset();   // flushes what's left in the FIFO and finalises the WAV header
 
         if (state->samplesDropped.load() > 0)
+        {
             DBG ("REC: " << state->samplesDropped.load() << " samples dropped (disk too slow)");
+        }
 
         if (onTakeFinished != nullptr)
             onTakeFinished (lastTake);

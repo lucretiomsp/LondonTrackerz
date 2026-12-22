@@ -2449,18 +2449,14 @@ inline bool runFxTest (TrackerEngine& engine, const juce::File& instrumentFile, 
     // --- order: FX loaded into slots 3 then 1, then the instrument replaced, must read Instr < FX1 < FX3
     bool orderOk = true;
 
-    auto check = [&] (const char* what, std::initializer_list<te::Plugin*> expected)
+    // (no braced list of plugins as an argument here: it crashes MSVC 14.44, C1001)
+    auto check = [&] (const char* what)
     {
         auto* list = engine.getEffect (0, 0)->getOwnerList();
-        int last = -1;
-        bool ok = true;
-
-        for (auto* p : expected)
-        {
-            const int index = list->indexOf (p);
-            ok = ok && index > last;
-            last = index;
-        }
+        const int instrumentIndex = list->indexOf (engine.getInstrument (0));
+        const int fx1Index = list->indexOf (engine.getEffect (0, 0));
+        const int fx3Index = list->indexOf (engine.getEffect (0, 2));
+        const bool ok = instrumentIndex >= 0 && instrumentIndex < fx1Index && fx1Index < fx3Index;
 
         std::cout << "order " << what << ": " << (ok ? "ok" : "FAILED") << std::endl;
         orderOk = orderOk && ok;
@@ -2473,9 +2469,9 @@ inline bool runFxTest (TrackerEngine& engine, const juce::File& instrumentFile, 
             return false;
         }
 
-    check ("after loading FX 3 then FX 1", { engine.getInstrument (0), engine.getEffect (0, 0), engine.getEffect (0, 2) });
+    check ("after loading FX 3 then FX 1");
     engine.loadInstrument (0, *instrument);
-    check ("after replacing the instrument", { engine.getInstrument (0), engine.getEffect (0, 0), engine.getEffect (0, 2) });
+    check ("after replacing the instrument");
     engine.removeEffect (0, 2);
     orderOk = orderOk && engine.getNumEffects (0) == 1;
 

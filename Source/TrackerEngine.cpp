@@ -1495,16 +1495,26 @@ bool TrackerEngine::renderToFile (const juce::File& file, double seconds)
 
         // Cmajor patches JIT-compile in the background after loading and are silent until built
         if (c.instrument != nullptr && ! cmajor::waitUntilPlayable (*c.instrument))
+        {
             DBG ("Cmajor patch not built in time: " << c.instrument->getName());
+        }
 
         for (auto& fx : c.effects)
+        {
             if (fx != nullptr && ! cmajor::waitUntilPlayable (*fx))
+            {
                 DBG ("Cmajor patch not built in time: " << fx->getName());
+            }
+        }
     }
 
     for (auto& fx : masterEffects)
+    {
         if (fx != nullptr && ! cmajor::waitUntilPlayable (*fx))
+        {
             DBG ("Cmajor patch not built in time: " << fx->getName());
+        }
+    }
 
     // (usePlugins = true also renders the master FX and the master volume)
     return te::Renderer::renderToFile ("Render", file, *edit,
