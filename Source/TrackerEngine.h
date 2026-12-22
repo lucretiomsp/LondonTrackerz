@@ -162,6 +162,29 @@ public:
     /** Loads an audio file into a channel's slicer (one slice = whole sample). Returns an error or {}. */
     juce::String loadSample (int channel, const juce::File&);
 
+    struct DecodedSample
+    {
+        SlicerSamplerPlugin::SampleBuffer buffer;   // nullptr on error, or when stopped
+        double sampleRate = 44100.0;
+        juce::String error;
+    };
+
+    /** Any thread. Reads an audio file (1 or 2 channels, at most 10 minutes); gives up when shouldStop() says so. */
+    static DecodedSample decodeSample (juce::AudioFormatManager&, const juce::File&, const std::function<bool()>& shouldStop = {});
+
+    /** Auditions a sample in a SAMPLER channel without loading it: only the slicer gets it, the
+        channel's own sample, slices... stay as they are (and are what gets saved). Playing: the
+        pattern's notes play it. Stopped, or no notes on the track: it plays once at original pitch.
+        Ends with endSamplePreview() or when a sample is loaded. */
+    void previewSample (int channel, SlicerSamplerPlugin::SampleBuffer, double sampleRate);
+    void endSamplePreview (int channel);   ///< puts the channel's own sample back
+    bool isPreviewingSample (int channel) const                         { return channels[static_cast<size_t> (channel)].previewingSample; }
+
+    /** How many (equal) slices a previewed sample is cut into: as many as the channel has now if its
+        notes pick slices ("C 14 xx" in any pattern), else 1. */
+    int getNumPreviewSlices (int channel) const;
+    static std::vector<int> getEqualSlices (int numSamples, int numSlices);
+
     /** Puts already-decoded audio (1 or 2 channels) into a channel's slicer (one slice = whole sample). */
     void setSample (int channel, SlicerSamplerPlugin::SampleBuffer, double sampleRate, const juce::String& name);
     juce::String getSampleName (int channel) const                      { return channels[static_cast<size_t> (channel)].sampleName; }
@@ -196,7 +219,7 @@ public:
         std::vector<int> positions;
         const auto& c = channels[static_cast<size_t> (channel)];
 
-        if (c.mode == Mode::sampler)
+        if (c.mode == Mode::sampler && ! c.previewingSample)
             c.slicer->getPlayPositions (positions);
 
         return positions;
@@ -398,6 +421,7 @@ private:
         int rangeStart = 0, rangeEnd = 0;   // start / end points (end = length after setSample)
         double sampleBpm = 0.0;             // 0 = unknown
         int previewSlice = -1;      // slice held by auditionFrom() in MIDI OUT mode
+        bool previewingSample = false;   // the slicer holds previewSample()'s sample, not `sample`
     };
 
     te::Engine engine { ProjectInfo::projectName, std::make_unique<PluginUIBehaviour>(),

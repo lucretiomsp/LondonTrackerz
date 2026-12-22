@@ -11,6 +11,7 @@
 #include "ProjectFile.h"
 #include "MidiExport.h"
 #include "AudioMidiSettings.h"
+#include "SamplePreview.h"
 
 namespace lt
 {
@@ -139,6 +140,7 @@ private:
     SliceEditor sliceEditor;
     MixerView mixerView;
     View view = View::pattern;
+    std::unique_ptr<SamplePreview> samplePreview;   // in the LOAD SAMPLE file window: must outlive the chooser
     std::shared_ptr<juce::FileChooser> chooser;
     std::unique_ptr<HelpWindow> helpWindow;
     std::unique_ptr<juce::TooltipWindow> tooltipWindow;
@@ -180,7 +182,7 @@ private:
     juce::String getTooltip() override;
     void changeListenerCallback (juce::ChangeBroadcaster*) override  { syncFromEditor(); }
     void syncFromEditor();
-    void loadSampleFile (int track, const juce::File&);
+    bool loadSampleFile (int track, const juce::File&);   ///< false: failed (the error is shown)
     void browseForSample (int track);
     void showTrackMenu (int track);
     void showAudioSettings();   ///< AUDIO/MIDI dialog: MIDI OUT port, MIDI IN, audio device

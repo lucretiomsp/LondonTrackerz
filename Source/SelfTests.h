@@ -44,6 +44,8 @@
       <app>         --duplicatetest <out.txt>  DUPLICATE: pattern + copy of itself (32 -> 64, capped at 256), undo
       <app>         --swingtest <out.txt>      per-pattern MPC swing: playback timing, undo, clipboard, project, MIDI export
       <app>         --sliceundotest <out.txt>  SLICE screen undo / redo (per track, 10 levels) + project round trip of its settings
+      <app>         --samplepreviewtest <out.txt>  LOAD SAMPLE preview: the highlighted file plays with the track's notes,
+                                            cancelling puts the old sample back; the file window's strip (<out.png>)
       <app>         --melodictest <out.txt> Y chance / I loop condition / J arpeggio / S slide / V vibrato: the MIDI
                                             a stand-alone sequencer produces (offline), bend range per track
       <app>         --chordtest <out.txt>   K / H chords (3..5 notes), voice limits, X / R on chords, MIDI export (offline)
@@ -4112,6 +4114,219 @@ inline bool runTuneTest (TrackerEngine& engine, const juce::File& png)
         engine.setMuted (i, false);
 
     std::cout << "tunetest " << (ok ? "PASSED" : "FAILED") << std::endl;
+    return ok;
+}
+
+//==============================================================================
+/** --samplepreviewtest: the LOAD SAMPLE file window's preview. Renders tell what the track plays:
+    the samples are constant levels, so the level of a note says which sample (and slice) it is. */
+inline bool runSamplePreviewTest (TrackerEngine& engine, const juce::File& txt)
+{
+    engine.resetToDefaults();
+    juce::String log;
+    bool ok = true;
+
+    auto check = [&] (bool condition, const juce::String& what)
+    {
+        log << (condition ? "  ok      " : "  FAILED  ") << what << "\n";
+        ok = ok && condition;
+    };
+
+    auto near = [] (float a, float b) { return std::abs (a - b) < 0.02f * juce::jmax (0.05f, std::abs (b)); };
+
+    // 4 s: levels[0] in the first quarter, levels[1] in the next...
+    constexpr double sr = 48000.0;
+    auto makeSample = [&] (std::array<float, 4> levels)
+    {
+        const int quarter = static_cast<int> (sr);
+        auto b = std::make_shared<juce::AudioBuffer<float>> (1, quarter * 4);
+
+        for (int q = 0; q < 4; ++q)
+            juce::FloatVectorOperations::fill (b->getWritePointer (0, q * quarter), levels[static_cast<size_t> (q)], quarter);
+
+        return b;
+    };
+
+    const auto own = makeSample ({ 0.1f, 0.2f, 0.3f, 0.4f });
+    const auto other = makeSample ({ 0.5f, 0.6f, 0.7f, 0.8f });
+    engine.setSample (0, own, sr, "own");
+
+    for (int i = 1; i < TrackerEngine::numChannels; ++i)
+        engine.setMuted (i, true);
+
+    auto& p = engine.getPattern();
+    const auto wav = txt.withFileExtension ("wav");
+
+    // The level early in the render (row 0's note, or a one-shot preview)
+    auto level = [&]
+    {
+        wav.deleteFile();   // (an existing file isn't rendered over)
+
+        if (! engine.renderToFile (wav, 0.3))
+            return -1.0f;
+
+        const auto b = readWav (wav);
+        return b.getNumSamples() > 4000 ? b.getSample (0, 4000) : -1.0f;
+    };
+
+    p.clear();
+    p.setStep (0, 0, makeStep (60, 0x7f));
+    const float unit = level() / 0.1f;   // the track's gain: level of a sample of 1.0
+    check (unit > 0.1f, "the track's own sample plays");
+
+    // --- stopped: once at its own pitch, without any note
+    p.clear();
+    engine.previewSample (0, other, sr);
+    check (engine.isPreviewingSample (0), "previewing");
+
+    // The live output plays it (only if there is an audio device)
+    if (engine.getEngine().getDeviceManager().deviceManager.getCurrentAudioDevice() != nullptr)
+    {
+        engine.getAndClearLevels (0);   // (starts the metering)
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (300);
+        const float dB = engine.getAndClearLevels (0).first;
+        check (std::abs (dB - juce::Decibels::gainToDecibels (0.5f)) < 0.5f, "stopped: the previewed sample plays once (" + juce::String (dB, 1) + " dB)");
+    }
+    else
+    {
+        log << "  skipped the live one-shot (no audio device)\n";
+    }
+
+    level();   // (without a device, the render takes the one-shot)
+    check (near (level(), 0.0f), "... only once");
+
+    // --- with the notes
+    p.setStep (0, 0, makeStep (60, 0x7f));
+    check (near (level(), 0.5f * unit), "the pattern's note plays the previewed sample");
+    check (engine.getSampleBuffer (0) == own && engine.getSampleName (0) == "own", "the track still has its own sample");
+
+    engine.endSamplePreview (0);
+    check (! engine.isPreviewingSample (0) && near (level(), 0.1f * unit), "ended: the note plays the own sample again");
+
+    engine.previewSample (0, other, sr);
+    engine.endSamplePreview (0);
+    p.clear();
+    check (near (level(), 0.0f), "ended before it sounded: nothing plays");
+
+    // --- slices and start point: back as they were; equal slices if the notes pick them
+    const std::vector<int> ownSlices { 0, 96000, 144000 };
+    engine.setSlices (0, ownSlices);
+    engine.setSampleRange (0, 48000, 192000);
+    p.setStep (0, 0, makeStep (60, 0x7f));
+    check (engine.getNumPreviewSlices (0) == 1, "notes that don't pick slices: the whole sample");
+    p.setStep (0, 0, makeStep (60, 0x7f, { Fx::controlChange, static_cast<uint8_t> (engine.getSliceCC (0)), 2 }));
+    check (engine.getNumPreviewSlices (0) == 3, "notes that pick slices: as many slices as now");
+    check (near (level(), 0.4f * unit), "slice 02 of the own sample");
+    engine.previewSample (0, other, sr);
+    level();   // (the one-shot goes with this one)
+    check (near (level(), 0.7f * unit), "slice 02 of 3 equal ones of the previewed sample");
+    engine.endSamplePreview (0);
+    check (near (level(), 0.4f * unit) && engine.getSlices (0) == ownSlices && engine.getSampleStart (0) == 48000, "ended: own slices and start point");
+
+    // --- loading ends a preview
+    engine.previewSample (0, other, sr);
+    engine.setSample (0, own, sr, "own");
+    p.setStep (0, 0, makeStep (60, 0x7f));
+    check (! engine.isPreviewingSample (0) && near (level(), 0.1f * unit), "loading a sample ends the preview");
+
+    // --- no click when the sample is replaced under a sounding note
+    {
+        constexpr int block = 512;
+        auto plugin = engine.getEdit().getPluginCache().createNewPlugin (SlicerSamplerPlugin::xmlTypeName, {});
+        const juce::ReferenceCountedObjectPtr<SlicerSamplerPlugin> slicer (dynamic_cast<SlicerSamplerPlugin*> (plugin.get()));
+        float biggestStep = 0.0f, before = 0.0f, last = 0.0f;
+
+        if (slicer != nullptr)
+        {
+            slicer->initialise ({ tracktion::TimePosition(), sr, block });
+            slicer->setSample (other, sr);
+            slicer->startPreview (0);
+            juce::AudioBuffer<float> audio (2, block);
+
+            for (int n = 0; n < 8; ++n)
+            {
+                if (n == 4)
+                {
+                    before = last;
+                    slicer->swapSample (own, sr, { 0 }, 0, own->getNumSamples());
+                }
+
+                const te::PluginRenderContext rc (&audio, 0, block, nullptr, 0.0, { tracktion::TimePosition(), tracktion::TimePosition::fromSeconds (block / sr) },
+                                                  true, false, true, false);
+                slicer->applyToBuffer (rc);
+
+                for (int i = 0; i < block; ++i)
+                {
+                    biggestStep = juce::jmax (biggestStep, std::abs (audio.getSample (0, i) - last));
+                    last = audio.getSample (0, i);
+                }
+            }
+        }
+
+        check (near (before, 0.5f) && std::abs (last) < 1.0e-6f && biggestStep < 0.02f,
+               "swapped under a sounding note: fades, no jump (biggest step " + juce::String (biggestStep, 4) + ")");
+    }
+
+    // --- the strip in the file window
+    {
+        MainComponent mc (engine);   // (its look and feel)
+        auto& settings = engine.getEngine().getPropertyStorage().getPropertiesFile();
+        const bool wasOn = settings.getBoolValue ("londonTrackerSamplePreview", true);
+        const auto fileA = txt.getSiblingFile ("samplepreview_a.wav"), fileB = txt.getSiblingFile ("samplepreview_b.wav"),
+                   bad = txt.getSiblingFile ("samplepreview_bad.wav");
+        writeWav (*other, sr, fileA);
+        writeWav (*makeSample ({ 0.9f, 0.9f, 0.9f, 0.9f }), sr, fileB);
+        bad.replaceWithText ("not audio");
+
+        auto strip = std::make_unique<SamplePreview> (engine, 0);
+        auto waitUntilRead = [&]
+        {
+            for (int i = 0; i < 200 && strip->getStatus() == "..."; ++i)
+                juce::MessageManager::getInstance()->runDispatchLoopUntil (20);
+        };
+
+        strip->setOn (true);
+        strip->selectedFileChanged (fileA);
+        strip->selectedFileChanged (fileB);   // straight on to the next one
+        waitUntilRead();
+        level();
+        check (near (level(), 0.9f * unit), "highlighting two files quickly: the last one plays (" + strip->getStatus() + ")");
+        writePng (*strip, txt.withFileExtension ("png"));
+
+        strip->setOn (false);
+        check (! engine.isPreviewingSample (0), "PREVIEW off: the own sample is back");
+        strip->setOn (true);
+        waitUntilRead();
+        check (engine.isPreviewingSample (0), "PREVIEW on: the highlighted file again");
+
+        strip->selectedFileChanged (bad);
+        waitUntilRead();
+        check (! engine.isPreviewingSample (0) && strip->getStatus().isNotEmpty(), "a file that isn't audio: " + strip->getStatus());
+
+        strip->selectedFileChanged (fileA);
+        waitUntilRead();
+        strip.reset();
+        check (! engine.isPreviewingSample (0) && near (level(), 0.1f * unit), "window closed: the own sample is back");
+
+        strip = std::make_unique<SamplePreview> (engine, 0);
+        strip->selectedFileChanged (fileA);
+        strip.reset();   // while the file is being read
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (200);
+        check (! engine.isPreviewingSample (0), "closed while reading: nothing changes");
+
+        settings.setValue ("londonTrackerSamplePreview", wasOn);
+
+        for (const auto* f : { &fileA, &fileB, &bad })
+            f->deleteFile();
+    }
+
+    for (int i = 1; i < TrackerEngine::numChannels; ++i)
+        engine.setMuted (i, false);
+
+    wav.deleteFile();
+    log << "samplepreviewtest " << (ok ? "PASSED" : "FAILED") << "\n";
+    txt.replaceWithText (log);
+    std::cout << log << std::endl;
     return ok;
 }
 

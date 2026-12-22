@@ -37,6 +37,10 @@ public:
     /** Message thread. Replaces the sample (stops all voices). */
     void setSample (SampleBuffer, double sampleRate);
 
+    /** Message thread. Replaces the sample, its slices and start / end points in one go, keeping the
+        selected slice: auditioning files under the running pattern, and going back afterwards. */
+    void swapSample (SampleBuffer, double sampleRate, const std::vector<int>& sliceStarts, int start, int end);
+
     /** Message thread. Slice start positions in samples; sorted, first must be 0. */
     void setSlices (const std::vector<int>& sliceStarts);
 
@@ -146,6 +150,15 @@ private:
     double tuneFactor = 1.0;
     double crushPhase = 1.0;                   // sample & hold rate reduction state
     std::array<float, 2> crushHeld {};
+
+    // Replacing the sample cuts its voices at once (the old audio may be freed): the output glides
+    // from its last value to zero instead of jumping there (no click)
+    std::array<float, 2> lastOutput {};
+    std::array<float, 2> glideFrom {};
+    int glideLeft = 0;
+    void smoothSampleChange (juce::AudioBuffer<float>&, int startSample, int numSamples);
+    void replaceSample (SampleBuffer, double sampleRate, const std::vector<int>& sliceStarts, int start, int end, bool keepSlice);
+    void assignSlices (const std::vector<int>& starts);   // lock held
 
     // Voice positions published for the UI after each block (-1 = voice silent)
     std::array<std::atomic<int>, numVoices> playPositions;

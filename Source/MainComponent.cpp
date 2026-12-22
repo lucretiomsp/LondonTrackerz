@@ -1491,6 +1491,10 @@ void MainComponent::showAudioSettings()
 //==============================================================================
 void MainComponent::browseForSample (int track)
 {
+    // The highlighted file plays in the track (see SamplePreview). An old window goes before its preview
+    chooser.reset();
+    samplePreview = std::make_unique<SamplePreview> (engine, track);
+
     chooser = std::make_shared<juce::FileChooser> ("Load a sample into track " + juce::String (track + 1) + "...",
                                                    juce::File::getSpecialLocation (juce::File::userMusicDirectory),
                                                    engine.getEngine().getAudioFileFormatManager().readFormatManager.getWildcardForAllFormats());
@@ -1498,14 +1502,24 @@ void MainComponent::browseForSample (int track)
     chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
                           [this, track] (const juce::FileChooser& fc)
                           {
-                              if (fc.getResult().existsAsFile())
-                                  loadSampleFile (track, fc.getResult());
+                              const bool previewed = samplePreview != nullptr && samplePreview->isOn();
+                              samplePreview.reset();   // puts the track's own sample back
+
+                              if (const auto file = fc.getResult(); file.existsAsFile())
+                              {
+                                  // It stays sliced the way the preview played it
+                                  const int numSlices = previewed ? engine.getNumPreviewSlices (track) : 1;
+
+                                  if (loadSampleFile (track, file) && numSlices > 1)
+                                      engine.setSlices (track, TrackerEngine::getEqualSlices (engine.getSampleEnd (track), numSlices));
+                              }
 
                               patternEditor.grabKeyboardFocus();
-                          });
+                          },
+                          samplePreview.get());
 }
 
-void MainComponent::loadSampleFile (int track, const juce::File& f)
+bool MainComponent::loadSampleFile (int track, const juce::File& f)
 {
     const auto error = engine.loadSample (track, f);
 
@@ -1514,6 +1528,8 @@ void MainComponent::loadSampleFile (int track, const juce::File& f)
         trackBox.setText ("ERROR: " + error);
         trackBox.setTextColour (juce::Colour (0xffff6666));
     }
+
+    return error.isEmpty();
 }
 
 void MainComponent::importLoop (const juce::File& f, int numSlices)

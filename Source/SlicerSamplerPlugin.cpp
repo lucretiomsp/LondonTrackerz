@@ -25,23 +25,47 @@ void SlicerSamplerPlugin::initialise (const te::PluginInitialisationInfo& info)
     const juce::ScopedLock sl (lock);
     outputRate = info.sampleRate;
     fadeSamples = juce::jmax (8, juce::roundToInt (outputRate * 0.002));   // 2 ms anti-click fades
+    lastOutput = {};
+    glideLeft = 0;
     killAllVoices();
 }
 
 //==============================================================================
 void SlicerSamplerPlugin::setSample (SampleBuffer newSample, double rate)
 {
+    replaceSample (std::move (newSample), rate, {}, 0, std::numeric_limits<int>::max(), false);
+}
+
+void SlicerSamplerPlugin::swapSample (SampleBuffer newSample, double rate, const std::vector<int>& starts, int start, int end)
+{
+    replaceSample (std::move (newSample), rate, starts, start, end, true);
+}
+
+void SlicerSamplerPlugin::replaceSample (SampleBuffer newSample, double rate, const std::vector<int>& starts,
+                                         int start, int end, bool keepSlice)
+{
     SampleBuffer old;
 
     {
         const juce::ScopedLock sl (lock);
+
+        if (std::any_of (voices.begin(), voices.end(), [] (const Voice& v) { return v.active; }))
+        {
+            glideFrom = lastOutput;
+            glideLeft = fadeSamples;
+        }
+
         old = std::move (sample);
         sample = std::move (newSample);
         sampleFileRate = rate > 0 ? rate : 44100.0;
-        slices.assign (1, 0);
-        rangeStart = 0;
-        rangeEnd = std::numeric_limits<int>::max();
-        currentSlice = 0;
+        assignSlices (starts);
+        rangeStart = juce::jmax (0, start);
+        rangeEnd = juce::jmax (rangeStart + 1, end);
+
+        if (! keepSlice)
+            currentSlice = 0;
+
+        pendingPreviewStart.store (-1);   // asked for the old sample
         killAllVoices();
     }
 
@@ -58,6 +82,11 @@ void SlicerSamplerPlugin::setRange (int start, int end)
 void SlicerSamplerPlugin::setSlices (const std::vector<int>& starts)
 {
     const juce::ScopedLock sl (lock);
+    assignSlices (starts);
+}
+
+void SlicerSamplerPlugin::assignSlices (const std::vector<int>& starts)
+{
     slices.clear();
     slices.push_back (0);
 
@@ -118,7 +147,31 @@ void SlicerSamplerPlugin::applyToBuffer (const te::PluginRenderContext& fc)
         render (dest, start + done, num - done);
 
     crush (dest, start, num);
+    smoothSampleChange (dest, start, num);
     publishPlayPositions();
+}
+
+void SlicerSamplerPlugin::smoothSampleChange (juce::AudioBuffer<float>& dest, int startSample, int numSamples)
+{
+    const int chans = juce::jmin (2, dest.getNumChannels());
+
+    if (chans == 0 || numSamples <= 0)
+        return;
+
+    const int glide = juce::jmin (glideLeft, numSamples);
+
+    for (int c = 0; c < chans; ++c)
+    {
+        const auto ch = static_cast<size_t> (c);
+        float* const d = dest.getWritePointer (c, startSample);
+
+        for (int i = 0; i < glide; ++i)
+            d[i] += glideFrom[ch] * static_cast<float> (glideLeft - i) / static_cast<float> (fadeSamples);
+
+        lastOutput[ch] = d[numSamples - 1];
+    }
+
+    glideLeft -= glide;
 }
 
 void SlicerSamplerPlugin::publishPlayPositions()

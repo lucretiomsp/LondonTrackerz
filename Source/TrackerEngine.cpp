@@ -1243,16 +1243,24 @@ void TrackerEngine::showPluginList()
 }
 
 //==============================================================================
-juce::String TrackerEngine::loadSample (int channel, const juce::File& file)
+TrackerEngine::DecodedSample TrackerEngine::decodeSample (juce::AudioFormatManager& formats, const juce::File& file,
+                                                          const std::function<bool()>& shouldStop)
 {
-    if (! file.existsAsFile())
-        return "File not found";
+    DecodedSample result;
 
-    std::unique_ptr<juce::AudioFormatReader> reader (engine.getAudioFileFormatManager()
-                                                           .readFormatManager.createReaderFor (file));
+    if (! file.existsAsFile())
+    {
+        result.error = "File not found";
+        return result;
+    }
+
+    const std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (file));
 
     if (reader == nullptr)
-        return "Unsupported audio file";
+    {
+        result.error = "Unsupported audio file";
+        return result;
+    }
 
     constexpr double maxSeconds = 600.0;
     const auto numSamples = static_cast<int> (std::min<juce::int64> (reader->lengthInSamples,
@@ -1260,13 +1268,102 @@ juce::String TrackerEngine::loadSample (int channel, const juce::File& file)
     const int numChannelsInFile = static_cast<int> (juce::jlimit (1u, 2u, reader->numChannels));
 
     if (numSamples <= 0)
-        return "Empty audio file";
+    {
+        result.error = "Empty audio file";
+        return result;
+    }
 
     auto buffer = std::make_shared<juce::AudioBuffer<float>> (numChannelsInFile, numSamples);
-    reader->read (buffer.get(), 0, numSamples, 0, true, numChannelsInFile > 1);
+    constexpr int blockSize = 1 << 18;   // a few seconds: how often shouldStop is asked
 
-    setSample (channel, buffer, reader->sampleRate, file.getFileNameWithoutExtension());
+    for (int pos = 0; pos < numSamples; pos += blockSize)
+    {
+        if (shouldStop != nullptr && shouldStop())
+            return result;
+
+        reader->read (buffer.get(), pos, juce::jmin (blockSize, numSamples - pos), pos, true, numChannelsInFile > 1);
+    }
+
+    result.buffer = std::move (buffer);
+    result.sampleRate = reader->sampleRate;
+    return result;
+}
+
+juce::String TrackerEngine::loadSample (int channel, const juce::File& file)
+{
+    auto decoded = decodeSample (engine.getAudioFileFormatManager().readFormatManager, file);
+
+    if (decoded.buffer == nullptr)
+        return decoded.error;
+
+    setSample (channel, std::move (decoded.buffer), decoded.sampleRate, file.getFileNameWithoutExtension());
     return {};
+}
+
+int TrackerEngine::getNumPreviewSlices (int channel) const
+{
+    const auto& c = channels[static_cast<size_t> (channel)];
+
+    if (c.slices.size() > 1)
+        for (int i = 0; i < PatternBank::numPatterns; ++i)
+        {
+            const auto& p = patterns.get (i);
+
+            for (int row = 0; row < p.getLength(); ++row)
+            {
+                const auto step = p.getStep (channel, row);
+
+                for (const auto& fx : step.fx)
+                    if (fx.command == Fx::controlChange && fx.index == c.sliceCC)
+                        return static_cast<int> (c.slices.size());
+            }
+        }
+
+    return 1;
+}
+
+std::vector<int> TrackerEngine::getEqualSlices (int numSamples, int numSlices)
+{
+    std::vector<int> starts { 0 };
+
+    for (int i = 1; i < numSlices; ++i)
+        starts.push_back (static_cast<int> (static_cast<juce::int64> (numSamples) * i / numSlices));
+
+    return starts;
+}
+
+void TrackerEngine::previewSample (int channel, SlicerSamplerPlugin::SampleBuffer buffer, double sampleRate)
+{
+    auto& c = ch (channel);
+
+    if (buffer == nullptr || c.mode != Mode::sampler || (isTakingSample() && takeChannel == channel))
+        return;
+
+    const int length = buffer->getNumSamples();
+    c.slicer->swapSample (std::move (buffer), sampleRate, getEqualSlices (length, getNumPreviewSlices (channel)), 0, length);
+    c.previewingSample = true;
+
+    auto hasNotes = [this, channel]
+    {
+        const auto& p = getPattern();
+
+        for (int row = 0; row < p.getLength(); ++row)
+            if (p.getStep (channel, row).isNote())
+                return true;
+
+        return false;
+    };
+
+    if (! isPlaying() || ! hasNotes())
+        c.slicer->startPreview (0);
+}
+
+void TrackerEngine::endSamplePreview (int channel)
+{
+    auto& c = ch (channel);
+
+    if (std::exchange (c.previewingSample, false))
+        c.slicer->swapSample (c.sample, c.sampleRate, c.slices, c.rangeStart, c.rangeEnd);
 }
 
 void TrackerEngine::setSample (int channel, SlicerSamplerPlugin::SampleBuffer buffer, double sampleRate, const juce::String& name)
@@ -1279,6 +1376,7 @@ void TrackerEngine::setSample (int channel, SlicerSamplerPlugin::SampleBuffer bu
     c.rangeStart = 0;
     c.rangeEnd = c.sample != nullptr ? c.sample->getNumSamples() : 0;
     c.sampleBpm = 0.0;
+    c.previewingSample = false;
 
     c.slicer->setSample (c.sample, c.sampleRate);   // (resets the slicer's slices and range too)
     sendChangeMessage();
