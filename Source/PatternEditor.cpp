@@ -41,6 +41,17 @@ const std::vector<PatternEditor::Column>& PatternEditor::getColumns()
     return columns;
 }
 
+juce::String PatternEditor::describeCcAtCursor() const
+{
+    const int slot = getColumns()[static_cast<size_t> (cursorColumn)].fx;
+
+    if (slot < 0)
+        return {};
+
+    const auto fx = getCursorStep().fx[static_cast<size_t> (slot)];
+    return fx.command == Fx::controlChange ? engine.describeMappedCc (cursorTrack, fx.index, fx.value) : juce::String();
+}
+
 PatternEditor::PatternEditor (TrackerEngine& e)
     : engine (e), pattern (&e.getPattern())
 {

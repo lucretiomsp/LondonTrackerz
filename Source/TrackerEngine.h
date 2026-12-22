@@ -297,7 +297,8 @@ public:
     // MIDI CC -> plugin parameter mappings (MIDI learn). Each mapping belongs to one plugin
     // on one channel. The CC comes from MIDI IN (any input channel) or from that channel's
     // pattern ("C xx vv"); a pattern CC that is mapped on its channel isn't sent on as MIDI.
-    // 0..127 covers the parameter's whole range. Not active in MIDI OUT mode.
+    // 0..127 covers the parameter's whole range, in equal zones if it only has a few values
+    // (CcMap::toParamValue). Not active in MIDI OUT mode.
     struct CcMapping
     {
         int cc = 0;
@@ -311,8 +312,28 @@ public:
     /** Maps the parameter to `cc` (replacing any mapping that parameter already had; one CC can
         drive several parameters). Returns an error (e.g. the CC is reserved on that channel) or {}. */
     juce::String addCcMapping (te::ExternalPlugin&, int paramIndex, int cc);
+
+    /** A saved mapping of a Cmajor patch that is still building: its parameters don't exist yet. */
+    struct PendingCcMapping
+    {
+        te::ExternalPlugin::Ptr plugin;
+        int cc = 0;
+        juce::String paramID, paramName;
+    };
+
+    /** Maps the parameter as soon as the patch has it (checked in the timer). Until then it's only pending. */
+    void addCcMappingWhenBuilt (te::ExternalPlugin&, int cc, const juce::String& paramID, const juce::String& paramName);
+    std::vector<PendingCcMapping> getPendingCcMappings (const te::Plugin&) const;
+
+    /** A parameter's stable id, and the index of the one with that id (else that name), or -1. */
+    static juce::String getParameterID (const juce::AudioProcessorParameter&);
+    static int findParameter (const juce::AudioPluginInstance&, const juce::String& paramID, const juce::String& paramName);
+
     void removeCcMapping (te::ExternalPlugin&, int paramIndex);
     void clearCcMappings (te::Plugin&);
+
+    /** What "C cc value" sets on that channel, e.g. "Waveform = 2" (empty if the CC isn't mapped). */
+    juce::String describeMappedCc (int channel, int cc, int value) const;
 
     /** True for parameters that make sense to map (not the bypass, not JUCE's "MIDI CC n|m" proxies). */
     static bool isMappableParameter (juce::AudioPluginInstance&, juce::AudioProcessorParameter&);
@@ -391,6 +412,7 @@ private:
     std::array<Channel, numChannels> channels;
     std::array<TrackGate, numChannels> gates;   // each track's mute gate: sequencer -> scope tap
     juce::String midiOutputId;
+    std::vector<PendingCcMapping> pendingCcMappings;
     std::map<te::Plugin*, juce::String> pluginErrors;   // last error seen per loaded Cmajor patch
 
     std::array<te::ExternalPlugin::Ptr, maxEffects> masterEffects;
@@ -414,6 +436,7 @@ private:
     void ensureStereoOutput();
     void updatePluginEnablement (Channel&);
     void updateCcMap (Channel&);
+    void resolvePendingCcMappings();
     void forgetCcMappings (Channel&, te::Plugin*);   // before a plugin leaves the channel
     juce::Array<juce::PluginDescription> getAvailablePlugins (bool instruments) const;
     te::ExternalPlugin::Ptr createExternalPlugin (const juce::PluginDescription&, juce::String& error);

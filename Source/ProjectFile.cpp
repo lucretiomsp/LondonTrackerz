@@ -249,13 +249,7 @@ namespace
         return result;
     }
 
-    juce::String getParameterID (juce::AudioProcessorParameter& param)
-    {
-        if (auto* hosted = dynamic_cast<juce::HostedAudioProcessorParameter*> (&param))
-            return hosted->getParameterID();
-
-        return juce::String (param.getParameterIndex());
-    }
+    juce::String getParameterID (const juce::AudioProcessorParameter& param)    { return TrackerEngine::getParameterID (param); }
 
     /** Every parameter value as well as the state blob: some plugins (e.g. VST3s whose edit
         controller doesn't follow a restored component state) come back with default parameters
@@ -337,6 +331,15 @@ namespace
             }
         }
 
+        for (const auto& m : engine.getPendingCcMappings (p))   // saved before the patch finished building
+        {
+            juce::ValueTree map (ids::Map);
+            map.setProperty (ids::cc, m.cc, nullptr);
+            map.setProperty (ids::id, m.paramID, nullptr);
+            map.setProperty (ids::name, m.paramName, nullptr);
+            t.appendChild (map, nullptr);
+        }
+
         return t;
     }
 
@@ -348,19 +351,15 @@ namespace
         if (instance == nullptr)
             return;
 
-        const auto& params = instance->getParameters();
-
         for (const auto& map : saved.getChildWithName (ids::CCMap))
         {
-            int index = -1;
+            const int index = TrackerEngine::findParameter (*instance, map[ids::id].toString(), map[ids::name].toString());
 
-            for (int i = 0; i < params.size() && index < 0; ++i)
-                if (getParameterID (*params[i]) == map[ids::id].toString())
-                    index = i;
-
-            for (int i = 0; i < params.size() && index < 0; ++i)   // a plugin version with other ids
-                if (params[i]->getName (64) == map[ids::name].toString())
-                    index = i;
+            if (index < 0 && cmajor::isPatch (p.desc))   // a patch builds in the background: no parameters yet
+            {
+                engine.addCcMappingWhenBuilt (p, map[ids::cc], map[ids::id].toString(), map[ids::name].toString());
+                continue;
+            }
 
             const auto error = index >= 0 ? engine.addCcMapping (p, index, map[ids::cc])
                                           : juce::String ("parameter not found");

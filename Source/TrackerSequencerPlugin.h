@@ -36,14 +36,25 @@ public:
 
     bool isMapped (int cc) const noexcept        { return juce::isPositiveAndBelow (cc, 128) && mapped[static_cast<size_t> (cc)]; }
 
-    /** Sets every parameter mapped to `cc` (value 0..127 -> the whole parameter range).
+    /** The parameter value (0..1) a CC value sets. 0..127 sweeps the whole range; a parameter with
+        few values (2..128 steps) gets equal zones instead, e.g. 4 values: 00-1F, 20-3F, 40-5F, 60-7F. */
+    static float toParamValue (const juce::AudioProcessorParameter& param, int value)
+    {
+        value = juce::jlimit (0, 127, value);
+        const int numSteps = param.getNumSteps();
+
+        if (numSteps >= 2 && numSteps <= 128)
+            return static_cast<float> (value * numSteps / 128) / static_cast<float> (numSteps - 1);
+
+        return static_cast<float> (value) / 127.0f;
+    }
+
+    /** Sets every parameter mapped to `cc` (see toParamValue).
         Returns false (and does nothing) for an unmapped CC. Any thread. */
     bool apply (int cc, int value) const
     {
         if (! isMapped (cc))
             return false;
-
-        const auto normalised = static_cast<float> (juce::jlimit (0, 127, value)) / 127.0f;
 
         for (auto& t : targets)
         {
@@ -56,7 +67,10 @@ public:
                 const auto& params = instance->getParameters();
 
                 if (juce::isPositiveAndBelow (t.paramIndex, params.size()))
-                    params.getUnchecked (t.paramIndex)->setValue (normalised);
+                {
+                    auto* param = params.getUnchecked (t.paramIndex);
+                    param->setValue (toParamValue (*param, value));
+                }
             }
         }
 

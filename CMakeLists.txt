@@ -174,6 +174,18 @@ if (LT_ENABLE_CMAJOR AND EXISTS "${CMAJOR_DIR}/include/cmajor/helpers/cmaj_JUCEP
     string(REPLACE "${CMAJ_DLL_HOOK}"
         "${CMAJ_DLL_HOOK}\n            if (cmaj::Library::getSharedLibraryPtr() != nullptr)   // Soft Computing Tracker: already loaded\n                return initialised = true;\n"
         CMAJ_PLUGIN_SRC "${CMAJ_PLUGIN_SRC}")
+
+    # Patch the copy: a parameter's number of steps also comes from its "step" annotation (Cmajor only
+    # reports it for "discrete" ones, which Faust exports never are), so a mapped CC can split 00-7F
+    # into one zone per value (CcMap). Only when the range is a whole number of steps.
+    set(CMAJ_STEPS_HOOK "            return AudioProcessor::getDefaultNumParameterSteps();\n")
+    string(FIND "${CMAJ_PLUGIN_SRC}" "${CMAJ_STEPS_HOOK}" CMAJ_STEPS_HOOK_POS)
+    if (CMAJ_STEPS_HOOK_POS EQUAL -1)
+        message(FATAL_ERROR "Can't patch ${CMAJ_PLUGIN_H}: getNumSteps() changed - update CMakeLists.txt")
+    endif()
+    string(REPLACE "${CMAJ_STEPS_HOOK}"
+        "            if (patchParam != nullptr && patchParam->properties.step > 0)   // [SoftComputingTracker patch]\n            {\n                const auto steps = (patchParam->properties.maxValue - patchParam->properties.minValue) / patchParam->properties.step;\n\n                if (steps >= 0.99f && steps < 1.0e6f && std::abs (steps - std::round (steps)) < 0.01f)\n                    return static_cast<int> (std::round (steps)) + 1;\n            }\n\n${CMAJ_STEPS_HOOK}"
+        CMAJ_PLUGIN_SRC "${CMAJ_PLUGIN_SRC}")
     file(WRITE "${CMAJ_PLUGIN_H}" "${CMAJ_PLUGIN_SRC}")
 
     # Patch the copy: let the app replace Cmajor's built-in web assets (cmaj_api/...), so patches

@@ -110,6 +110,7 @@ TrackerEngine::~TrackerEngine()
     autoScan = nullptr;   // waits for the scan thread (aborts the plugin being scanned)
     stopTimer();
     onLearnCC = nullptr;
+    pendingCcMappings.clear();
     sampleRecorder = nullptr;
     recorder = nullptr;   // closes a running take, removes the output tap
     detachMeters();
@@ -1034,6 +1035,57 @@ juce::String TrackerEngine::addCcMapping (te::ExternalPlugin& p, int paramIndex,
     return {};
 }
 
+juce::String TrackerEngine::getParameterID (const juce::AudioProcessorParameter& param)
+{
+    if (auto* hosted = dynamic_cast<const juce::HostedAudioProcessorParameter*> (&param))
+        return hosted->getParameterID();
+
+    return juce::String (param.getParameterIndex());
+}
+
+int TrackerEngine::findParameter (const juce::AudioPluginInstance& instance, const juce::String& paramID, const juce::String& paramName)
+{
+    const auto& params = instance.getParameters();
+
+    for (int i = 0; i < params.size(); ++i)
+        if (getParameterID (*params[i]) == paramID)
+            return i;
+
+    for (int i = 0; i < params.size(); ++i)   // a plugin version with other ids
+        if (params[i]->getName (64) == paramName)
+            return i;
+
+    return -1;
+}
+
+void TrackerEngine::addCcMappingWhenBuilt (te::ExternalPlugin& p, int cc, const juce::String& paramID, const juce::String& paramName)
+{
+    pendingCcMappings.push_back ({ te::ExternalPlugin::Ptr (&p), cc, paramID, paramName });
+}
+
+std::vector<TrackerEngine::PendingCcMapping> TrackerEngine::getPendingCcMappings (const te::Plugin& p) const
+{
+    std::vector<PendingCcMapping> result;
+    std::copy_if (pendingCcMappings.begin(), pendingCcMappings.end(), std::back_inserter (result),
+                  [&p] (auto& m) { return m.plugin.get() == &p; });
+    return result;
+}
+
+void TrackerEngine::resolvePendingCcMappings()
+{
+    // (moved out first: addCcMapping tells listeners)
+    for (auto& m : std::exchange (pendingCcMappings, {}))
+    {
+        auto* instance = m.plugin->getAudioPluginInstance();
+        const int index = instance != nullptr ? findParameter (*instance, m.paramID, m.paramName) : -1;
+
+        if (index < 0)
+            pendingCcMappings.push_back (m);   // still building (or it failed to: kept, so saving doesn't lose it)
+        else
+            addCcMapping (*m.plugin, index, m.cc);
+    }
+}
+
 void TrackerEngine::removeCcMapping (te::ExternalPlugin& p, int paramIndex)
 {
     if (const int channel = getChannelOf (p); channel >= 0)
@@ -1054,10 +1106,36 @@ void TrackerEngine::clearCcMappings (te::Plugin& p)
     }
 }
 
+juce::String TrackerEngine::describeMappedCc (int channel, int cc, int value) const
+{
+    if (! juce::isPositiveAndBelow (channel, numChannels))
+        return {};
+
+    const auto& c = channels[static_cast<size_t> (channel)];
+    juce::StringArray result;
+
+    if (c.mode != Mode::midiOut)
+        for (auto& t : c.ccTargets)
+            if (t.cc == cc)
+                if (auto* instance = t.plugin->getAudioPluginInstance())
+                    if (auto* param = instance->getParameters()[t.paramIndex])
+                    {
+                        auto text = param->getText (CcMap::toParamValue (*param, value), 12).trim();
+
+                        if (text.containsOnly ("-0123456789.") && text.containsChar ('.'))   // "2.0" -> "2"
+                            text = text.trimCharactersAtEnd ("0").trimCharactersAtEnd (".");
+
+                        result.add (param->getName (24) + " = " + text);
+                    }
+
+    return result.joinIntoString (", ");
+}
+
 void TrackerEngine::forgetCcMappings (Channel& c, te::Plugin* p)
 {
     const auto numBefore = c.ccTargets.size();
     std::erase_if (c.ccTargets, [p] (auto& t) { return t.plugin.get() == p; });
+    std::erase_if (pendingCcMappings, [p] (auto& m) { return m.plugin.get() == p; });
 
     if (c.ccTargets.size() != numBefore)
         updateCcMap (c);   // the sequencer lets go of the plugin before it's deleted
@@ -1081,6 +1159,8 @@ void TrackerEngine::handleLiveCC (int cc, int value) noexcept
 
 void TrackerEngine::timerCallback()
 {
+    resolvePendingCcMappings();
+
     std::map<te::Plugin*, juce::String> errors;
 
     auto check = [&] (te::ExternalPlugin* p)

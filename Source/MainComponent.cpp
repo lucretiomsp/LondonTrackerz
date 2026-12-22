@@ -458,7 +458,10 @@ void MainComponent::timerCallback()
     }
     else
     {
-        statusBox.setText ((patternEditor.isEditMode() ? "STOPPED  EDIT  " : "STOPPED  ") + name);
+        // On a "C xx vv" mapped to a plugin knob: the value it sets
+        const auto mapped = patternEditor.describeCcAtCursor();
+        statusBox.setText (mapped.isNotEmpty() ? mapped.toUpperCase()
+                                               : (patternEditor.isEditMode() ? "STOPPED  EDIT  " : "STOPPED  ") + name);
         statusBox.setTextColour (patternEditor.isEditMode() ? juce::Colour (0xffff7777) : Palette::valueText);
     }
 

@@ -46,6 +46,10 @@ public:
 
     int getCursorRow() const noexcept               { return cursorRow; }
     int getCursorTrack() const noexcept             { return cursorTrack; }
+
+    /** The plugin knob value set by the "C xx vv" under the cursor, e.g. "Waveform = 2" (empty if
+        the cursor isn't on an FX column holding a mapped CC). */
+    juce::String describeCcAtCursor() const;
     void setCursorTrack (int track);
     int getTrackAtX (int x) const                   { return trackAtX (x); }   // editor-local x; -1 if none
 

@@ -2903,6 +2903,10 @@ inline bool runCcMapTest (TrackerEngine& engine, const juce::File& instrumentFil
 
     MainComponent mc (engine);   // (the engine-side path is what's tested; this sets up the look-and-feel)
     auto* plugin = engine.getInstrument (0);
+
+    if (cmajor::isPatch (plugin->desc))
+        check (cmajor::waitUntilPlayable (*plugin), "patch built");   // (its parameters appear then)
+
     auto* instance = plugin->getAudioPluginInstance();
     std::vector<int> mappable;
 
@@ -2963,6 +2967,18 @@ inline bool runCcMapTest (TrackerEngine& engine, const juce::File& instrumentFil
     const auto result = ProjectFile::restoreState (engine, state);
     plugin = engine.getInstrument (0);
 
+    if (plugin != nullptr && cmajor::isPatch (plugin->desc))
+    {
+        // Its mappings wait for the build; a save made meanwhile must still have them
+        const auto early = ProjectFile::createState (engine, true).getChildWithName ("Channels").getChild (0)
+                               .getChildWithName ("Instrument").getChildWithName ("CCMap");
+        check (early.isEquivalentTo (savedMap), "saving while the patch builds keeps the mappings");
+        check (cmajor::waitUntilPlayable (*plugin), "restored patch built");
+
+        for (int i = 0; i < 50 && ! engine.getPendingCcMappings (*plugin).empty(); ++i)
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (50);
+    }
+
     for (const auto& w : result.warnings)
         std::cout << "  warning " << w << std::endl;
 
@@ -2990,6 +3006,45 @@ inline bool runCcMapTest (TrackerEngine& engine, const juce::File& instrumentFil
         else
         {
             check (false, "plugin window opened");
+        }
+    }
+
+    // --- parameters with few values: equal zones, each value reached, lowest first
+    if (plugin != nullptr)
+    {
+        for (auto* param : plugin->getAudioPluginInstance()->getParameters())
+        {
+            const int numSteps = param->getNumSteps();
+
+            if (numSteps < 2 || numSteps > 127 || ! TrackerEngine::isMappableParameter (*plugin->getAudioPluginInstance(), *param))
+                continue;
+
+            const CcMap map ({ { 0x50, te::ExternalPlugin::Ptr (plugin), param->getParameterIndex() } });
+            bool zonesOk = true;
+
+            for (int v = 0; v < 128; ++v)
+            {
+                map.apply (0x50, v);
+                const auto expected = static_cast<float> (v * numSteps / 128) / static_cast<float> (numSteps - 1);
+                zonesOk = zonesOk && std::abs (param->getValue() - expected) < 0.01f;
+            }
+
+            check (zonesOk, param->getName (64) + ": " + juce::String (numSteps) + " values in equal zones");
+        }
+
+        for (auto* param : plugin->getAudioPluginInstance()->getParameters())
+        {
+            if (plugin->getName() != "QuattroSynth" || param->getName (64) != "Waveform")
+                continue;
+
+            check (engine.addCcMapping (*plugin, param->getParameterIndex(), 0x53).isEmpty(), "map Waveform -> CC 53");
+            juce::StringArray shown;
+
+            for (const int v : { 0x00, 0x1f, 0x20, 0x40, 0x5f, 0x60, 0x7f })
+                shown.add (engine.describeMappedCc (0, 0x53, v).fromLastOccurrenceOf ("= ", false, false));
+
+            check (shown.joinIntoString (" ") == "0 0 1 2 2 3 3", "C 53 00/1F/20/40/5F/60/7F shown as Waveform = " + shown.joinIntoString (" "));
+            check (engine.describeMappedCc (1, 0x53, 0).isEmpty(), "nothing shown on another track");
         }
     }
 
