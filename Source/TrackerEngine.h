@@ -192,6 +192,21 @@ public:
     SlicerSamplerPlugin::SampleBuffer getSampleBuffer (int channel) const { return channels[static_cast<size_t> (channel)].sample; }
     double getSampleRate (int channel) const                            { return channels[static_cast<size_t> (channel)].sampleRate; }
 
+    /** Joins audio files onto the end of a channel's sample (a drop on the slice screen's waveform).
+        The samples go in as they are: no resampling, the sample's own rate (the first file's, if
+        there was no sample) applies to all of it. The result is stereo and at most
+        maxAppendedSeconds long (what doesn't fit is cut). Every file starts a new slice; the
+        slices, tune, BPM... already there stay, and an end point at the very end moves along. */
+    static constexpr double maxAppendedSeconds = 30.0;
+
+    struct AppendResult
+    {
+        int numAdded = 0;       ///< files (0 = nothing changed)
+        juce::String message;   ///< what the user should know (cut, unreadable file...), or empty
+    };
+
+    AppendResult appendSamples (int channel, const juce::StringArray& files);
+
     /** Slice start positions in samples; always sorted and starting with 0. */
     const std::vector<int>& getSlices (int channel) const               { return channels[static_cast<size_t> (channel)].slices; }
     void setSlices (int channel, std::vector<int>);

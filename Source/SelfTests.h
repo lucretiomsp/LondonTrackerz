@@ -45,6 +45,7 @@
       <app>         --duplicatetest <out.txt>  DUPLICATE: pattern + copy of itself (32 -> 64, capped at 256), undo
       <app>         --swingtest <out.txt>      per-pattern MPC swing: playback timing, undo, clipboard, project, MIDI export
       <app>         --sliceundotest <out.txt>  SLICE screen undo / redo (per track, 10 levels) + project round trip of its settings
+      <app>         --appendtest <out.txt>     audio files dropped on the SLICE waveform join the end of the sample; undo
       <app>         --samplepreviewtest <out.txt>  LOAD SAMPLE preview: the highlighted file plays with the track's notes,
                                             cancelling puts the old sample back; the file window's strip (<out.png>)
       <app>         --melodictest <out.txt> Y chance / I loop condition / J arpeggio / S slide / V vibrato: the MIDI
@@ -4524,6 +4525,150 @@ inline bool runSliceUndoTest (TrackerEngine& engine, const juce::File& txt)
     writePng (mc, txt.withFileExtension ("png"));
 
     log << (ok ? "SLICE UNDO TEST PASSED" : "SLICE UNDO TEST FAILED") << "\n";
+    std::cout << log;
+    txt.replaceWithText (log);
+    return ok;
+}
+
+//==============================================================================
+/** --appendtest: audio files dropped on the SLICE waveform are joined onto the end of the sample
+    (stereo, not resampled, 30 s at most, one slice each), with undo / redo. */
+inline bool runAppendTest (TrackerEngine& engine, const juce::File& txt)
+{
+    engine.resetToDefaults();
+    juce::String log;
+    bool ok = true;
+
+    auto check = [&] (bool condition, const juce::String& what)
+    {
+        log << (condition ? "  ok      " : "  FAILED  ") << what << "\n";
+        ok = ok && condition;
+    };
+
+    // Constant levels, so every part is easy to recognise
+    auto makeBuffer = [] (int numChannels, int length, float left, float right)
+    {
+        auto b = std::make_shared<juce::AudioBuffer<float>> (numChannels, length);
+
+        for (int c = 0; c < numChannels; ++c)
+            juce::FloatVectorOperations::fill (b->getWritePointer (c), c == 0 ? left : right, length);
+
+        return b;
+    };
+
+    auto makeFile = [&] (const juce::String& name, int numChannels, int length, double rate, float left, float right)
+    {
+        const auto file = txt.getSiblingFile ("append_" + name + ".wav");
+        writeWav (*makeBuffer (numChannels, length, left, right), rate, file);
+        return file.getFullPathName();
+    };
+
+    const auto stereo = makeFile ("stereo", 2, 5000, 48000.0, 0.5f, -0.5f);
+    const auto mono   = makeFile ("mono", 1, 3000, 22050.0, 0.25f, 0.0f);
+    const auto longer = makeFile ("long", 1, 44100 * 31, 44100.0, 0.125f, 0.0f);
+    const auto broken = txt.getSiblingFile ("append_broken.wav");
+    broken.replaceWithText ("not audio");
+
+    MainComponent mc (engine);
+    mc.showSliceScreen (true);
+    auto& se = mc.getSliceEditor();
+    auto& wave = se.getWaveform();
+    auto& u = se.getUndo();
+    se.setChannel (0);
+    se.clearUndoHistory();
+
+    auto drop = [&] (const juce::StringArray& files) { wave.filesDropped (files, 10, 10); };
+    auto length = [&] { const auto b = engine.getSampleBuffer (0); return b != nullptr ? b->getNumSamples() : 0; };
+    auto isAt = [&] (int pos, float left, float right)
+    {
+        const auto b = engine.getSampleBuffer (0);
+        return b != nullptr && b->getNumChannels() == 2 && pos < b->getNumSamples()
+            && std::abs (b->getSample (0, pos) - left) < 0.001f && std::abs (b->getSample (1, pos) - right) < 0.001f;
+    };
+
+    check (wave.isInterestedInFileDrag ({ stereo, mono }), "the waveform takes audio files");
+    check (! wave.isInterestedInFileDrag ({ "/tmp/song.ltproj" }) && mc.isInterestedInFileDrag ({ "/tmp/song.ltproj" }),
+           "a project goes to the window");
+
+    // Two files onto a mono sample with slices, tune and BPM
+    const auto original = makeBuffer (1, 10000, 0.75f, 0.0f);
+    engine.setSample (0, original, 44100.0, "orig");
+    u.perform (0, [&] { engine.setSlices (0, { 0, 4000 }); });
+    engine.setTuneCents (0, 300);
+    engine.setSampleBpm (0, 120.0);
+    drop ({ stereo, mono });
+    check (length() == 18000, "10000 + 5000 + 3000 samples, nothing resampled (" + juce::String (length()) + ")");
+    check (isAt (0, 0.75f, 0.75f) && isAt (9999, 0.75f, 0.75f), "the mono original is on both sides");
+    check (isAt (10000, 0.5f, -0.5f) && isAt (14999, 0.5f, -0.5f), "then the stereo file");
+    check (isAt (15000, 0.25f, 0.25f) && isAt (17999, 0.25f, 0.25f), "then the mono file, on both sides");
+    check (engine.getSlices (0) == std::vector<int> { 0, 4000, 10000, 15000 }, "old slices kept, one new slice per file");
+    check (engine.getSampleStart (0) == 0 && engine.getSampleEnd (0) == 18000, "the end point moved along");
+    check (juce::exactlyEqual (engine.getSampleRate (0), 44100.0) && engine.getSampleName (0) == "orig"
+             && engine.getTuneCents (0) == 300 && juce::exactlyEqual (engine.getSampleBpm (0), 120.0), "rate, name, tune and BPM kept");
+    engine.dispatchPendingMessages();
+    wave.fileDragEnter ({ stereo }, 10, 10);
+    writePng (mc, txt.withFileExtension ("png"));
+    wave.fileDragExit ({ stereo });
+
+    // Undo / redo, through to the step from before the drop
+    const auto joined = engine.getSampleBuffer (0);
+    u.perform (0, [&] { engine.setGainDb (0, 6); });
+    se.undo();
+    check (engine.getGainDb (0) == 0 && engine.getSampleBuffer (0) == joined, "undo a later edit: still joined");
+    se.undo();
+    check (engine.getSampleBuffer (0) == original && engine.getSlices (0) == std::vector<int> { 0, 4000 }
+             && engine.getSampleEnd (0) == 10000 && juce::exactlyEqual (engine.getSampleBpm (0), 120.0), "undo the drop: the old sample and its slices");
+    se.undo();
+    check (engine.getSlices (0).size() == 1 && ! u.canUndo (0), "undo the slicing from before the drop");
+    se.redo();
+    se.redo();
+    check (engine.getSampleBuffer (0) == joined && engine.getSlices (0) == std::vector<int> { 0, 4000, 10000, 15000 }
+             && engine.getSampleEnd (0) == 18000, "redo both: joined again");
+    se.redo();
+    check (engine.getGainDb (0) == 6 && ! u.canRedo (0), "redo the later edit");
+
+    // A trimmed end point stays
+    se.clearUndoHistory();
+    engine.setSample (0, original, 44100.0, "orig");
+    engine.setSampleRange (0, 1000, 8000);
+    drop ({ stereo });
+    check (engine.getSampleStart (0) == 1000 && engine.getSampleEnd (0) == 8000 && length() == 15000, "trimmed S / E points stay");
+
+    // 30 seconds at most
+    engine.setSample (0, original, 44100.0, "orig");
+    se.clearUndoHistory();
+    drop ({ longer, stereo });
+    check (length() == 44100 * 30 && engine.getSlices (0).size() == 2, "cut at 30 seconds (" + juce::String (length()) + ")");
+    const auto full = engine.getSampleBuffer (0);
+    drop ({ stereo });
+    check (engine.getSampleBuffer (0) == full && u.getNumUndoLevels (0) == 1, "a full sample takes no more (and no undo step)");
+    check (engine.appendSamples (0, { stereo }).message.isNotEmpty(), "... and says so");
+
+    // Unreadable files are skipped
+    engine.setSample (0, original, 44100.0, "orig");
+    drop ({ broken.getFullPathName() });
+    check (engine.getSampleBuffer (0) == original, "an unreadable file changes nothing");
+    drop ({ broken.getFullPathName(), stereo });
+    check (length() == 15000 && isAt (10000, 0.5f, -0.5f), "... and doesn't stop the others");
+
+    // No sample yet: the first file sets the rate and name
+    engine.setSample (0, nullptr, 44100.0, {});
+    se.clearUndoHistory();
+    drop ({ stereo, mono });
+    check (length() == 8000 && juce::exactlyEqual (engine.getSampleRate (0), 48000.0) && engine.getSampleName (0) == "append_stereo"
+             && engine.getSlices (0) == std::vector<int> { 0, 5000 } && engine.getSampleEnd (0) == 8000, "empty track: the files become the sample");
+    se.undo();
+    check (engine.getSampleBuffer (0) == nullptr, "undo: empty again");
+    se.redo();
+
+    // Project round trip
+    const auto state = ProjectFile::createState (engine, true);
+    engine.resetToDefaults();
+    ProjectFile::restoreState (engine, state);
+    check (length() == 8000 && isAt (0, 0.5f, -0.5f) && isAt (7999, 0.25f, 0.25f)
+             && engine.getSlices (0) == std::vector<int> { 0, 5000 }, "the project keeps the joined sample");
+
+    log << (ok ? "APPEND TEST PASSED" : "APPEND TEST FAILED") << "\n";
     std::cout << log;
     txt.replaceWithText (log);
     return ok;

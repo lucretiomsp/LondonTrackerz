@@ -15,8 +15,10 @@ namespace lt
     Right-click: the menu (undo / redo...). Every edit is undoable (SliceUndo, a drag = one step).
     A thin white playhead follows every note the sampler is playing (pattern, keys or click).
     Mouse wheel: zoom around the pointer.  Horizontal wheel / trackpad: scroll.
+    Drop audio files: they're joined onto the end of the sample, each one a new slice.
 */
 class SliceWaveform  : public juce::Component,
+                       public juce::FileDragAndDropTarget,
                        private juce::ChangeListener,
                        private juce::Timer
 {
@@ -33,6 +35,12 @@ public:
     void mouseMove (const juce::MouseEvent&) override;
     void mouseExit (const juce::MouseEvent&) override;
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
+
+    /** Audio files only: a project falls through to the window, which opens it. */
+    bool isInterestedInFileDrag (const juce::StringArray&) override;
+    void fileDragEnter (const juce::StringArray&, int, int) override    { setDropHighlight (true); }
+    void fileDragExit (const juce::StringArray&) override               { setDropHighlight (false); }
+    void filesDropped (const juce::StringArray&, int, int) override;
 
     //==============================================================================
     /** Zoom by a factor (< 1 = in) keeping the sample under anchorX in place; anchorX < 0 = centre. */
@@ -71,6 +79,12 @@ private:
     int clickMarkerSample = -1;
     float clickMarkerAlpha = 0.0f;
     void timerCallback() override;
+
+    // Dropping files: highlight while they hover, then a short notice if something needs saying
+    bool dropHighlight = false;
+    juce::String notice;
+    int noticeTicks = 0;
+    void setDropHighlight (bool);
 
     // Playheads: a thin line per sounding sampler voice (pattern, keyboard or click), polled by the timer
     std::vector<int> playheadSamples;

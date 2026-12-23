@@ -13,6 +13,9 @@ namespace lt
     sample BPM, slice keys) from before and after the edit; undo / redo put back only what the
     edit changed, so settings changed elsewhere since (track menu) are left alone. Steps
     recorded for an earlier sample (a new one was loaded since) are dropped when reached.
+    performSampleChange() is for edits that change the audio itself (files dropped on the
+    waveform): the step keeps both samples, so undo brings the old one back, and with it the
+    steps recorded before.
 
     perform (channel, edit, mergeId) wraps a one-shot edit (button, value box); quick repeats
     with the same non-zero mergeId (dragging a value box) merge into one step.
@@ -27,6 +30,9 @@ public:
     struct State
     {
         std::weak_ptr<const juce::AudioBuffer<float>> sample;
+        SlicerSamplerPlugin::SampleBuffer audio;   // keeps the sample alive: only in steps that changed it
+        double sampleRate = 44100.0;
+        juce::String sampleName;
         std::vector<int> slices;
         int start = 0, end = 0, tuneCents = 0, gainDb = 0, crushBits = 0;
         double sampleBpm = 0.0;
@@ -56,6 +62,8 @@ public:
     {
         State s;
         s.sample = engine.getSampleBuffer (channel);
+        s.sampleRate = engine.getSampleRate (channel);
+        s.sampleName = engine.getSampleName (channel);
         s.slices = engine.getSlices (channel);
         s.start = engine.getSampleStart (channel);
         s.end = engine.getSampleEnd (channel);
@@ -81,6 +89,20 @@ public:
         record (channel, before, mergeId);
     }
 
+    /** Runs an edit that replaces the track's sample as one undo step (nothing if it didn't). */
+    void performSampleChange (int channel, const std::function<void()>& edit)
+    {
+        auto before = capture (channel);
+        before.audio = engine.getSampleBuffer (channel);
+        edit();
+
+        auto after = capture (channel);
+        after.audio = engine.getSampleBuffer (channel);
+
+        if (before.audio != after.audio)
+            push (channel, { std::move (before), std::move (after), 0, juce::Time::getMillisecondCounter(), true });
+    }
+
     void beginGesture (int channel)
     {
         gestureChannel = channel;
@@ -100,8 +122,8 @@ public:
     bool undo (int channel)     { return step (channel, true); }
     bool redo (int channel)     { return step (channel, false); }
 
-    bool canUndo (int channel) const    { return hasUsable (history (channel).undoStack, channel); }
-    bool canRedo (int channel) const    { return hasUsable (history (channel).redoStack, channel); }
+    bool canUndo (int channel) const    { return hasUsable (history (channel).undoStack, channel, true); }
+    bool canRedo (int channel) const    { return hasUsable (history (channel).redoStack, channel, false); }
     int getNumUndoLevels (int channel) const noexcept   { return static_cast<int> (history (channel).undoStack.size()); }
 
     /** New / loaded project: forget everything. */
@@ -119,6 +141,7 @@ private:
         State before, after;
         int mergeId = 0;
         juce::uint32 time = 0;
+        bool changesSample = false;
     };
 
     struct History
@@ -139,9 +162,25 @@ private:
         return s.sample.lock() == engine.getSampleBuffer (channel);
     }
 
-    bool hasUsable (const std::deque<Step>& stack, int channel) const
+    /** Undo starts from the sample the step left, redo from the one it found. */
+    bool isUsable (const Step& s, int channel, bool isUndo) const
     {
-        return std::any_of (stack.begin(), stack.end(), [&] (const Step& s) { return isCurrentSample (s.before, channel); });
+        return isCurrentSample (isUndo ? s.after : s.before, channel);
+    }
+
+    bool hasUsable (const std::deque<Step>& stack, int channel, bool isUndo) const
+    {
+        return std::any_of (stack.begin(), stack.end(), [&] (const Step& s) { return isUsable (s, channel, isUndo); });
+    }
+
+    void push (int channel, Step newStep)
+    {
+        auto& h = history (channel);
+        h.redoStack.clear();
+        h.undoStack.push_back (std::move (newStep));
+
+        while (static_cast<int> (h.undoStack.size()) > maxUndoLevels)
+            h.undoStack.pop_front();
     }
 
     void record (int channel, const State& before, int mergeId)
@@ -153,20 +192,17 @@ private:
 
         auto& h = history (channel);
         const auto now = juce::Time::getMillisecondCounter();
-        h.redoStack.clear();
 
         if (mergeId != 0 && ! h.undoStack.empty() && h.undoStack.back().mergeId == mergeId
-            && now - h.undoStack.back().time < 1000)
+            && isCurrentSample (h.undoStack.back().after, channel) && now - h.undoStack.back().time < 1000)
         {
             h.undoStack.back().after = std::move (after);   // keep the state from before the first of the run
             h.undoStack.back().time = now;
+            h.redoStack.clear();
             return;
         }
 
-        h.undoStack.push_back ({ before, std::move (after), mergeId, now });
-
-        while (static_cast<int> (h.undoStack.size()) > maxUndoLevels)
-            h.undoStack.pop_front();
+        push (channel, { before, std::move (after), mergeId, now, false });
     }
 
     bool step (int channel, bool isUndo)
@@ -176,7 +212,7 @@ private:
         auto& to   = isUndo ? h.redoStack : h.undoStack;
 
         // Steps of an earlier sample can't be applied to this one
-        while (! from.empty() && ! isCurrentSample (from.back().before, channel))
+        while (! from.empty() && ! isUsable (from.back(), channel, isUndo))
             from.pop_back();
 
         if (from.empty())
@@ -188,6 +224,13 @@ private:
 
         auto target = capture (channel);
         target.applyChanges (isUndo ? s.after : s.before, isUndo ? s.before : s.after);
+
+        if (s.changesSample)   // (resets slices, range and BPM: apply sets them all)
+        {
+            const auto& wanted = isUndo ? s.before : s.after;
+            engine.setSample (channel, wanted.audio, wanted.sampleRate, wanted.sampleName);
+        }
+
         apply (channel, target);
         to.push_back (std::move (s));
         return true;

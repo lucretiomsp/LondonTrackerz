@@ -15,6 +15,7 @@ namespace
     const juce::Colour outsideShade { 0xa0000000 };   // dims what's outside the start / end points
     const juce::Colour playhead     { 0xe0ffffff };
     constexpr int timerHz = 40;                              // playhead polling + marker fade
+    constexpr int noticeSeconds = 4;                         // messages after a file drop
     constexpr float clickMarkerFadePerTick = 1.0f / 16.0f;   // ~400 ms at 40 Hz
 }
 
@@ -40,6 +41,7 @@ void SliceWaveform::setChannel (int newChannel)
     hoverSlice = draggingSlice = auditioningSlice = clickMarkerSample = -1;
     hoverMarker = draggingMarker = Marker::none;
     clickMarkerAlpha = 0.0f;
+    noticeTicks = 0;
     playheadSamples.clear();
     lastBuffer = engine.getSampleBuffer (channel).get();
     zoomAll();
@@ -363,6 +365,49 @@ void SliceWaveform::paint (juce::Graphics& g)
         g.setColour (Palette::valueText);
         g.drawText ("NO SAMPLE LOADED", r, juce::Justification::centred);
     }
+
+    // Files hovering over the waveform / what became of the last drop
+    if (dropHighlight || noticeTicks > 0)
+    {
+        if (dropHighlight)
+        {
+            g.setColour (rangeMarker);
+            g.drawRect (r, 3);
+        }
+
+        const auto box = r.withSizeKeepingCentre (juce::jmin (r.getWidth(), 640), 36);
+        g.setColour (Palette::patternBg.withAlpha (0.9f));
+        g.fillRect (box);
+        g.setColour (rangeMarker);
+        g.drawRect (box, 1);
+        g.setFont (trackerFont (16.0f));
+        g.drawFittedText (dropHighlight ? juce::String (len > 0 ? "ADD TO THE END" : "LOAD") : notice,
+                          box.reduced (8, 2), juce::Justification::centred, 2);
+    }
+}
+
+//==============================================================================
+bool SliceWaveform::isInterestedInFileDrag (const juce::StringArray& files)
+{
+    const auto& fm = engine.getEngine().getAudioFileFormatManager().readFormatManager;
+
+    return ! files.isEmpty() && std::all_of (files.begin(), files.end(), [&fm] (const juce::String& f)
+    {
+        return fm.findFormatForFileExtension (juce::File (f).getFileExtension()) != nullptr;
+    });
+}
+
+void SliceWaveform::setDropHighlight (bool shouldShow)
+{
+    dropHighlight = shouldShow;
+    repaint();
+}
+
+void SliceWaveform::filesDropped (const juce::StringArray& files, int, int)
+{
+    setDropHighlight (false);
+    undo.performSampleChange (channel, [this, &files] { notice = engine.appendSamples (channel, files).message; });
+    noticeTicks = notice.isEmpty() ? 0 : noticeSeconds * timerHz;
 }
 
 //==============================================================================
@@ -490,6 +535,9 @@ void SliceWaveform::timerCallback()
 
         repaint();
     }
+
+    if (noticeTicks > 0 && --noticeTicks == 0)
+        repaint();
 
     updatePlayheads();
 }

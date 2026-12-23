@@ -1430,6 +1430,119 @@ void TrackerEngine::setSample (int channel, SlicerSamplerPlugin::SampleBuffer bu
     sendChangeMessage();
 }
 
+TrackerEngine::AppendResult TrackerEngine::appendSamples (int channel, const juce::StringArray& files)
+{
+    AppendResult result;
+    auto& c = ch (channel);
+
+    if (isTakingSample() && takeChannel == channel)
+    {
+        result.message = "STOP SAMPLING FIRST";
+        return result;
+    }
+
+    const auto old = c.sample;
+    const int oldLength = old != nullptr ? old->getNumSamples() : 0;
+    double rate = oldLength > 0 ? c.sampleRate : 0.0;   // 0: the first file sets it
+    auto name = c.sampleName;
+
+    struct Part
+    {
+        SlicerSamplerPlugin::SampleBuffer buffer;
+        int start = 0, length = 0;
+    };
+
+    std::vector<Part> parts;
+    juce::StringArray unreadable;
+    int total = oldLength;
+    bool cut = false;
+
+    auto getRoom = [&] { return static_cast<int> (maxAppendedSeconds * rate) - total; };
+
+    for (const auto& path : files)
+    {
+        if (rate > 0.0 && getRoom() <= 0)
+        {
+            cut = true;
+            break;
+        }
+
+        const juce::File file (path);
+        auto decoded = decodeSample (engine.getAudioFileFormatManager().readFormatManager, file);
+
+        if (decoded.buffer == nullptr)
+        {
+            unreadable.add (file.getFileName());
+            continue;
+        }
+
+        if (rate <= 0.0)
+        {
+            rate = decoded.sampleRate;
+            name = file.getFileNameWithoutExtension();
+        }
+
+        const int fileLength = decoded.buffer->getNumSamples();
+        const int length = juce::jmin (fileLength, getRoom());
+        cut = cut || length < fileLength;
+        parts.push_back ({ std::move (decoded.buffer), total, length });
+        total += length;
+    }
+
+    juce::StringArray messages;
+
+    if (cut)
+        messages.add (parts.empty() ? "SAMPLE IS FULL (30 SECONDS)" : "CUT AT 30 SECONDS");
+
+    if (! unreadable.isEmpty())
+        messages.add ("CAN'T READ " + unreadable.joinIntoString (", "));
+
+    if (! parts.empty())
+    {
+        auto joined = std::make_shared<juce::AudioBuffer<float>> (2, total);
+
+        // Mono goes to both sides
+        auto copyIn = [&joined] (const juce::AudioBuffer<float>& source, int start, int length)
+        {
+            for (int side = 0; side < 2; ++side)
+                joined->copyFrom (side, start, source, juce::jmin (side, source.getNumChannels() - 1), 0, length);
+        };
+
+        if (oldLength > 0)
+            copyIn (*old, 0, oldLength);
+
+        auto slices = c.slices;
+
+        for (const auto& p : parts)
+        {
+            copyIn (*p.buffer, p.start, p.length);
+
+            if (p.start > 0)
+                slices.push_back (p.start);
+        }
+
+        const int start = c.rangeStart;
+        const bool trimmedEnd = c.rangeEnd < oldLength;
+        const int end = trimmedEnd ? c.rangeEnd : total;
+        const double bpm = c.sampleBpm;
+
+        if (static_cast<int> (slices.size()) > SlicerSamplerPlugin::maxSlices)
+            messages.add ("NO SLICES LEFT (" + juce::String (SlicerSamplerPlugin::maxSlices) + ")");
+
+        if (trimmedEnd)
+            messages.add ("MOVE THE E MARKER TO HEAR IT");
+
+        setSample (channel, std::move (joined), rate, name);
+        c.sampleBpm = bpm;
+        setSlices (channel, std::move (slices));
+        setSampleRange (channel, start, end);
+    }
+
+    result.numAdded = static_cast<int> (parts.size());
+    result.message = messages.joinIntoString (" - ");
+    return result;
+}
+
 juce::String TrackerEngine::startSampleTake (int channel)
 {
     if (getMode (channel) != Mode::sampler)
