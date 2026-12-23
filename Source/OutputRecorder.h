@@ -1,6 +1,7 @@
 #pragma once
 
 #include <JuceHeader.h>
+#include "StemTapPlugin.h"
 
 namespace lt
 {
@@ -19,14 +20,19 @@ namespace te = tracktion::engine;
     The audio is streamed to disk: a tap installed as Tracktion's global output processor copies
     each device block into a ThreadedWriter FIFO (~2 s), a background thread writes the file.
     Memory stays at the FIFO size however long the take; disk is ~17 MB/min (24-bit stereo, 48 kHz).
+
+    Multitrack (Format::multitrack): the take is a folder with Master.wav plus one file per track,
+    post-fader (StemTapPlugin). All the files are written from the output tap, so they're the same
+    length and in sync; tracks with less plugin latency are delayed like Tracktion does in the mix.
+    Tracks that stayed silent for the whole take leave no file.
 */
 class OutputRecorder  : private juce::Timer
 {
 public:
     static constexpr double tailSeconds = 5.0;
 
-    explicit OutputRecorder (te::DeviceManager& dm)
-        : deviceManager (dm)
+    OutputRecorder (te::DeviceManager& dm, StemBuffers& stemBuffers)
+        : deviceManager (dm), state (std::make_shared<State> (stemBuffers))
     {
         writerThread.startThread();
         deviceManager.setGlobalOutputAudioProcessor (std::make_unique<Tap> (state));
@@ -57,7 +63,7 @@ public:
     bool isArmed() const noexcept                   { return armed; }
 
     /** True while a take is being written (also during the tail after stop). */
-    bool isRecording() const noexcept               { return threadedWriter != nullptr; }
+    bool isRecording() const noexcept               { return threadedWriters[0] != nullptr; }
     bool isInTail() const noexcept                  { return isRecording() && tailing; }
 
     /** Length of the running take (or of the last one when stopped), in seconds. */
@@ -79,6 +85,7 @@ public:
         int bitsPerSample = 24;      ///< 16 or 24
         int sampleRate = 44100;      ///< 11025, 22050, 44100 or 48000
         bool stereo = true;          ///< false = mono (L+R average)
+        bool multitrack = false;     ///< true = a folder: Master.wav + one post-fader file per track
     };
 
     static constexpr std::array<int, 4> sampleRates { 11025, 22050, 44100, 48000 };
@@ -99,21 +106,24 @@ public:
         format = f;
     }
 
-    /** The last finished take (or the running one). */
+    /** The last finished take (or the running one): a WAV file, or a folder if it's multitrack. */
     juce::File getLastTake() const                  { return lastTake; }
 
     /** Called (message thread) when a take has been closed and is complete on disk. */
     std::function<void (const juce::File&)> onTakeFinished;
 
     //==============================================================================
+    /** How much to delay each track's audio, taken at its stem tap, to line it up with the device output. */
+    using StemDelays = std::array<int, static_cast<size_t> (StemBuffers::numTracks)>;
+
     /** Transport about to start: opens a new take when armed. Returns an error, or empty. */
-    juce::String transportStarted()
+    juce::String transportStarted (const StemDelays& stemDelays)
     {
         if (! armed)
             return {};
 
         closeTake();
-        return openTake();
+        return openTake (stemDelays);
     }
 
     /** Transport stopped: the take keeps going for tailSeconds, then closes itself. */
@@ -130,18 +140,6 @@ public:
 
 private:
     //==============================================================================
-    struct State
-    {
-        juce::SpinLock lock;                                        // guards writer (held briefly by open/close)
-        juce::AudioFormatWriter::ThreadedWriter* writer = nullptr;
-        std::atomic<juce::int64> samplesSeen { 0 };                  // device samples since start (rec or not)
-        std::atomic<juce::int64> samplesDropped { 0 };               // FIFO full (disk too slow)
-        std::atomic<double> sampleRate { 44100.0 };                  // device rate
-        std::atomic<double> outRate { 44100.0 };                     // file rate of the running take
-        std::atomic<bool> mono { false };
-        std::atomic<bool> resetResampler { true };
-    };
-
     /** RBJ low-pass biquad (anti-alias filter before downsampling). */
     struct Biquad
     {
@@ -167,52 +165,61 @@ private:
         float b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0, z1 = 0, z2 = 0;
     };
 
-    /** Runs at the very end of Tracktion's device callback, on the final output buffer. */
-    struct Tap  : public juce::AudioProcessor
+    /** One output file: rate / mono conversion, the latency delay (tracks only) and its FIFO. */
+    struct Stream
     {
-        explicit Tap (std::shared_ptr<State> s) : state (std::move (s)) {}
-
-        const juce::String getName() const override              { return "LondonTracker REC"; }
-        void prepareToPlay (double sr, int) override             { if (sr > 0) state->sampleRate = sr; }
-        void releaseResources() override                         {}
-
-        void processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) override
+        void prepare (juce::AudioFormatWriter::ThreadedWriter* w, double inRate, double fileRate, bool toMono, int delaySamples)
         {
-            const int num = buffer.getNumSamples();
-            state->samplesSeen += num;
+            writer = w;
+            outRate = fileRate;
+            mono = toMono;
+            owed = 0;
+            peak = 0.0f;
+            pos = 0.0;
+            prevL = prevR = 0.0f;
 
-            const juce::SpinLock::ScopedTryLockType sl (state->lock);
+            for (auto& f : lp)
+                f.setLowPass (inRate, juce::jmin (outRate * 0.45, inRate * 0.49));
 
-            if (! sl.isLocked() || state->writer == nullptr || buffer.getNumChannels() == 0)
+            delayL.assign (static_cast<size_t> (juce::jmax (0, delaySamples)), 0.0f);
+            delayR = delayL;
+            delayPos = 0;
+        }
+
+        /** Delays the block in place (tracks: to line up with the master). */
+        void applyDelay (float* l, float* r, int num) noexcept
+        {
+            if (delayL.empty())
                 return;
 
-            const float* l = buffer.getReadPointer (0);
-            const float* r = buffer.getNumChannels() > 1 ? buffer.getReadPointer (1) : l;
+            for (int i = 0; i < num; ++i)
+            {
+                std::swap (l[i], delayL[delayPos]);
+                std::swap (r[i], delayR[delayPos]);
 
-            if (l == nullptr) l = r;
-            if (r == nullptr) r = l;
+                if (++delayPos == delayL.size())
+                    delayPos = 0;
+            }
+        }
 
-            if (l == nullptr)
-                return;
+        void trackPeak (const float* l, const float* r, int num) noexcept
+        {
+            const auto rangeL = juce::FloatVectorOperations::findMinAndMax (l, num);
+            const auto rangeR = juce::FloatVectorOperations::findMinAndMax (r, num);
+            peak = juce::jmax (peak, juce::jmax (-rangeL.getStart(), rangeL.getEnd()),
+                                     juce::jmax (-rangeR.getStart(), rangeR.getEnd()));
+        }
 
-            const double inRate = state->sampleRate.load(), outRate = state->outRate.load();
-            const bool mono = state->mono.load();
+        /** Converts and queues a block. Returns the samples that didn't fit in the FIFO. */
+        int write (const float* l, const float* r, int num, double inRate) noexcept
+        {
             const bool convert = std::abs (inRate - outRate) > 0.5;
 
             if (! convert && ! mono)
-            {
-                const std::array<const float*, 3> chans { l, r, nullptr };
-
-                if (! state->writer->write (chans.data(), num))
-                    state->samplesDropped += num;
-
-                return;
-            }
-
-            if (state->resetResampler.exchange (false))
-                resetResampler (inRate, outRate);
+                return queue (l, r, num);
 
             const double step = inRate / outRate;
+            int dropped = 0;
 
             for (int start = 0; start < num; start += chunk)
             {
@@ -252,29 +259,134 @@ private:
                 }
 
                 if (outCount > 0)
-                {
-                    const std::array<const float*, 3> chans { outL.data(), outR.data(), nullptr };
-
-                    if (! state->writer->write (chans.data(), outCount))
-                        state->samplesDropped += outCount;
-                }
+                    dropped += queue (outL.data(), outR.data(), outCount);
             }
+
+            return dropped;
         }
 
-        void resetResampler (double inRate, double outRate)
-        {
-            pos = 0.0;
-            prevL = prevR = 0.0f;
+        juce::AudioFormatWriter::ThreadedWriter* writer = nullptr;
+        float peak = 0.0f;
 
-            for (auto& f : lp)
-                f.setLowPass (inRate, juce::jmin (outRate * 0.45, inRate * 0.49));
+    private:
+        /** Into the FIFO. What doesn't fit (disk too slow) is made up for with silence as soon as
+            there's room, so a file never slips against the others. */
+        int queue (const float* l, const float* r, int num) noexcept
+        {
+            while (owed > 0)
+            {
+                const auto n = static_cast<int> (juce::jmin (owed, static_cast<juce::int64> (silence.size())));
+                const std::array<const float*, 3> zeros { silence.data(), silence.data(), nullptr };
+
+                if (! writer->write (zeros.data(), n))
+                    break;
+
+                owed -= n;
+            }
+
+            const std::array<const float*, 3> chans { l, r, nullptr };
+
+            if (owed == 0 && writer->write (chans.data(), num))
+                return 0;
+
+            owed += num;
+            return num;
         }
 
         static constexpr int chunk = 512;
         std::vector<float> outL = std::vector<float> (8192), outR = std::vector<float> (8192);   // chunk / step + slack
+        std::array<float, 512> silence {};
         std::array<Biquad, 4> lp;
-        double pos = 0.0;
+        std::vector<float> delayL, delayR;
+        size_t delayPos = 0;
+        double outRate = 44100.0, pos = 0.0;
         float prevL = 0.0f, prevR = 0.0f;
+        bool mono = false;
+        juce::int64 owed = 0;
+    };
+
+    static constexpr size_t numStreams = 1 + static_cast<size_t> (StemBuffers::numTracks);   // master, tracks
+
+    struct State
+    {
+        explicit State (StemBuffers& s) : stems (s) {}
+
+        StemBuffers& stems;
+        juce::SpinLock lock;                                        // guards streams + multitrack (held briefly by open/close)
+        std::array<Stream, numStreams> streams;                      // [0] = master, writer nullptr = not recording
+        bool multitrack = false;
+        std::atomic<juce::int64> samplesSeen { 0 };                  // device samples since start (rec or not)
+        std::atomic<juce::int64> samplesDropped { 0 };               // FIFO full (disk too slow)
+        std::atomic<double> sampleRate { 44100.0 };                  // device rate
+    };
+
+    /** Runs at the very end of Tracktion's device callback, on the final output buffer. */
+    struct Tap  : public juce::AudioProcessor
+    {
+        explicit Tap (std::shared_ptr<State> s) : state (std::move (s)) {}
+
+        const juce::String getName() const override              { return "LondonTracker REC"; }
+        void prepareToPlay (double sr, int) override             { if (sr > 0) state->sampleRate = sr; }
+        void releaseResources() override                         {}
+
+        void processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) override
+        {
+            const int num = buffer.getNumSamples();
+            state->samplesSeen += num;
+
+            const juce::SpinLock::ScopedTryLockType sl (state->lock);
+            auto& stems = state->stems;
+            const bool recording = sl.isLocked() && state->streams[0].writer != nullptr;
+
+            if (recording)
+                writeBlock (buffer, num, state->multitrack);
+
+            for (auto& t : stems.tracks)   // ready for the next block, recording or not
+                t.fill.store (0, std::memory_order_release);
+        }
+
+        void writeBlock (const juce::AudioBuffer<float>& buffer, int num, bool withStems) noexcept
+        {
+            if (buffer.getNumChannels() == 0)
+                return;
+
+            const float* l = buffer.getReadPointer (0);
+            const float* r = buffer.getNumChannels() > 1 ? buffer.getReadPointer (1) : l;
+
+            if (l == nullptr) l = r;
+            if (r == nullptr) r = l;
+
+            if (l == nullptr)
+                return;
+
+            const double inRate = state->sampleRate.load();
+            auto& streams = state->streams;
+
+            if (withStems)
+                num = juce::jmin (num, StemBuffers::maxFrames);   // (never longer in practice; if so, the same cut for all files)
+
+            state->samplesDropped += streams[0].write (l, r, num, inRate);
+
+            if (! withStems)
+                return;
+
+            for (size_t i = 0; i < state->stems.tracks.size(); ++i)
+            {
+                auto& t = state->stems.tracks[i];
+                auto& stream = streams[i + 1];
+
+                // A track that wasn't processed (the graph is being rebuilt, MIDI OUT): silence
+                if (const int fill = t.fill.load (std::memory_order_acquire); fill < num)
+                {
+                    juce::FloatVectorOperations::clear (t.left.data() + fill, num - fill);
+                    juce::FloatVectorOperations::clear (t.right.data() + fill, num - fill);
+                }
+
+                stream.applyDelay (t.left.data(), t.right.data(), num);
+                stream.trackPeak (t.left.data(), t.right.data(), num);
+                state->samplesDropped += stream.write (t.left.data(), t.right.data(), num, inRate);
+            }
+        }
 
         double getTailLengthSeconds() const override             { return 0.0; }
         bool acceptsMidi() const override                        { return false; }
@@ -293,54 +405,94 @@ private:
     };
 
     //==============================================================================
-    juce::String openTake()
+    juce::String openTake (const StemDelays& stemDelays)
     {
         if (! folder.createDirectory())
             return "REC: can't create the folder " + folder.getFullPathName();
 
+        const bool multi = format.multitrack;
+        const bool overwrite = std::exchange (overwriteNext, false);
         const auto baseName = format.fileName.isNotEmpty() ? format.fileName
                                                            : "LondonTracker-" + juce::Time::getCurrentTime().formatted ("%Y-%m-%d-%H%M%S");
-        auto file = folder.getChildFile (baseName + ".wav");
+        juce::File take;
 
-        // never overwrites, except the first take after the user confirmed the name in the save dialog
-        if (! std::exchange (overwriteNext, false))
-            file = file.getNonexistentSibling();
-        else if (file.existsAsFile())
-            file.deleteFile();
+        if (multi)
+        {
+            take = folder.getChildFile (baseName).getNonexistentSibling();   // a folder is never overwritten
+
+            if (! take.createDirectory())
+                return "REC: can't create the folder " + take.getFullPathName();
+        }
+        else
+        {
+            take = folder.getChildFile (baseName + ".wav");
+
+            // never overwrites, except the first take after the user confirmed the name in the save dialog
+            if (! overwrite)
+                take = take.getNonexistentSibling();
+            else if (take.existsAsFile())
+                take.deleteFile();
+        }
 
         if (deviceManager.getSampleRate() > 0)
             state->sampleRate = deviceManager.getSampleRate();
 
+        const size_t numFiles = multi ? numStreams : 1;
+
+        for (size_t i = 0; i < numFiles; ++i)
+        {
+            files[i] = ! multi ? take : take.getChildFile (i == 0 ? juce::String ("Master.wav")
+                                                                  : "Track" + juce::String (static_cast<int> (i)) + ".wav");
+
+            if (auto error = openWriter (i); error.isNotEmpty())
+            {
+                for (size_t k = 0; k <= i; ++k)
+                {
+                    threadedWriters[k].reset();
+                    files[k].deleteFile();
+                }
+
+                if (multi)
+                    take.deleteFile();   // (only if empty)
+
+                return error;
+            }
+        }
+
+        const juce::SpinLock::ScopedLockType sl (state->lock);
+
+        for (size_t i = 0; i < numFiles; ++i)
+            state->streams[i].prepare (threadedWriters[i].get(), state->sampleRate.load(), static_cast<double> (format.sampleRate),
+                                       ! format.stereo, i == 0 ? 0 : stemDelays[i - 1]);
+
+        state->multitrack = multi;
+        state->samplesDropped = 0;
+        takeStartSample = state->samplesSeen.load();
+        lastTake = take;
+        takeIsMultitrack = multi;
+        tailing = false;
+        return {};
+    }
+
+    /** Creates files[i] and its threaded writer. Returns an error, or empty. */
+    juce::String openWriter (size_t i)
+    {
         const double sr = static_cast<double> (format.sampleRate);
-        std::unique_ptr<juce::OutputStream> out (file.createOutputStream());
+        std::unique_ptr<juce::OutputStream> out (files[i].createOutputStream());
 
         if (out == nullptr)
-            return "REC: can't write " + file.getFullPathName();
+            return "REC: can't write " + files[i].getFullPathName();
 
         auto writer = juce::WavAudioFormat().createWriterFor (out, juce::AudioFormatWriterOptions{}
                                                                        .withSampleRate (sr)
                                                                        .withNumChannels (format.stereo ? 2 : 1)
                                                                        .withBitsPerSample (format.bitsPerSample));
         if (writer == nullptr)
-        {
-            out.reset();
-            file.deleteFile();
             return "REC: can't create a WAV writer at " + juce::String (sr) + " Hz";
-        }
 
         // ~2 s of FIFO: plenty for the disk thread, ~0.8 MB at 48 kHz
-        threadedWriter = std::make_unique<juce::AudioFormatWriter::ThreadedWriter> (writer.release(), writerThread,
-                                                                                     juce::roundToInt (sr * 2.0));
-        state->samplesDropped = 0;
-        state->outRate = sr;
-        state->mono = ! format.stereo;
-        state->resetResampler = true;
-        takeStartSample = state->samplesSeen.load();
-        lastTake = file;
-        tailing = false;
-
-        const juce::SpinLock::ScopedLockType sl (state->lock);
-        state->writer = threadedWriter.get();
+        threadedWriters[i] = std::make_unique<juce::AudioFormatWriter::ThreadedWriter> (writer.release(), writerThread,
+                                                                                         juce::roundToInt (sr * 2.0));
         return {};
     }
 
@@ -349,16 +501,26 @@ private:
         stopTimer();
         tailing = false;
 
-        if (threadedWriter == nullptr)
+        if (! isRecording())
             return;
 
         {
             const juce::SpinLock::ScopedLockType sl (state->lock);
-            state->writer = nullptr;
+
+            for (auto& s : state->streams)
+                s.writer = nullptr;
         }
 
         takeEndSample = state->samplesSeen.load();
-        threadedWriter.reset();   // flushes what's left in the FIFO and finalises the WAV header
+
+        for (auto& w : threadedWriters)
+            w.reset();   // flushes what's left in the FIFO and finalises the WAV header
+
+        // Tracks that never made a sound (unused, muted, MIDI OUT) leave no file
+        if (takeIsMultitrack)
+            for (size_t i = 1; i < numStreams; ++i)
+                if (state->streams[i].peak < silencePeak)
+                    files[i].deleteFile();
 
         if (state->samplesDropped.load() > 0)
         {
@@ -389,14 +551,16 @@ private:
 
     //==============================================================================
     te::DeviceManager& deviceManager;
-    std::shared_ptr<State> state = std::make_shared<State>();
+    std::shared_ptr<State> state;
     juce::TimeSliceThread writerThread { "LondonTracker REC writer" };
-    std::unique_ptr<juce::AudioFormatWriter::ThreadedWriter> threadedWriter;
+    std::array<std::unique_ptr<juce::AudioFormatWriter::ThreadedWriter>, numStreams> threadedWriters;   // [0] = master / stereo mix
+    std::array<juce::File, numStreams> files;
+    static constexpr float silencePeak = 1.0e-5f;   // -100 dB
 
     juce::File folder = juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile ("LondonTracker");
     juce::File lastTake;
     Format format;
-    bool armed = false, tailing = false, overwriteNext = false;
+    bool armed = false, tailing = false, overwriteNext = false, takeIsMultitrack = false;
     juce::int64 takeStartSample = 0, takeEndSample = 0, tailStartSample = 0;
     double tailStartMs = 0;
 

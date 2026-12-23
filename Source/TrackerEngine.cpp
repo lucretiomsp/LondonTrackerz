@@ -13,6 +13,7 @@ TrackerEngine::TrackerEngine()
     engine.getPluginManager().createBuiltInType<TrackerSequencerPlugin>();
     engine.getPluginManager().createBuiltInType<SlicerSamplerPlugin>();
     engine.getPluginManager().createBuiltInType<ScopeTapPlugin>();
+    engine.getPluginManager().createBuiltInType<StemTapPlugin>();
 
     if (auto* ui = dynamic_cast<PluginUIBehaviour*> (&engine.getUIBehaviour()))
         ui->tracker = this;   // plugin windows: MIDI learn
@@ -56,12 +57,20 @@ TrackerEngine::TrackerEngine()
             c.scope = dynamic_cast<ScopeTapPlugin*> (p.get());
         }
 
-        jassert (c.slicer != nullptr && c.sequencer != nullptr && c.scope != nullptr);
+        // Stem tap right after volume/pan: the multitrack REC records post-fader
+        if (auto p = edit->getPluginCache().createNewPlugin (StemTapPlugin::xmlTypeName, {}))
+        {
+            c.track->pluginList.insertPlugin (p, c.track->pluginList.indexOf (c.track->getVolumePlugin()) + 1, nullptr);
+            c.stem = dynamic_cast<StemTapPlugin*> (p.get());
+        }
+
+        jassert (c.slicer != nullptr && c.sequencer != nullptr && c.scope != nullptr && c.stem != nullptr);
 
         c.sequencer->setPatternBank (&patterns);
         c.sequencer->setTrackIndex (i);
         c.sequencer->setGate (&gates[static_cast<size_t> (i)]);
         c.scope->setGate (&gates[static_cast<size_t> (i)]);
+        c.stem->setTarget (&stemBuffers, i);
         c.sequencer->setDestination (0, static_cast<uint8_t> (c.midiChannel - 1));
     }
 
@@ -70,7 +79,7 @@ TrackerEngine::TrackerEngine()
     ensureStereoOutput();
     updateOutputRouting();
     edit->getTransport().ensureContextAllocated();
-    recorder = std::make_unique<OutputRecorder> (engine.getDeviceManager());
+    recorder = std::make_unique<OutputRecorder> (engine.getDeviceManager(), stemBuffers);
     sampleRecorder = std::make_unique<SampleRecorder> (engine.getDeviceManager().deviceManager);
 
     if (cmajor::isAvailable())
@@ -152,6 +161,10 @@ TrackerEngine::~TrackerEngine()
         if (c.scope != nullptr)
             c.scope->setGate (nullptr);
 
+        if (c.stem != nullptr)
+            c.stem->setTarget (nullptr, 0);
+
+        c.stem = nullptr;
         c.scope = nullptr;
         c.sequencer = nullptr;
     }
@@ -176,7 +189,7 @@ void TrackerEngine::play (int fromRow)
     transport.setPosition (tracktion::TimePosition());
 
     // REC armed: a new take starts right before the transport does
-    if (auto error = recorder->transportStarted(); error.isNotEmpty() && onPluginError != nullptr)
+    if (auto error = recorder->transportStarted (getStemDelays()); error.isNotEmpty() && onPluginError != nullptr)
         onPluginError (error);
 
     transport.play (false);
@@ -190,6 +203,41 @@ void TrackerEngine::stop()
 
     edit->getTransport().stop (false, false);
     recorder->transportStopped();   // a running take rings out for its tail, then closes
+}
+
+// Tracktion delays the tracks with less plugin latency to line them up when it sums them, and the
+// master FX add theirs: both happen after the stem taps, so the recorder has to do the same
+OutputRecorder::StemDelays TrackerEngine::getStemDelays() const
+{
+    const double sr = engine.getDeviceManager().getSampleRate();
+
+    const auto getLatency = [sr] (const te::PluginList& list)
+    {
+        int samples = 0;
+
+        for (auto* p : list)
+            samples += juce::roundToInt (p->getLatencySeconds() * sr);   // (rounded per plugin, like PluginNode)
+
+        return samples;
+    };
+
+    OutputRecorder::StemDelays delays {};
+    int longest = 0;
+
+    for (size_t i = 0; i < channels.size(); ++i)
+    {
+        delays[i] = getLatency (channels[i].track->pluginList);
+
+        if (channels[i].mode != Mode::midiOut)   // (not part of the audio mix)
+            longest = juce::jmax (longest, delays[i]);
+    }
+
+    const int total = longest + getLatency (edit->getMasterPluginList());
+
+    for (auto& d : delays)
+        d = juce::jmax (0, total - d);
+
+    return delays;
 }
 
 const TrackerSequencerPlugin& TrackerEngine::getLeadSequencer() const

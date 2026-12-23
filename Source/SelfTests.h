@@ -13,7 +13,8 @@
       <app>         --miditest <out.txt>    MIDI OUT end to end through a virtual CoreMIDI port (live playback)
       <app>         --banktest <out.txt>    pattern banks: queued switches land at the pattern end (live playback) + <out.png>
       <app>         --rectest <out.txt>     REC: take opens on PLAY, closes 5 s after STOP (WAV checked), PLAY in the
-                                            tail = new take, disarm closes at once (live playback, takes in <out>_takes/)
+                                            tail = new take, disarm closes at once (live playback, takes in <out>_takes/);
+                                            multitrack take: files in sync, tracks add up to the master, silent ones dropped
       <app>         --slicekeystest <out.png>  slice keys mode: typed keys -> C-3 + C14 xx
       <app>         --midiintest <out.txt>  MIDI IN note entry through the IAC loopback
       <app>         --plugintest <plugin.vst3> <out.wav>
@@ -5250,6 +5251,52 @@ private:
 };
 
 //==============================================================================
+/** Delays its track and reports that as latency, like a look-ahead plugin (multitrack REC test). */
+class LatencyTestPlugin  : public te::Plugin
+{
+public:
+    static constexpr int delaySamples = 1000;
+
+    LatencyTestPlugin (te::PluginCreationInfo info) : te::Plugin (info) {}
+    ~LatencyTestPlugin() override                            { notifyListenersOfDeletion(); }
+
+    static const char* getPluginName()                       { return "Latency Test"; }
+    static inline const char* xmlTypeName = "softComputingTrackerLatencyTest";
+
+    juce::String getName() const override                    { return getPluginName(); }
+    juce::String getPluginType() override                    { return xmlTypeName; }
+    juce::String getSelectableDescription() override         { return getName(); }
+    BusLayout getBusses() const override                     { return BusLayout::singleStereoInOut(); }
+    int getNumOutputChannelsGivenInputs (int) override       { return 2; }
+    bool needsConstantBufferSize() override                  { return false; }
+    double getLatencySeconds() override                      { return delaySamples / rate; }
+    void initialise (const te::PluginInitialisationInfo& info) override { rate = info.sampleRate; }
+    void deinitialise() override                             {}
+    void restorePluginStateFromValueTree (const juce::ValueTree&) override {}
+
+    void applyToBuffer (const te::PluginRenderContext& fc) override
+    {
+        if (fc.destBuffer == nullptr)
+            return;
+
+        for (int i = 0; i < fc.bufferNumSamples; ++i)
+        {
+            for (int ch = 0; ch < juce::jmin (2, fc.destBuffer->getNumChannels()); ++ch)
+                std::swap (fc.destBuffer->getWritePointer (ch, fc.bufferStartSample)[i],
+                           ring[static_cast<size_t> (ch)][static_cast<size_t> (pos)]);
+
+            pos = (pos + 1) % delaySamples;
+        }
+    }
+
+private:
+    double rate = 44100.0;
+    int pos = 0;
+    std::array<std::array<float, static_cast<size_t> (delaySamples)>, 2> ring {};
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (LatencyTestPlugin)
+};
+
 /** REC, live playback: armed, PLAY opens a take, STOP keeps it going for the 5 s tail and then
     closes it (a stereo WAV at the device rate, ~2 s + 5 s long, sound in the played part);
     PLAY during the tail starts a new take; disarming closes a running take at once.
@@ -5273,7 +5320,7 @@ public:
         p.setLength (16);
 
         for (int row = 0; row < 16; row += 2)
-            p.setStep (row, 0, makeStep (60 + (row % 8), 0x30));   // moderate: overlapping plucks at 7F clip
+            p.setStep (0, row, makeStep (60 + (row % 8), 0x30));   // moderate: overlapping plucks at 7F clip
 
         engine.selectPattern (0);
         engine.setBpm (136.0);
@@ -5398,6 +5445,22 @@ private:
                     engine.stop();
                     check (! rec.isRecording(), "disarmed: STOP opens nothing");
                     check (takesDir.findChildFiles (juce::File::findFiles, false, "*.wav").size() == 3, "3 takes in the folder");
+                    startMultitrack();
+                    t0 = now;
+                    stage = 7;
+                }
+                break;
+
+            case 7:
+                if (elapsed >= 2.0)
+                {
+                    engine.stop();
+                    rec.setArmed (false);
+                    check (finished.size() == 4 && finished[3].isDirectory(), "multitrack: the take is a folder");
+
+                    if (finished.size() == 4)
+                        checkMultitrack (finished[3]);
+
                     finish();
                 }
                 break;
@@ -5405,6 +5468,106 @@ private:
             default:
                 break;
         }
+    }
+
+    /** Track 1 plain, track 2 quieter and panned, track 3 with a plugin that adds latency,
+        track 4 muted, the others empty. */
+    void startMultitrack()
+    {
+        auto& p = engine.getPattern (0);
+
+        for (int row = 0; row < 16; row += 4)
+        {
+            p.setStep (1, row + 1, makeStep (67, 0x30));
+            p.setStep (2, row + 3, makeStep (72, 0x30));
+            p.setStep (3, row + 2, makeStep (48, 0x30));
+        }
+
+        p.setMuted (3, true);
+        engine.setChannelGainDb (1, -6.0f);
+        engine.setChannelPan (1, -0.7f);
+
+        engine.getEngine().getPluginManager().createBuiltInType<LatencyTestPlugin>();
+        auto plugin = engine.getEdit().getPluginCache().createNewPlugin (LatencyTestPlugin::xmlTypeName, {});
+        te::getAudioTracks (engine.getEdit())[2]->pluginList.insertPlugin (plugin, 2, nullptr);   // behind [Sequencer] [Slicer]
+
+        auto& rec = engine.getRecorder();
+        auto f = rec.getFormat();
+        f.multitrack = true;
+        f.fileName = "multi";
+        rec.setFormat (f);
+        rec.setArmed (true);
+        engine.play (0);
+        check (rec.isRecording() && rec.getLastTake().getFileName() == "multi", "multitrack: PLAY opens a folder");
+        check (rec.getLastTake().findChildFiles (juce::File::findFiles, false, "*.wav").size() == 9, "master + 8 tracks being written");
+    }
+
+    void checkMultitrack (const juce::File& dir)
+    {
+        juce::StringArray names;
+
+        for (const auto& f : dir.findChildFiles (juce::File::findFiles, false))
+            names.add (f.getFileName());
+
+        names.sort (false);
+        check (names.joinIntoString (" ") == "Master.wav Track1.wav Track2.wav Track3.wav",
+               "silent, muted and empty tracks dropped: " + names.joinIntoString (" "));
+
+        juce::AudioFormatManager fm;
+        fm.registerBasicFormats();
+        std::vector<juce::AudioBuffer<float>> audio;
+
+        for (const auto& name : names)
+        {
+            std::unique_ptr<juce::AudioFormatReader> reader (fm.createReaderFor (dir.getChildFile (name)));
+
+            if (reader == nullptr)
+            {
+                check (false, "readable: " + name);
+                return;
+            }
+
+            const auto length = static_cast<int> (reader->lengthInSamples);
+            audio.emplace_back (2, length);
+            reader->read (&audio.back(), 0, length, 0, true, true);
+            log.add ("        " + name + ": " + juce::String (length) + " samples, peak "
+                     + juce::String (juce::Decibels::gainToDecibels (audio.back().getMagnitude (0, length)), 1) + " dB");
+        }
+
+        if (audio.size() != 4)
+            return;
+
+        const int length = audio[0].getNumSamples();
+        const bool sameLength = length > 0 && std::all_of (audio.begin(), audio.end(),
+                                                           [length] (const auto& b) { return b.getNumSamples() == length; });
+        check (sameLength, "all files the same length");
+
+        if (! sameLength)
+            return;
+
+        check (audio[2].getRMSLevel (0, 0, length) > 1.5f * audio[2].getRMSLevel (1, 0, length), "post fader: track 2 is panned left");
+
+        // The tracks add up to the master, but for its fader: any slip or latency error leaves a residue
+        juce::AudioBuffer<float> sum (2, length);
+        sum.clear();
+
+        for (size_t i = 1; i < audio.size(); ++i)
+            for (int ch = 0; ch < 2; ++ch)
+                sum.addFrom (ch, 0, audio[i], ch, 0, length);
+
+        const float gain = juce::Decibels::decibelsToGain (TrackerEngine::defaultMasterGainDb);
+        double residue = 0, total = 0;
+
+        for (int ch = 0; ch < 2; ++ch)
+            for (int i = 0; i < length; ++i)
+            {
+                const double m = static_cast<double> (audio[0].getSample (ch, i));
+                residue += juce::square (m - static_cast<double> (sum.getSample (ch, i) * gain));
+                total += m * m;
+            }
+
+        const double dB = 10.0 * std::log10 (juce::jmax (1.0e-20, residue) / juce::jmax (1.0e-20, total));
+        check (total > 0 && dB < -60.0, "tracks add up to the master, plugin latency included (residue " + juce::String (dB, 1) + " dB)");
     }
 
     /** Opens a take: stereo, device rate, ~expectedSeconds long, not silent at the start. */

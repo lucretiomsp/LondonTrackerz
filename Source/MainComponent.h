@@ -158,7 +158,8 @@ private:
     static constexpr int lengthUndoId = 1;
     static constexpr int swingUndoId = 2;
     static constexpr const char* recNameKey = "londonTrackerRecName", *recBitsKey = "londonTrackerRecBits",
-                                 *recRateKey = "londonTrackerRecRate", *recStereoKey = "londonTrackerRecStereo";
+                                 *recRateKey = "londonTrackerRecRate", *recStereoKey = "londonTrackerRecStereo",
+                                 *recMultiKey = "londonTrackerRecMultitrack";
     static constexpr const char* recFolderKey = "londonTrackerRecFolder";   // PropertiesFile: REC takes folder   // PatternEditor::performUndoable mergeId of LENGTH box changes
 
     juce::String getProjectName() const;

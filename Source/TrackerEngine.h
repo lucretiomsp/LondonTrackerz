@@ -3,6 +3,7 @@
 #include "TrackerSequencerPlugin.h"
 #include "SlicerSamplerPlugin.h"
 #include "ScopeTapPlugin.h"
+#include "StemTapPlugin.h"
 #include "OutputRecorder.h"
 #include "SampleRecorder.h"
 #include "PluginHosting.h"
@@ -67,8 +68,8 @@ public:
     void setMetronome (bool on);
     bool isMetronome() const;
 
-    /** REC: when armed, play() starts a WAV take of the device output and stop() ends it
-        after a 5 s tail (see OutputRecorder). */
+    /** REC: when armed, play() starts a WAV take of the device output (multitrack: plus one file
+        per track, post-fader) and stop() ends it after a 5 s tail (see OutputRecorder). */
     OutputRecorder& getRecorder() noexcept          { return *recorder; }
 
     /** TAKE SAMPLE: records the audio input into a sampler channel's sample. The sample is updated
@@ -404,6 +405,7 @@ private:
         juce::ReferenceCountedObjectPtr<TrackerSequencerPlugin> sequencer;
         juce::ReferenceCountedObjectPtr<SlicerSamplerPlugin> slicer;
         juce::ReferenceCountedObjectPtr<ScopeTapPlugin> scope;   // after the slicer: instrument & FX get inserted before it
+        juce::ReferenceCountedObjectPtr<StemTapPlugin> stem;     // after volume/pan: multitrack REC
         te::ExternalPlugin::Ptr instrument;
         std::array<te::ExternalPlugin::Ptr, maxEffects> effects;
         std::array<bool, maxEffects> effectBypassed {};
@@ -427,12 +429,14 @@ private:
     te::Engine engine { ProjectInfo::projectName, std::make_unique<PluginUIBehaviour>(),
                         std::make_unique<TrackerEngineBehaviour>() };
     PatternBank patterns;
+    StemBuffers stemBuffers;   // stem taps -> recorder
     std::unique_ptr<te::Edit> edit;
     std::unique_ptr<OutputRecorder> recorder;
     std::unique_ptr<SampleRecorder> sampleRecorder;
     std::unique_ptr<PluginAutoScanner> autoScan;
     std::vector<std::function<void()>> pluginScanDoneCallbacks;
     int takeChannel = 0;
+    OutputRecorder::StemDelays getStemDelays() const;
     std::array<Channel, numChannels> channels;
     std::array<TrackGate, numChannels> gates;   // each track's mute gate: sequencer -> scope tap
     juce::String midiOutputId;

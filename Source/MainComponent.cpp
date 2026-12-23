@@ -51,7 +51,7 @@ MainComponent::MainComponent (TrackerEngine& e)
     playButton.onClick    = [this] { engine.play (0); syncFromEditor(); restorePatternFocus(); };
     playRowButton.onClick = [this] { engine.play (patternEditor.getCursorRow()); syncFromEditor(); restorePatternFocus(); };
     stopButton.onClick    = [this] { engine.stop(); syncFromEditor(); restorePatternFocus(); };
-    recButton.setTooltip ("Record the master output to a WAV file - click for the file name, bit depth, sample rate, mono / stereo and arming");
+    recButton.setTooltip ("Record the master output to a WAV file, or every track to its own file - click for stereo mix / multitrack, file name, format and arming");
     recButton.onClick     = [this]
     {
         recRightClick = false;
@@ -209,6 +209,7 @@ MainComponent::MainComponent (TrackerEngine& e)
         f.bitsPerSample = props->getIntValue (recBitsKey, f.bitsPerSample);
         f.sampleRate = props->getIntValue (recRateKey, f.sampleRate);
         f.stereo     = props->getBoolValue (recStereoKey, f.stereo);
+        f.multitrack = props->getBoolValue (recMultiKey, f.multitrack);
 
         if (! std::any_of (std::begin (lt::OutputRecorder::sampleRates), std::end (lt::OutputRecorder::sampleRates),
                            [&] (int r) { return r == f.sampleRate; }))
@@ -495,7 +496,7 @@ void MainComponent::mouseDown (const juce::MouseEvent& e)
 void MainComponent::updateRecButton()
 {
     const auto& rec = engine.getRecorder();
-    juce::String text ("REC OUT");
+    juce::String text (rec.getFormat().multitrack ? "REC MULTI" : "REC OUT");
 
     if (rec.isRecording())
     {
@@ -537,7 +538,10 @@ void MainComponent::showRecordMenu()
             props->setValue (recBitsKey, f.bitsPerSample);
             props->setValue (recRateKey, f.sampleRate);
             props->setValue (recStereoKey, f.stereo);
+            props->setValue (recMultiKey, f.multitrack);
         }
+
+        updateRecButton();
     };
 
     juce::PopupMenu m;
@@ -549,14 +553,19 @@ void MainComponent::showRecordMenu()
     });
     m.addSeparator();
 
-    m.addItem ("Save as:  " + (fmt.fileName.isNotEmpty() ? fmt.fileName + ".wav" : juce::String ("LondonTracker-<date>-<time>.wav")) + "...",
+    // a stereo mix is a .wav file, a multitrack take a folder of them
+    m.addItem ("Save as:  " + (fmt.fileName.isNotEmpty() ? fmt.fileName : juce::String ("LondonTracker-<date>-<time>"))
+                   + (fmt.multitrack ? "/" : ".wav") + "...",
                idle, false, [this, &rec, fmt, setFormat]
     {
         // native save dialog: picks the folder and the file name in one go
-        const auto start = rec.getFolder().getChildFile ((fmt.fileName.isNotEmpty() ? fmt.fileName : juce::String ("LondonTracker")) + ".wav");
+        const auto start = rec.getFolder().getChildFile ((fmt.fileName.isNotEmpty() ? fmt.fileName : juce::String ("LondonTracker"))
+                                                             + (fmt.multitrack ? "" : ".wav"));
         rec.getFolder().createDirectory();
 
-        chooser = std::make_shared<juce::FileChooser> ("REC OUT - save the recording as", start, "*.wav");
+        chooser = std::make_shared<juce::FileChooser> (fmt.multitrack ? "REC OUT - folder name for the multitrack recording"
+                                                                           : "REC OUT - save the recording as",
+                                                       start, fmt.multitrack ? "*" : "*.wav");
         chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
                                   | juce::FileBrowserComponent::warnAboutOverwriting,
                               [this, &rec, fmt, setFormat] (const juce::FileChooser& fc)
@@ -566,18 +575,21 @@ void MainComponent::showRecordMenu()
             if (file != juce::File())
             {
                 auto f = fmt;
-                f.fileName = file.getFileNameWithoutExtension();
+                f.fileName = file.getFileName();   // (setFormat drops ".wav")
                 setFormat (f);
                 rec.setFolder (file.getParentDirectory());
                 engine.getEngine().getPropertyStorage().getPropertiesFile().setValue (recFolderKey, file.getParentDirectory().getFullPathName());
-                rec.setOverwrite (true);   // the user confirmed the name in the dialog
+                rec.setOverwrite (! fmt.multitrack);   // the user confirmed the name in the dialog
             }
 
             restorePatternFocus();
         });
     });
 
-    juce::PopupMenu bits, rates, chans;
+    juce::PopupMenu tracks, bits, rates, chans;
+
+    tracks.addItem ("Stereo mix (one file)", idle, ! fmt.multitrack, [fmt, setFormat] { auto f = fmt; f.multitrack = false; setFormat (f); });
+    tracks.addItem ("Multitrack (master + one file per track)", idle, fmt.multitrack, [fmt, setFormat] { auto f = fmt; f.multitrack = true; setFormat (f); });
 
     for (int b : { 16, 24 })
         bits.addItem (juce::String (b) + " bit", idle, fmt.bitsPerSample == b, [fmt, setFormat, b] { auto f = fmt; f.bitsPerSample = b; setFormat (f); });
@@ -588,12 +600,13 @@ void MainComponent::showRecordMenu()
     chans.addItem ("Stereo", idle, fmt.stereo,  [fmt, setFormat] { auto f = fmt; f.stereo = true;  setFormat (f); });
     chans.addItem ("Mono (L+R)", idle, ! fmt.stereo, [fmt, setFormat] { auto f = fmt; f.stereo = false; setFormat (f); });
 
+    m.addSubMenu (juce::String ("Record:  ") + (fmt.multitrack ? "multitrack" : "stereo mix"), tracks, idle);
     m.addSubMenu ("Bit depth:  " + juce::String (fmt.bitsPerSample) + " bit", bits, idle);
     m.addSubMenu ("Sample rate:  " + juce::String (fmt.sampleRate) + " Hz", rates, idle);
     m.addSubMenu (juce::String ("Channels:  ") + (fmt.stereo ? "stereo" : "mono"), chans, idle);
     m.addSeparator();
     m.addItem ("Reveal last take" + (last != juce::File() ? "  (" + last.getFileName() + ")" : juce::String()),
-               last.existsAsFile() && ! rec.isRecording(), false, [last] { last.revealToUser(); });
+               last.exists() && ! rec.isRecording(), false, [last] { last.revealToUser(); });
     m.addItem ("Open takes folder", [&rec]
     {
         rec.getFolder().createDirectory();
