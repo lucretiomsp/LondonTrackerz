@@ -614,7 +614,7 @@ te::ExternalPlugin::Ptr TrackerEngine::createExternalPlugin (const juce::PluginD
 {
     if (cmajor::isPatch (desc) && ! cmajor::isAvailable())
     {
-        error = "Cmajor runtime (libCmajPerformer.dylib) not found - install Cmajor to play " + desc.name;
+        error = "Can't load " + desc.name + ": the Cmajor engine is missing (see the INSTR / FX menu)";
         return {};
     }
 

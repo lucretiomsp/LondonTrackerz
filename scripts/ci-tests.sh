@@ -6,6 +6,7 @@
 #
 # Every test runs even if an earlier one failed; the exit code is 1 if any gating test failed.
 # LT_TEST_OPTIONAL="name name ..." lists tests whose failure is only reported (not gating).
+# LT_TEST_CMAJOR=1 adds the Cmajor tests (for a build with Cmajor support and its engine bundled).
 set -u
 
 APP="${1:?usage: ci-tests.sh <app executable> [output dir]}"
@@ -86,6 +87,13 @@ run snapshot     snapshot.png   --snapshot      "$OUT/snapshot.png"
 run helpsnapshot helpsnapshot.png --helpsnapshot "$OUT/helpsnapshot.png"
 run render       render.wav     --render        "$OUT/render.wav"
 check_wav_audible render-audible "$OUT/render.wav"
+
+# --- Cmajor: the bundled engine loads, the bundled patches are found, build and make sound --------
+if [ "${LT_TEST_CMAJOR:-0}" = 1 ]; then
+    run cmajor       cmajor.txt     --cmajortest     "$OUT/cmajor.txt"
+    check_wav_audible cmajor-audible "$OUT/cmajor.wav"
+    run cmajorview   cmajorview.txt --cmajorviewtest "$OUT/cmajorview.txt"
+fi
 
 echo
 echo "passed: ${#PASSED[@]}   failed: ${#FAILED[@]}   optional-failed: ${#WARNED[@]}"

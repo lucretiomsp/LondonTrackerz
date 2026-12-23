@@ -16,7 +16,7 @@ public:
                 || cl.contains ("--plugintest") || cl.contains ("--fxtest") || cl.contains ("--projecttest")
                 || cl.contains ("--cctest") || cl.contains ("--mutesolotest") || cl.contains ("--rangetest")
                 || cl.contains ("--scopetest") || cl.contains ("--projectload") || cl.contains ("--undotest") || cl.contains ("--transposetest") || cl.contains ("--fadetest") || cl.contains ("--randomtest")
-                || cl.contains ("--duplicatetest") || cl.contains ("--swingtest") || cl.contains ("--patternmutetest") || cl.contains ("--sliceundotest") || cl.contains ("--appendtest") || cl.contains ("--samplepreviewtest") || cl.contains ("--cmajorviewtest") || cl.contains ("--scaletest")
+                || cl.contains ("--duplicatetest") || cl.contains ("--swingtest") || cl.contains ("--patternmutetest") || cl.contains ("--sliceundotest") || cl.contains ("--appendtest") || cl.contains ("--samplepreviewtest") || cl.contains ("--cmajorviewtest") || cl.contains ("--cmajortest") || cl.contains ("--scaletest")
                 || cl.contains ("--filltest") || cl.contains ("--menuhovertest") || cl.contains ("--mixertest") || cl.contains ("--monotest") || cl.contains ("--liveplugintest")
                 || cl.contains ("--melodictest") || cl.contains ("--chordtest") || cl.contains ("--playheadtest") || cl.contains ("--tunetest")
                 || cl.contains ("--detecttest") || cl.contains ("--midiexporttest") || cl.contains ("--autoscantest");
@@ -240,6 +240,13 @@ private:
         {
             const bool ok = lt::selftest::runPluginTest (*trackerEngine, argFile (i), argFile (i + 1));
             setApplicationReturnValue (ok ? 0 : 1);
+            quit();
+            return true;
+        }
+
+        if (auto i = args.indexOf ("--cmajortest"); i >= 0)
+        {
+            setApplicationReturnValue (lt::selftest::runCmajorTest (*trackerEngine, argFile (i)) ? 0 : 1);
             quit();
             return true;
         }

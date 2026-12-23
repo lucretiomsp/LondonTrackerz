@@ -24,6 +24,8 @@
       <app>         --monotest <out.wav> [instrument]
                                             mono policy: a mono-output instrument (default: bundled TX81Z) renders centred
                                             (L == R, neither silent) and the mixer pan still places it
+      <app>         --cmajortest <out.txt>  the bundled Cmajor engine loads, every bundled patch is in the plugin menus
+                                            and builds, TX81Z is audible in a render (<out.wav>)
       <app>         --projecttest <out.ltproj> [instrument.vst3 [effect.vst3]]
                                             .ltproj save -> reset -> load round trip: state, sample audio, plugin params, render
       <app>         --projectload <in.ltproj> <out.wav>
@@ -2198,6 +2200,116 @@ inline std::optional<juce::PluginDescription> scanFirstPlugin (TrackerEngine& en
     }
 
     return std::nullopt;
+}
+
+/** Cmajor as shipped: the engine in the app itself loads (not one installed on this machine), the
+    startup scan put every bundled patch in the instrument / FX menus, all of them build, and TX81Z
+    is heard in an offline render. */
+inline bool runCmajorTest (TrackerEngine& engine, const juce::File& outTxt)
+{
+    juce::StringArray report;
+    bool ok = true;
+
+    auto check = [&] (bool condition, const juce::String& what)
+    {
+        report.add ((condition ? "ok    " : "FAIL  ") + what);
+        std::cout << report[report.size() - 1] << std::endl;
+        ok = ok && condition;
+        return condition;
+    };
+
+    auto finish = [&]
+    {
+        report.add (ok ? "cmajortest PASSED" : "cmajortest FAILED");
+        std::cout << report[report.size() - 1] << std::endl;
+        outTxt.replaceWithText (report.joinIntoString ("\n") + "\n");
+        return ok;
+    };
+
+    constexpr int buildTimeoutMs = 120000;   // CI machines are slow
+
+    if (! check (cmajor::isAvailable(), "engine loaded" + (cmajor::isAvailable() ? " (" + cmajor::getVersion() + ")"
+                                                                                 : ": " + cmajor::getUnavailableReason())))
+        return finish();
+
+    const auto runtime = cmajor::getRuntimeFile();
+    const auto appFolder = juce::File::getSpecialLocation (juce::File::currentExecutableFile).getParentDirectory();
+   #if JUCE_MAC
+    check (runtime.isAChildOf (appFolder.getParentDirectory()), "it is the bundled one: " + runtime.getFullPathName());
+   #else
+    check (runtime.getParentDirectory() == appFolder, "it is the bundled one: " + runtime.getFullPathName());
+   #endif
+
+    // --- every bundled patch was found by the startup scan and is offered in the menus
+    const auto manifests = cmajor::getBundledPatchesFolder().findChildFiles (juce::File::findFiles, true, "*.cmajorpatch");
+    const auto known = engine.getEngine().getPluginManager().knownPluginList.getTypes();
+    const auto instruments = engine.getAvailableInstruments();
+    const auto effects = engine.getAvailableEffects();
+    juce::Array<juce::PluginDescription> bundled;
+    std::optional<juce::PluginDescription> tx81z;
+
+    check (! manifests.isEmpty(), juce::String (manifests.size()) + " patches bundled");
+
+    for (const auto& manifest : manifests)
+    {
+        const auto found = std::find_if (known.begin(), known.end(), [&manifest] (const auto& d)
+        {
+            return cmajor::isPatch (d) && cmajor::getPatchFile (d) == manifest;
+        });
+
+        if (! check (found != known.end(), manifest.getFileName() + " scanned"))
+            continue;
+
+        const auto& menu = found->isInstrument ? instruments : effects;
+        const bool offered = std::any_of (menu.begin(), menu.end(), [&found] (const auto& d)
+        {
+            return cmajor::isPatch (d) && d.name == found->name;
+        });
+
+        check (offered, found->name + (found->isInstrument ? " in the instrument menu" : " in the FX menu"));
+        bundled.add (*found);
+
+        if (manifest.getFileName() == "TX81Z.cmajorpatch")
+            tx81z = *found;
+    }
+
+    // --- TX81Z plays
+    if (check (tx81z.has_value(), "TX81Z is bundled"))
+    {
+        fillDemoPattern (engine.getPattern());
+
+        for (int t = 0; t < 3; ++t)
+        {
+            const auto error = engine.loadInstrument (t, *tx81z);
+            check (error.isEmpty(), "TX81Z on track " + juce::String (t + 1) + (error.isEmpty() ? juce::String() : ": " + error));
+
+            if (auto* p = engine.getInstrument (t))
+                check (cmajor::waitUntilPlayable (*p, buildTimeoutMs), "built");
+        }
+
+        const auto wav = outTxt.withFileExtension ("wav");
+        wav.deleteFile();
+        const bool rendered = ok && engine.renderToFile (wav, 4.0);
+
+        if (check (rendered, "render"))
+        {
+            const auto audio = readWav (wav);
+            const auto peak = audio.getMagnitude (0, audio.getNumSamples());
+            check (peak > 0.001f, "TX81Z is audible (peak " + juce::String (peak, 4) + ")");
+        }
+    }
+
+    // --- all the others build too
+    for (const auto& d : bundled)
+    {
+        const auto error = d.isInstrument ? engine.loadInstrument (0, d) : engine.loadEffect (0, 0, d);
+        auto* p = d.isInstrument ? engine.getInstrument (0) : engine.getEffect (0, 0);
+
+        check (error.isEmpty() && p != nullptr && cmajor::waitUntilPlayable (*p, buildTimeoutMs),
+               d.name + " builds" + (error.isEmpty() ? juce::String() : ": " + error));
+    }
+
+    return finish();
 }
 
 /** Live notes (typed / MIDI IN) on a Cmajor instrument, with real playback and the plugin window: they must

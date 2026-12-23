@@ -8,12 +8,15 @@ namespace te = tracktion::engine;
 
     The patch format itself is Tracktion's (TRACKTION_ENABLE_CMAJOR): patches appear in the
     plugin list with format "Cmajor" and load as te::ExternalPlugin, exactly like VST3 / AU.
-    What this adds is the JIT runtime, libCmajPerformer.dylib, which has to be loaded before
+    What this adds is the JIT runtime (libCmajPerformer.dylib / CmajPerformer.dll), which has to be loaded before
     any patch can be instantiated. It is looked for, in order:
         1. Soft Computing Tracker.app/Contents/Frameworks   (bundled by the build)
         2. ~/Library/Audio/Plug-Ins/VST3, /Library/Audio/Plug-Ins/VST3   (Cmajor's installer)
         3. /usr/local/lib, /opt/homebrew/lib
-    Without it the app runs as before, just without Cmajor patches.
+    On Windows: next to the exe (bundled by the build, with the VC++ runtime DLLs it needs), then
+    where Cmajor's installer puts it (Common Files/VST3/CmajPlugin.vst3) and Program Files/Cmajor.
+    Without it the app runs as before, just without Cmajor patches; the plugin menus say why
+    (getUnavailableReason()).
 
     Patches are picked up from ~/Library/Audio/Plug-Ins/Cmajor, /Library/Audio/Plug-Ins/Cmajor and
     the ones bundled in Soft Computing Tracker.app/Contents/Resources/CmajorPatches (copied from the repo's
@@ -34,7 +37,10 @@ namespace lt::cmajor
 
     bool isAvailable();
     juce::String getVersion();          // runtime version, or {} if not loaded
-    juce::File getRuntimeFile();        // the dylib that was loaded, or {}
+    juce::File getRuntimeFile();        // the dylib / DLL that was loaded, or {}
+
+    /** Why Cmajor patches can't be used, as a message for the user; {} if they can. */
+    juce::String getUnavailableReason();
 
     bool isPatch (const juce::PluginDescription&);
 

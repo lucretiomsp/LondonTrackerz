@@ -12,6 +12,7 @@ namespace lt::cmajor
 namespace
 {
     juce::File loadedRuntime;
+    juce::File unloadableRuntime;   // found, but the system refused to load it
 
     juce::Array<juce::File> getRuntimeCandidates()
     {
@@ -19,12 +20,12 @@ namespace
         // CmajPerformer.dll: next to the exe, or where Cmajor's installer / plugins put it
         const auto dll = juce::String ("CmajPerformer.dll");
         const auto exeFolder = juce::File::getSpecialLocation (juce::File::currentExecutableFile).getParentDirectory();
-        const auto common = juce::File::getSpecialLocation (juce::File::globalApplicationsDirectoryX86)
-                                .getParentDirectory().getChildFile ("Common Files");   // C:\Program Files\Common Files
         const auto programs = juce::File::getSpecialLocation (juce::File::globalApplicationsDirectory);
+        const auto vst3 = programs.getChildFile ("Common Files").getChildFile ("VST3");
 
         return { exeFolder.getChildFile (dll),
-                 common.getChildFile ("VST3").getChildFile (dll),
+                 vst3.getChildFile ("CmajPlugin.vst3/Contents/x86_64-win").getChildFile (dll),   // Cmajor's installer
+                 vst3.getChildFile (dll),
                  programs.getChildFile ("Cmajor").getChildFile (dll),
                  programs.getChildFile ("Cmajor").getChildFile ("bin").getChildFile (dll) };
        #else
@@ -74,6 +75,24 @@ namespace
     }
 }
 
+namespace
+{
+    bool loadRuntime (const juce::File& f)
+    {
+       #if JUCE_WINDOWS
+        // Cmajor opens the DLL with LoadLibraryA, which fails on paths with characters outside the
+        // system code page (e.g. a user name). Load it by its Unicode path first; its plain name then
+        // refers to the module already loaded.
+        static juce::DynamicLibrary preloaded;
+
+        return preloaded.open (f.getFullPathName())
+                && ::cmaj::Library::initialise (f.getFileName().toStdString());
+       #else
+        return ::cmaj::Library::initialise (f.getFullPathName().toStdString());
+       #endif
+    }
+}
+
 bool initialise()
 {
     ::cmaj::softComputingTrackerResourceOverride = getResourceOverride;
@@ -83,15 +102,21 @@ bool initialise()
 
     for (const auto& f : getRuntimeCandidates())
     {
-        if (f.existsAsFile() && ::cmaj::Library::initialise (f.getFullPathName().toStdString()))
+        if (! f.existsAsFile())
+            continue;
+
+        if (loadRuntime (f))
         {
             loadedRuntime = f;
             juce::Logger::writeToLog ("Cmajor " + getVersion() + " runtime: " + f.getFullPathName());
             return true;
         }
+
+        if (unloadableRuntime == juce::File())
+            unloadableRuntime = f;
     }
 
-    juce::Logger::writeToLog ("Cmajor runtime (libCmajPerformer.dylib / CmajPerformer.dll) not found - Cmajor patches disabled");
+    juce::Logger::writeToLog (getUnavailableReason());
     return false;
 }
 
@@ -145,6 +170,30 @@ bool hasWebResource (const juce::String&, const juce::File&)            { return
 #endif
 
 juce::File getRuntimeFile()     { return loadedRuntime; }
+
+juce::String getUnavailableReason()
+{
+    if (isAvailable())
+        return {};
+
+    if (! isCompiledIn())
+        return "This version of Soft Computing Tracker was built without Cmajor support, so Cmajor "
+               "instruments and effects can't be used. Download the version with Cmajor.";
+
+    if (unloadableRuntime != juce::File())
+        return "The Cmajor engine was found but couldn't be loaded:\n" + unloadableRuntime.getFullPathName()
+                 + "\n\nReinstall Soft Computing Tracker."
+                #if JUCE_WINDOWS
+                 + " If that doesn't help, install the Microsoft Visual C++ Redistributable (x64)."
+                #endif
+                 ;
+
+    const auto candidates = getRuntimeCandidates();
+
+    return "The Cmajor engine (" + candidates.getFirst().getFileName() + ") is missing, so Cmajor instruments "
+           "and effects can't be used.\n\nIt should be here:\n" + candidates.getFirst().getFullPathName()
+             + "\n\nReinstall Soft Computing Tracker, or install Cmajor from https://cmajor.dev, then restart.";
+}
 
 bool waitUntilPlayable (te::Plugin& p, int timeoutMs)
 {

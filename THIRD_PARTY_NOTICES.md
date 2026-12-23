@@ -42,8 +42,11 @@ inside applications permitted by EULA §1.3).
 https://github.com/cmajor-lang/cmajor — `licenses/Cmajor-LICENSE.md`, `licenses/Cmajor-EULA.md`.
 
 - Cmajor API/helper headers (modified at build time, see `LICENSING.md` §3)
-- `libCmajPerformer.dylib` 1.0.2616 (Contents/Frameworks), includes LLVM
+- `libCmajPerformer.dylib` 1.0.2616 (Contents/Frameworks), on Windows
+  `CmajPerformer.dll` 1.0.2616 (next to the exe), includes LLVM
   (Apache-2.0 with LLVM exception)
+- Windows only: `msvcp140.dll`, `vcruntime140.dll`, `vcruntime140_1.dll`, which
+  `CmajPerformer.dll` needs — (C) Microsoft, Visual C++ Redistributable files
 - Bundled patches in Contents/Resources/CmajorPatches, all Copyright (C) 2024
   Cmajor Software Ltd, GPLv3: **Pro54**, **TX81Z**, **StereoDelay**
 - Generic patch view (Contents/Resources/CmajorViews) — derived from Cmajor's

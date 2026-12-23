@@ -47,8 +47,8 @@ tagged with the release version, together with:
   `patches/tracktion_engine-be4a6a0c.patch`;
 - JUCE 9.0.5 as vendored inside that Tracktion Engine revision;
 - the Cmajor sources (https://github.com/cmajor-lang/cmajor). The bundled
-  runtime `libCmajPerformer.dylib` is version 1.0.2616, built by Cmajor Software
-  Ltd from `tools/CmajDLL` of that repository;
+  runtime (`libCmajPerformer.dylib`, on Windows `CmajPerformer.dll`) is version
+  1.0.2616, built by Cmajor Software Ltd from `tools/CmajDLL` of that repository;
 - the build scripts (`CMakeLists.txt`, `release.sh`).
 
 If a binary is ever distributed without this repository being public, the

@@ -124,14 +124,15 @@ endfunction()
 
 #==============================================================================
 # Cmajor patch hosting (Tracktion's TRACKTION_ENABLE_CMAJOR format). Needs the Cmajor
-# headers at build time; the JIT runtime (libCmajPerformer.dylib) is loaded at startup,
-# either from the app bundle (copied in below) or from a Cmajor install - see CmajorSupport.h
+# headers at build time; the JIT runtime (libCmajPerformer.dylib / CmajPerformer.dll) is loaded at
+# startup, either from the app itself (copied in below) or from a Cmajor install - see CmajorSupport.h
 set(CMAJOR_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../cmajor-main"
     CACHE PATH "Path to the Cmajor repository (for its include/ folder)")
 get_filename_component(CMAJOR_DIR "${CMAJOR_DIR}" ABSOLUTE)
 option(LT_ENABLE_CMAJOR "Host Cmajor patches" ON)
 set(CMAJOR_PERFORMER_DYLIB "$ENV{HOME}/Library/Audio/Plug-Ins/VST3/libCmajPerformer.dylib"
-    CACHE FILEPATH "libCmajPerformer.dylib to bundle into the app (empty = don't bundle)")
+    CACHE FILEPATH "libCmajPerformer.dylib / CmajPerformer.dll to bundle into the app (empty = don't bundle)")
+file(TO_CMAKE_PATH "${CMAJOR_PERFORMER_DYLIB}" CMAJOR_PERFORMER_DYLIB)
 
 target_sources(SoftComputingTracker PRIVATE Source/CmajorSupport.cpp)
 
@@ -227,6 +228,29 @@ if (LT_ENABLE_CMAJOR AND EXISTS "${CMAJOR_DIR}/include/cmajor/helpers/cmaj_JUCEP
                 VERBATIM)
         else()
             message(STATUS "Cmajor runtime not bundled (set CMAJOR_PERFORMER_DYLIB) - an installed one is used if found")
+        endif()
+    elseif (WIN32)
+        if (CMAJOR_PERFORMER_DYLIB AND EXISTS "${CMAJOR_PERFORMER_DYLIB}")
+            message(STATUS "Bundling Cmajor runtime: ${CMAJOR_PERFORMER_DYLIB}")
+
+            # The app links the VC++ runtime statically but CmajPerformer.dll needs the DLLs, which not
+            # every PC has: they go next to the exe too
+            set(CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS_SKIP TRUE)
+            include(InstallRequiredSystemLibraries)
+            set(LT_VC_RUNTIME ${CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS})
+            list(FILTER LT_VC_RUNTIME INCLUDE REGEX "[/\\\\](msvcp140|vcruntime140|vcruntime140_1)\\.dll$")
+            list(LENGTH LT_VC_RUNTIME LT_VC_RUNTIME_COUNT)
+
+            if (NOT LT_VC_RUNTIME_COUNT EQUAL 3)
+                message(FATAL_ERROR "VC++ runtime DLLs for CmajPerformer.dll not found (got: ${LT_VC_RUNTIME})")
+            endif()
+
+            add_custom_command(TARGET SoftComputingTracker POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAJOR_PERFORMER_DYLIB}" ${LT_VC_RUNTIME}
+                        "$<TARGET_FILE_DIR:SoftComputingTracker>"
+                VERBATIM)
+        else()
+            message(WARNING "Cmajor runtime not bundled (set CMAJOR_PERFORMER_DYLIB to CmajPerformer.dll): Cmajor patches only work where Cmajor is installed")
         endif()
     endif()
 

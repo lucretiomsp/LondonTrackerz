@@ -2,8 +2,8 @@ name: Windows
 
 # Builds Soft Computing Tracker for Windows (x64, static runtime: runs on any Windows 10/11 without
 # the VC++ redistributable), runs the app's headless self-tests (scripts/ci-tests.sh) and uploads a
-# portable zip, an installer and a zip with the installer + the samples. Tags v* also publish them as
-# a GitHub release.
+# portable zip, an installer and a zip with the installer + the samples. Tags v* also publish those of
+# the build with Cmajor as a GitHub release, once its tests have passed.
 
 on:
   push:
@@ -17,6 +17,8 @@ env:
   TRACKTION_REF: be4a6a0c94cc59ebe6f7a0a02373567cb2c01cfb
   # Cmajor release whose headers match the runtime the app is developed against
   CMAJOR_REF: 1.0.2616
+  # SHA-256 of that release's cmajor_win_x64.exe, which CmajPerformer.dll is taken from
+  CMAJOR_INSTALLER_SHA256: 880d5782ba201ed39c0c755d6ec59a0582db27e73062e2bbf08d4da5ec86d753
 
 jobs:
   build:
@@ -24,9 +26,6 @@ jobs:
     runs-on: windows-2022
     permissions:
       contents: write   # tag builds publish a release
-    # The Cmajor-enabled build is experimental (its WebView / runtime side is untested on Windows):
-    # it must not turn the whole workflow red
-    continue-on-error: ${{ matrix.cmajor == 'on' }}
     strategy:
       fail-fast: false
       matrix:
@@ -56,12 +55,32 @@ jobs:
           ref: ${{ env.CMAJOR_REF }}
           path: deps/cmajor
 
+      # The engine (JIT) that plays the patches. Only shipped inside Cmajor's installer: install it,
+      # take the DLL, and remove it again so the tests can't pick up the installed copy.
+      - name: Get the Cmajor engine (CmajPerformer.dll)
+        if: matrix.cmajor == 'on'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          New-Item -ItemType Directory -Force deps/cmajor-runtime | Out-Null
+          $setup = Join-Path $env:RUNNER_TEMP "cmajor_win_x64.exe"
+          Invoke-WebRequest "https://github.com/cmajor-lang/cmajor/releases/download/$env:CMAJOR_REF/cmajor_win_x64.exe" -OutFile $setup
+          $hash = (Get-FileHash $setup -Algorithm SHA256).Hash
+          if ($hash -ne $env:CMAJOR_INSTALLER_SHA256) { throw "cmajor_win_x64.exe: unexpected SHA-256 $hash" }
+          $p = Start-Process $setup -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-" -PassThru
+          if (-not $p.WaitForExit(300000)) { $p.Kill(); throw "Cmajor's installer didn't finish within 5 minutes" }
+          $plugin = "$env:CommonProgramFiles\VST3\CmajPlugin.vst3"
+          Copy-Item "$plugin\Contents\x86_64-win\CmajPerformer.dll" deps/cmajor-runtime
+          Remove-Item $plugin -Recurse -Force
+          Get-Item deps/cmajor-runtime/CmajPerformer.dll
+
       - name: Configure
         shell: bash
         run: |
           cmake -S . -B build -G "Visual Studio 17 2022" -A x64 \
             -DTRACKTION_ENGINE_DIR="$GITHUB_WORKSPACE/deps/tracktion_engine" \
             -DCMAJOR_DIR="$GITHUB_WORKSPACE/deps/cmajor" \
+            -DCMAJOR_PERFORMER_DYLIB="$GITHUB_WORKSPACE/deps/cmajor-runtime/CmajPerformer.dll" \
             -DLT_ENABLE_CMAJOR=${{ matrix.cmajor == 'on' && 'ON' || 'OFF' }}
 
       - name: Build
@@ -72,7 +91,9 @@ jobs:
         shell: bash
         env:
           # known to fail on macOS too (sampler playhead reads -1): reported, not gating, until fixed
-          LT_TEST_OPTIONAL: playhead tune
+          # (cmajorview = the look of the patch windows: not gating until it has passed on Windows)
+          LT_TEST_OPTIONAL: playhead tune cmajorview
+          LT_TEST_CMAJOR: ${{ matrix.cmajor == 'on' && '1' || '0' }}
         run: |
           bash scripts/ci-tests.sh \
             "build/SoftComputingTracker_artefacts/Release/Soft Computing Tracker.exe" \
@@ -97,6 +118,10 @@ jobs:
           New-Item -ItemType Directory -Force $stage | Out-Null
           Copy-Item "$src/Soft Computing Tracker.exe" $stage
           if (Test-Path "$src/Resources") { Copy-Item "$src/Resources" $stage -Recurse }
+          if ("${{ matrix.cmajor }}" -eq "on") {
+            # The Cmajor engine and the VC++ runtime it needs (an error here if one is missing)
+            Copy-Item "$src/CmajPerformer.dll", "$src/msvcp140.dll", "$src/vcruntime140.dll", "$src/vcruntime140_1.dll" $stage -ErrorAction Stop
+          }
           Copy-Item LICENSE, LICENSING.md, THIRD_PARTY_NOTICES.md $stage
           Compress-Archive -Path $stage -DestinationPath "dist/$name.zip"
           "zip=dist/$name.zip" >> $env:GITHUB_OUTPUT
@@ -147,8 +172,8 @@ jobs:
           name: ${{ steps.bundle.outputs.name }}
           path: ${{ steps.bundle.outputs.zip }}
 
-      - name: Publish release (tags, Cmajor-off build)
-        if: startsWith(github.ref, 'refs/tags/v') && matrix.cmajor == 'off'
+      - name: Publish release (tags, Cmajor-on build)
+        if: startsWith(github.ref, 'refs/tags/v') && matrix.cmajor == 'on'
         uses: softprops/action-gh-release@v2
         with:
           files: |

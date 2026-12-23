@@ -409,6 +409,8 @@ inline std::vector<HelpPage> getHelpPages()
         "                     Cmajor patches without a GUI of their own get a tracker-\n"
         "                     style panel: drag / wheel / arrows (shift = fine/coarse),\n"
         "                     double-click to type, alt-click resets to the default\n"
+        "                     No Cmajor patches in the list? 'Cmajor patches\n"
+        "                     unavailable' in the same menu says why\n"
         "\n"
         "TRACK SETTINGS\n"
         "  FX                 up to " << TrackerEngine::maxEffects << " insert effects after the instrument\n"

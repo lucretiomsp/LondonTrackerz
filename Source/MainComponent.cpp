@@ -1,4 +1,5 @@
 #include "MainComponent.h"
+#include "CmajorSupport.h"
 
 #if JUCE_MAC
  // Declared by hand: <CoreGraphics/CoreGraphics.h> clashes with juce::Point (MacTypes.h).
@@ -1314,6 +1315,14 @@ juce::PopupMenu MainComponent::createPluginMenu (const juce::Array<juce::PluginD
         pluginMenu.addItem ("(none found - scan first)", false, false, nullptr);
 
     pluginMenu.addSeparator();
+
+    if (! cmajor::isAvailable())
+        pluginMenu.addItem ("Cmajor patches unavailable - why?", []
+        {
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Cmajor patches unavailable",
+                                                    cmajor::getUnavailableReason());
+        });
+
     pluginMenu.addItem ("Scan for plugins...", [this] { engine.showPluginList(); });
     return pluginMenu;
 }
