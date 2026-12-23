@@ -2,7 +2,8 @@ name: Windows
 
 # Builds Soft Computing Tracker for Windows (x64, static runtime: runs on any Windows 10/11 without
 # the VC++ redistributable), runs the app's headless self-tests (scripts/ci-tests.sh) and uploads a
-# portable zip. Tags v* also publish the zip as a GitHub release.
+# portable zip, an installer and a zip with the installer + the samples. Tags v* also publish them as
+# a GitHub release.
 
 on:
   push:
@@ -115,6 +116,19 @@ jobs:
           "exe=dist/$name.exe" >> $env:GITHUB_OUTPUT
           "name=$name" >> $env:GITHUB_OUTPUT
 
+      # Same layout as Packaging/make_bundle.sh on macOS: the installer + a zip of the sample folders
+      - name: Bundle (installer + samples zip)
+        id: bundle
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $short = "${{ github.sha }}".Substring(0, 8)
+          $name = "SoftComputingTracker-windows-x64-with-samples-cmajor-${{ matrix.cmajor }}-$short"
+          Compress-Archive -Path SoftComputingLoops, RaveShapedDrums -DestinationPath dist/SoftComputingSamples.zip
+          Compress-Archive -Path "${{ steps.installer.outputs.exe }}", dist/SoftComputingSamples.zip -DestinationPath "dist/$name.zip"
+          "zip=dist/$name.zip" >> $env:GITHUB_OUTPUT
+          "name=$name" >> $env:GITHUB_OUTPUT
+
       - name: Upload portable zip
         uses: actions/upload-artifact@v4
         with:
@@ -127,6 +141,12 @@ jobs:
           name: ${{ steps.installer.outputs.name }}
           path: ${{ steps.installer.outputs.exe }}
 
+      - name: Upload installer + samples zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.bundle.outputs.name }}
+          path: ${{ steps.bundle.outputs.zip }}
+
       - name: Publish release (tags, Cmajor-off build)
         if: startsWith(github.ref, 'refs/tags/v') && matrix.cmajor == 'off'
         uses: softprops/action-gh-release@v2
@@ -134,3 +154,4 @@ jobs:
           files: |
             ${{ steps.package.outputs.zip }}
             ${{ steps.installer.outputs.exe }}
+            ${{ steps.bundle.outputs.zip }}
