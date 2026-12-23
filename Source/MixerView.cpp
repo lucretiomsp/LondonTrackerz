@@ -6,6 +6,8 @@ namespace lt
 namespace
 {
     constexpr int capHeight = 26;
+    constexpr int panCapWidth = 12;
+    constexpr float panSnap = 0.04f;   // this close to the centre = centre
     constexpr float meterFloorDb = -60.0f;
     constexpr int peakHoldTicks = 30;   // ~1 s at 30 Hz
 
@@ -115,7 +117,9 @@ void MixerView::resized()
         auto r = s.bounds.reduced (4);
         s.name = r.removeFromTop (38);
         r.removeFromTop (5);
-        s.pan = r.removeFromTop (18);
+        s.pan = r.removeFromTop (20);
+        s.panValue = s.pan.removeFromRight (34);
+        s.pan.removeFromRight (4);
         r.removeFromTop (6);
         s.fxButton = r.removeFromTop (22);
         r.removeFromTop (3);
@@ -153,6 +157,19 @@ juce::Rectangle<int> MixerView::faderCap (int strip) const
     const auto track = faderTrack (strip);
     const int y = track.getBottom() - juce::roundToInt (gainToPos (getGain (strip)) * static_cast<float> (track.getHeight()));
     return { track.getX() + 3, y - capHeight / 2, track.getWidth() - 6, capHeight };
+}
+
+juce::Rectangle<int> MixerView::panTrack (int strip) const
+{
+    // the range the cap's centre travels
+    return getStrip (strip).pan.reduced (panCapWidth / 2, 0);
+}
+
+juce::Rectangle<int> MixerView::panCap (int strip) const
+{
+    const auto track = panTrack (strip);
+    const int x = track.getX() + juce::roundToInt ((engine.getChannelPan (strip) + 1.0f) * 0.5f * static_cast<float> (track.getWidth()));
+    return { x - panCapWidth / 2, track.getY(), panCapWidth, track.getHeight() };
 }
 
 int MixerView::stripAt (juce::Point<int> p) const
@@ -289,29 +306,41 @@ void MixerView::paintStrip (juce::Graphics& g, int i)
     g.drawText (isMaster ? juce::String ("STEREO OUT") : engine.describeChannel (i).toUpperCase(),
                 name, juce::Justification::centredLeft, true);
 
-    // --- pan (the master's row stays empty)
+    // --- pan mini fader + value (the master's row stays empty)
     if (! isMaster)
     {
+        const auto track = panTrack (i);
+        const auto cap = panCap (i);
+        const float panAlpha = midiOut ? 0.35f : 1.0f;
+        const int cx = track.getX() + juce::roundToInt (static_cast<float> (track.getWidth()) * 0.5f);
+        const int px = cap.getCentreX();
+
+        // groove, filled from the centre to the cap
+        const auto groove = juce::Rectangle<int> (s.pan.getX() + 1, s.pan.getCentreY() - 3, s.pan.getWidth() - 2, 6);
         g.setColour (Palette::valueBg);
-        g.fillRect (s.pan);
-        drawAmigaBevel (g, s.pan, true, 1);
+        g.fillRect (groove);
+        g.setColour (Palette::fxValue.withMultipliedAlpha (panAlpha));
+        g.fillRect (juce::Rectangle<int>::leftTopRightBottom (std::min (cx, px), groove.getY() + 1, std::max (cx, px), groove.getBottom() - 1));
+        drawAmigaBevel (g, groove, true, 1);
 
-        const auto inner = s.pan.reduced (2);
-        const float pan = engine.getChannelPan (i);
-        const int cx = inner.getCentreX();
-        const int px = cx + juce::roundToInt (pan * static_cast<float> (inner.getWidth()) * 0.5f);
+        // centre marks above and below the groove
+        g.setColour (Palette::panelText.withMultipliedAlpha (panAlpha));
+        g.fillRect (cx, s.pan.getY(), 1, 5);
+        g.fillRect (cx, s.pan.getBottom() - 5, 1, 5);
 
-        g.setColour (Palette::fxValue.withAlpha (midiOut ? 0.25f : 0.5f));
-        g.fillRect (juce::Rectangle<int>::leftTopRightBottom (std::min (cx, px), inner.getY(), std::max (cx, px) + 1, inner.getBottom()));
-        g.setColour (Palette::separator);
-        g.fillRect (cx, inner.getY(), 1, inner.getHeight());
-        g.setColour (Palette::fxValue);
-        g.fillRect (juce::jlimit (inner.getX(), inner.getRight() - 2, px - 1), inner.getY(), 2, inner.getHeight());
+        // rectangular cap, like the gain fader's
+        g.setColour (Palette::panel.brighter (0.15f).withMultipliedAlpha (panAlpha));
+        g.fillRect (cap);
+        drawAmigaBevel (g, cap, drag == Drag::pan && dragStrip == i, 2);
+        g.setColour (Palette::panelText.withMultipliedAlpha (panAlpha));
+        g.fillRect (px - 1, cap.getY() + 4, 2, cap.getHeight() - 8);
 
+        g.setColour (Palette::valueBg);
+        g.fillRect (s.panValue);
+        drawAmigaBevel (g, s.panValue, true, 1);
         g.setColour (Palette::valueText.withMultipliedAlpha (midiOut ? 0.4f : 1.0f));
         g.setFont (trackerFont (11.0f));
-        g.drawText ("PAN", inner.reduced (3, 0), juce::Justification::centredLeft, false);
-        g.drawText (formatPan (pan), inner.reduced (3, 0), juce::Justification::centredRight, false);
+        g.drawText (formatPan (engine.getChannelPan (i)), s.panValue, juce::Justification::centred, false);
     }
 
     // --- FX button + slots
@@ -565,11 +594,20 @@ void MixerView::mouseDown (const juce::MouseEvent& e)
         return;
     }
 
-    if (! isMaster && s.pan.contains (p))
+    if (! isMaster && (s.pan.contains (p) || s.panValue.contains (p)))
     {
+        // Like the gain fader: grab the cap where it is, a click beside it jumps there first
+        if (s.pan.contains (p) && ! panCap (i).contains (p))
+        {
+            const auto track = panTrack (i);
+            const float pan = 2.0f * static_cast<float> (p.x - track.getX()) / static_cast<float> (juce::jmax (1, track.getWidth())) - 1.0f;
+            engine.setChannelPan (i, std::abs (pan) < panSnap ? 0.0f : pan);
+        }
+
         drag = Drag::pan;
         dragStrip = i;
         dragStartValue = engine.getChannelPan (i);
+        repaint (s.pan);
         return;
     }
 
@@ -656,8 +694,9 @@ void MixerView::mouseDrag (const juce::MouseEvent& e)
     }
     else if (drag == Drag::pan)
     {
-        const auto& s = strips[static_cast<size_t> (dragStrip)];
-        engine.setChannelPan (dragStrip, dragStartValue + fine * static_cast<float> (e.getDistanceFromDragStartX()) / (static_cast<float> (s.pan.getWidth()) * 0.5f));
+        const float halfWidth = static_cast<float> (juce::jmax (2, panTrack (dragStrip).getWidth())) * 0.5f;
+        const float pan = dragStartValue + fine * static_cast<float> (e.getDistanceFromDragStartX()) / halfWidth;
+        engine.setChannelPan (dragStrip, ! e.mods.isShiftDown() && std::abs (pan) < panSnap ? 0.0f : pan);
     }
 }
 
@@ -665,6 +704,8 @@ void MixerView::mouseUp (const juce::MouseEvent&)
 {
     if (drag == Drag::fader && dragStrip >= 0)
         repaint (strips[static_cast<size_t> (dragStrip)].fader);
+    else if (drag == Drag::pan && dragStrip >= 0)
+        repaint (strips[static_cast<size_t> (dragStrip)].pan);
 
     drag = Drag::none;
     dragStrip = -1;
@@ -689,7 +730,7 @@ void MixerView::mouseDoubleClick (const juce::MouseEvent& e)
 
     if (s.fader.contains (p))
         setGain (i, 0.0f);
-    else if (i != master && s.pan.contains (p))
+    else if (i != master && (s.pan.contains (p) || s.panValue.contains (p)))
         engine.setChannelPan (i, 0.0f);
 }
 
@@ -706,7 +747,7 @@ void MixerView::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWhee
 
     if (s.fader.contains (p) || s.meter.contains (p) || s.value.contains (p))
         setGain (i, posToGain (gainToPos (getGain (i)) + delta * 0.1f));
-    else if (i != master && s.pan.contains (p))
+    else if (i != master && (s.pan.contains (p) || s.panValue.contains (p)))
         engine.setChannelPan (i, engine.getChannelPan (i) + delta * 0.2f);
 }
 

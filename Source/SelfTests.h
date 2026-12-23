@@ -3215,6 +3215,31 @@ inline bool runMixerTest (TrackerEngine& engine, const juce::File& png, const ju
         engine.setMasterGainDb (TrackerEngine::defaultMasterGainDb);
     }
 
+    // pan mini fader: click beside the cap jumps there, drag moves it, near the middle snaps, double-click = centre
+    {
+        const auto pan = mv.getStrip (4).pan;
+        const auto leftEnd = juce::Point<int> (pan.getX() + 2, pan.getCentreY());
+        mv.mouseDown (mouse (leftEnd));
+        mv.mouseUp (mouse (leftEnd));
+        check (engine.getChannelPan (4) < -0.99f, "click at the left end of the pan fader -> " + juce::String (engine.getChannelPan (4), 2));
+
+        const auto quarter = leftEnd.translated (pan.getWidth() / 4, 0);
+        mv.mouseDown (mouse (leftEnd));
+        mv.mouseDrag (mouse (quarter, {}, leftEnd));
+        mv.mouseUp (mouse (quarter, {}, leftEnd));
+        const float dragged = engine.getChannelPan (4);
+        check (dragged > -0.6f && dragged < -0.3f, "drag the pan cap right by a quarter -> " + juce::String (dragged, 2));
+
+        const auto nearCentre = pan.getCentre().translated (1, 0);
+        mv.mouseDown (mouse (nearCentre));
+        mv.mouseUp (mouse (nearCentre));
+        check (juce::exactlyEqual (engine.getChannelPan (4), 0.0f), "click next to the middle snaps to the centre");
+
+        engine.setChannelPan (4, 0.7f);
+        mv.mouseDoubleClick (mouse (pan.getCentre()));
+        check (juce::exactlyEqual (engine.getChannelPan (4), 0.0f), "double-click resets the pan to the centre");
+    }
+
     // keys: Up = +1 dB on the selected track, Right = next track, M = mute
     mv.setSelectedTrack (2);
     mv.keyPressed (juce::KeyPress (juce::KeyPress::upKey));

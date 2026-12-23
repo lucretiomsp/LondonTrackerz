@@ -10,13 +10,14 @@ namespace lt
 /** The MIXER screen: one strip per track plus the master, replacing the pattern view
     (like the SLICE screen).
 
-    Each track strip: name (click: select the track, right-click: track menu), pan bar,
+    Each track strip: name (click: select the track, right-click: track menu), pan mini fader,
     FX button + its 4 insert slots (click a loaded slot: the effect's editor, right-click
     or an empty slot: that slot's menu), gain fader with a post-fader stereo meter, and M / S (Cmd/Alt-click S: solo this track only) - the
     current pattern's mute / solo, so they follow the pattern that plays.
     The MASTER strip has the 4 master insert FX slots, the master fader and meter.
 
-    Fader / pan: drag (Shift = fine), mouse wheel, double-click resets (0 dB / centre).
+    Fader / pan: drag the cap (Shift = fine) or click beside it to jump there, mouse wheel,
+    double-click resets (0 dB / centre). Pan snaps to the centre (not with Shift).
     Keys: Left/Right (or Tab) track, Up/Down gain +-1 dB (Shift 0.1), M mute, S solo,
     SPACE play / stop, ESC back to the pattern (F3 is handled by MainComponent).
 */
@@ -58,7 +59,7 @@ public:
     // Geometry (also used by the self-test to click things)
     struct Strip
     {
-        juce::Rectangle<int> bounds, name, pan, fxButton, fader, meter, value, mute, solo;
+        juce::Rectangle<int> bounds, name, pan, panValue, fxButton, fader, meter, value, mute, solo;
         std::array<juce::Rectangle<int>, TrackerEngine::maxEffects> slots;
     };
 
@@ -95,6 +96,8 @@ private:
     void setGain (int strip, float dB);
     juce::Rectangle<int> faderCap (int strip) const;
     juce::Rectangle<int> faderTrack (int strip) const;
+    juce::Rectangle<int> panCap (int strip) const;
+    juce::Rectangle<int> panTrack (int strip) const;
     int stripAt (juce::Point<int>) const;
 
     void patternEdit (const std::function<void()>& f)
