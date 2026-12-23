@@ -1,6 +1,8 @@
 #!/bin/bash
 # One-shot release: build Release -> codesign (Developer ID, hardened runtime)
 # -> notarize with Apple -> staple -> dist/SoftComputingTracker-<version>-macOS.zip
+# and .dmg, plus ...-macOS-with-samples.zip (the DMG + a zip of the sample folders
+# SoftComputingLoops and RaveShapedDrums)
 #
 #   ./release.sh              full build + sign + notarize
 #   ./release.sh --sign-only  build + sign, skip notarization
@@ -33,6 +35,9 @@ for arg in "$@"; do
     esac
 done
 
+# Fail now rather than after the build if the sample folders are missing.
+Packaging/make_bundle.sh --check
+
 # --- 1. Notary credentials (one-time) -------------------------------------
 if [ ${#SIGN_ARGS[@]} -eq 0 ]; then
     if ! xcrun notarytool history --keychain-profile "$PROFILE" >/dev/null 2>&1; then
@@ -58,3 +63,6 @@ Packaging/sign_and_notarize.sh "${SIGN_ARGS[@]+"${SIGN_ARGS[@]}"}"
 
 # --- 4. DMG installer (drag to Applications), signed + notarized + stapled --
 Packaging/make_dmg.sh "${SIGN_ARGS[@]+"${SIGN_ARGS[@]}"}"
+
+# --- 5. Zip with the DMG + the samples zip -----------------------------------
+Packaging/make_bundle.sh
