@@ -19,7 +19,7 @@ public:
                 || cl.contains ("--duplicatetest") || cl.contains ("--swingtest") || cl.contains ("--patternmutetest") || cl.contains ("--sliceundotest") || cl.contains ("--appendtest") || cl.contains ("--samplepreviewtest") || cl.contains ("--cmajorviewtest") || cl.contains ("--cmajortest") || cl.contains ("--scaletest")
                 || cl.contains ("--filltest") || cl.contains ("--menuhovertest") || cl.contains ("--mixertest") || cl.contains ("--monotest") || cl.contains ("--liveplugintest")
                 || cl.contains ("--melodictest") || cl.contains ("--chordtest") || cl.contains ("--playheadtest") || cl.contains ("--tunetest")
-                || cl.contains ("--detecttest") || cl.contains ("--midiexporttest") || cl.contains ("--autoscantest");
+                || cl.contains ("--detecttest") || cl.contains ("--midiexporttest") || cl.contains ("--autoscantest") || cl.contains ("--auwindowtest");
     }
 
     static bool isPluginScanProcess (const juce::String& commandLine)
@@ -312,6 +312,14 @@ private:
                     quit();
                 });
             });
+            return true;
+        }
+
+        if (auto i = args.indexOf ("--auwindowtest"); i >= 0)
+        {
+            const bool ok = lt::selftest::runAudioUnitWindowTest (*trackerEngine, argFile (i));
+            setApplicationReturnValue (ok ? 0 : 1);
+            quit();
             return true;
         }
 

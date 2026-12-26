@@ -77,6 +77,11 @@ run mixer        mixer.png      --mixertest     "$OUT/mixer.png"
 run playhead     playhead.png   --playheadtest  "$OUT/playhead.png"
 run tune         tune.png       --tunetest      "$OUT/tune.png"
 
+# --- mac: Apple's Audio Unit editors survive their window being opened and closed ----------------
+if [ "$(uname)" = Darwin ]; then
+    NSZombieEnabled=YES run auwindow auwindow.txt --auwindowtest "$OUT/auwindow.txt"
+fi
+
 # --- project save + reload, then a render of the reloaded project -----------------------------
 run project      project.ltproj --projecttest   "$OUT/project.ltproj"
 run projectload  project-load.wav --projectload "$OUT/project.ltproj" "$OUT/project-load.wav"

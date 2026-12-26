@@ -5871,4 +5871,69 @@ private:
     }
 };
 
+/** Apple's own Audio Unit editors take being removed from their window as "being deleted": put back in
+    another native window they assert, or crash with a use-after-free when that one is closed. So a plugin
+    window must have its final native window before the editor goes in. Opens and closes each of them twice
+    (mac only; run with NSZombieEnabled=YES to turn any use-after-free into a certain crash). */
+inline bool runAudioUnitWindowTest (TrackerEngine& engine, const juce::File& outTxt)
+{
+    juce::StringArray report;
+    bool ok = true;
+
+    auto check = [&] (bool condition, const juce::String& what)
+    {
+        report.add ((condition ? "ok    " : "FAIL  ") + what);
+        std::cout << report[report.size() - 1] << std::endl;
+        ok = ok && condition;
+        return condition;
+    };
+
+   #if JUCE_MAC
+    // AUDynamicsProcessor, AUDelay, AUGraphicEQ, AUMultibandCompressor, AUMatrixReverb, AUNBandEQ
+    for (const char* type : { "dcmp", "dely", "greq", "mcmp", "mrev", "nbeq" })
+    {
+        juce::OwnedArray<juce::PluginDescription> found;
+
+        for (auto* format : engine.getEngine().getPluginManager().pluginFormatManager.getFormats())
+            if (format->getName() == "AudioUnit")
+                format->findAllTypesForFile (found, "AudioUnit:Effects/aufx," + juce::String (type) + ",appl");
+
+        if (! check (! found.isEmpty(), juce::String (type) + " found"))
+            continue;
+
+        engine.getEngine().getPluginManager().knownPluginList.addType (*found[0]);
+
+        if (! check (engine.loadMasterEffect (0, *found[0]).isEmpty(), found[0]->name + " loaded"))
+            continue;
+
+        auto& state = *engine.getMasterEffect (0)->windowState;
+
+        for (int pass = 1; pass <= 2; ++pass)
+        {
+            state.showWindowExplicitly();
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (300);
+
+            const auto* window = state.pluginWindow.get();
+            check (window != nullptr && window->getHeight() > 60,
+                   found[0]->name + " window " + juce::String (pass) + ": "
+                     + (window != nullptr ? window->getLocalBounds().toString() : juce::String ("none")));
+
+            state.closeWindowExplicitly();
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (100);
+            check (! state.isWindowShowing(), found[0]->name + " closed");
+        }
+
+        engine.removeMasterEffect (0);
+    }
+   #else
+    juce::ignoreUnused (engine);
+    report.add ("skipped: Audio Units are mac only");
+   #endif
+
+    report.add (ok ? "auwindowtest PASSED" : "auwindowtest FAILED");
+    std::cout << report[report.size() - 1] << std::endl;
+    outTxt.replaceWithText (report.joinIntoString ("\n") + "\n");
+    return ok;
+}
+
 } // namespace lt::selftest

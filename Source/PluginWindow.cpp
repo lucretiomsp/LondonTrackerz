@@ -504,14 +504,22 @@ namespace
             JUCE_AUTORELEASEPOOL
             {
                 setConstrainer (nullptr);
+                content.setEditor (nullptr);
+                offsetConstrainer.inner = nullptr;
+
+                if (newEditor == nullptr)
+                    return;
+
+                // setResizable() may recreate the native window, so it has to come before the editor goes
+                // in: Apple's Audio Unit views take being removed from a window as "being deleted", and
+                // moving one to a new window crashes, at the latest when that is closed.
+                const bool canResize = newEditor->allowWindowResizing();
+                setResizable (canResize, false);
                 content.setEditor (std::move (newEditor));
-                auto* editor = content.getEditor();
 
-                setResizable (editor == nullptr || editor->allowWindowResizing(), false);
-
-                if (editor != nullptr && editor->allowWindowResizing())
+                if (canResize)
                 {
-                    offsetConstrainer.inner = editor->getBoundsConstrainer();
+                    offsetConstrainer.inner = content.getEditor()->getBoundsConstrainer();
                     offsetConstrainer.setMinimumSize (minimumWidth, barHeight + 50);
                     setConstrainer (&offsetConstrainer);
                 }
